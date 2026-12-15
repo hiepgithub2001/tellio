@@ -16,6 +16,7 @@ Usage:
   python src/txt_to_youtube.py --chapters 21-40 --dry-run   # what would be made and uploaded
   python src/txt_to_youtube.py --chapters 21-40             # make + upload: one video
   python src/txt_to_youtube.py --chapters 21-100 --group 20 # 4 videos of 20 chapters
+  python src/txt_to_youtube.py --chapters 1-1730 --render-only   # only make the mp4s, upload later
   python src/txt_to_youtube.py quan-khi --chapters 21-40 [--privacy unlisted]
   (the story name can be left out while stories/ holds only one story)
 """
@@ -74,12 +75,16 @@ def main():
     p.add_argument("--privacy", choices=["private", "unlisted", "public"], help="default: config/youtube.json")
     p.add_argument("--dry-run", action="store_true", help="show what would be made and uploaded, change nothing")
     p.add_argument("--group", type=int, metavar="N", help="N chapters per video (default: the whole range is one video)")
+    p.add_argument("--render-only", action="store_true", help="make the missing mp4s, upload nothing")
     args = p.parse_args()
     slug = args.slug or only_story()
     chapters = parse_chapters(args.chapters, slug)
 
     todo = [n for n in chapters if not upload.mp4_path(slug, n).exists()]
     if args.dry_run:
+        if not todo and args.render_only:
+            print(f"All {len(chapters)} chapter(s) already have an mp4.")
+            return
         if not todo:
             upload.run(slug, chapters, args.privacy, dry_run=True, group=args.group)
             return
@@ -91,6 +96,9 @@ def main():
             cfg["group_title"].format(book=book["title"], first=chapters[0], last=chapters[-1],
                                       book_tag=book["title"].replace(" ", ""), chapters="")
         print(f"1. Make chapter(s) {spec(todo)} on {gpu}: about {len(todo) * 40 // 60 + 1} min")
+        if args.render_only:
+            print("Nothing was made. Run without --dry-run to do it.")
+            return
         size = args.group or len(chapters)
         videos = [chapters[i:i + size] for i in range(0, len(chapters), size)]
         if len(videos) == 1:
@@ -101,6 +109,11 @@ def main():
                   + f"; {len(videos) * 2050:,} of the 10,000 daily API units")
         print("Nothing was made or sent. Run without --dry-run to do it; after step 1, "
               "--dry-run shows the full description with chapter markers.")
+        return
+    if args.render_only:
+        if todo:
+            render(slug, todo)
+        print(f"\nAll {len(chapters)} chapter(s) have an mp4. Upload later with --chapters/--group.")
         return
     if (args.group or len(chapters)) > 1 and not upload.long_uploads_allowed(upload.login()):
         raise SystemExit("Several chapters make a video over 15 min, which YouTube allows only on a "
