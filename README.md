@@ -10,6 +10,9 @@ fetch_story.py → clean.py → split.py → voice.py → join.py → package.py
 
 Only `voice.py` is heavy: GPU recommended, CPU works at about 2× real time.
 
+System design (open in a browser): [`docs/system-design.html`](docs/system-design.html).
+Some details there predate the build; this README is current.
+
 ## Setup
 
 ```bash
