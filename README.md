@@ -213,6 +213,10 @@ One-time setup (about 10 minutes):
 - **Quota**: the API allows 10,000 units a day and one upload costs 2,050
   (video 1,600 + subtitles 400 + playlist 50), so **4 videos a day**. When the quota runs out
   the run stops cleanly; rerun the same command the next day. More quota needs a request to Google.
+- **Daily upload cap**: separately from the API quota, YouTube caps how many videos a
+  channel may upload per day (`uploadLimitExceeded`; lower for new channels). On
+  2026-12-15 it refused the 11th upload in 24 hours. It is handled like the quota: uploads
+  stop, rendering goes on, and the same command the next day uploads the rest.
 - **Several chapters per video**: the range given to `upload.py` / `txt_to_youtube.py`
   is one video, and the quota counts uploads, not minutes, so 20 chapters a video puts up
   80 chapters a day instead of 4. The chapter mp4s are joined without re-encoding

@@ -45,6 +45,12 @@ class QuotaExceeded(Exception):
     pass
 
 
+def daily_limit(e):
+    """The API's daily quota (403 quotaExceeded) or YouTube's own cap on videos a channel
+    may upload per day (400 uploadLimitExceeded): both mean "try again tomorrow"."""
+    return b"quotaExceeded" in e.content or b"uploadLimitExceeded" in e.content
+
+
 def login():
     """A signed-in YouTube client. Works on a machine without a browser:
     open the link anywhere, then paste back the address the browser ends on."""
@@ -152,7 +158,7 @@ def call(request):
     try:
         return request.execute(num_retries=3)
     except HttpError as e:
-        if e.resp.status == 403 and b"quotaExceeded" in e.content:
+        if daily_limit(e):
             raise QuotaExceeded from e
         raise
 
@@ -185,7 +191,7 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
                 if progress:
                     print(f"\r  [{label}] uploading {progress.progress() * 100:3.0f}%", end="", flush=True)
         except HttpError as e:
-            if e.resp.status == 403 and b"quotaExceeded" in e.content:
+            if daily_limit(e):
                 raise QuotaExceeded from e
             raise
         mark("youtube_id", response["id"])
@@ -300,7 +306,8 @@ def run(slug, chapters, privacy=None, dry_run=False, group=None):
             upload_video(yt, slug, book, chs, starts, cfg, privacy)
         except QuotaExceeded:
             save_json(story_dir(slug) / "book.json", book)
-            raise SystemExit(f"Daily YouTube quota used up after {i} video(s). "
+            raise SystemExit(f"YouTube's daily limit reached after {i} video(s) (API quota, or the "
+                             "channel's daily upload cap). "
                              "Rerun the same command tomorrow: it picks up where it stopped.")
 
 
