@@ -7,6 +7,7 @@ on VieNeu-TTS v3 Turbo. No LLM in the pipeline.
 
 ```
 fetch_story.py → clean.py → split.py → voice.py → join.py → package.py → upload.py
+               (txt_to_youtube.py runs clean … upload in one command)
    raw.txt       clean.txt  script.json  segments/   out/*.wav   out/*.mp4 .srt        YouTube
                                          (wavs are deleted once the mp4 is made)
 ```
@@ -41,10 +42,27 @@ Use the IP, not the name `wsl-rtx4080`: the SSH host key is saved under the IP.
 Every step skips finished work (tracked per chapter in `book.json`), so any command
 can simply be run again after a crash, a dropped connection or a full quota.
 
+**The short version.** After fetching (step 1) and creating the playlist (step 4), one
+command takes chapters from text to one YouTube video:
+
+```bash
+cd /mnt/ssd/tellio/src
+../.venv/bin/python txt_to_youtube.py --chapters 21-40 --dry-run   # the plan, changes nothing
+../.venv/bin/python txt_to_youtube.py --chapters 21-40             # make + upload: one video
+```
+
+It checks each chapter for an mp4, makes the missing ones on the GPU PC (named in
+`config/gpu.json`; leave `ssh` empty to run on this machine), then uploads chapters
+21-40 as one video "Quan Khí - Chương 21-40". The range you give is always exactly one
+video: `--chapters 41` makes a one-chapter video. To split a range into several videos
+add `--group N`: `--chapters 41-120 --group 20` makes 4 videos of 20 chapters. The story name can be left out while
+`stories/` holds one story (`txt_to_youtube.py quan-khi --chapters 21-40` otherwise).
+Steps 3 and 5 below are what it runs, for doing one part alone.
+
 ### 0. Once: verify the YouTube channel
 
 Verify it by phone at youtube.com/verify. Without this YouTube refuses videos over
-15 min (so `--group` cannot work) and custom thumbnails.
+15 min (so several chapters cannot go into one video) and custom thumbnails.
 
 ### 1. Fetch the story (NAS)
 
@@ -92,19 +110,20 @@ cd /mnt/ssd/tellio/src
 Finds or creates the playlist and saves its id as `playlist_id` in
 `config/youtube.json` (a new story's playlist replaces the old id there).
 
-### 5. Upload, 20 chapters per video (NAS)
+### 5. Upload the chapters as one video (NAS)
 
 ```bash
 cd /mnt/ssd/tellio/src
-../.venv/bin/python upload.py quan-khi --chapters 4-83 --group 20 --dry-run   # preview, sends nothing
-../.venv/bin/python upload.py quan-khi --chapters 4-83 --group 20             # 4 videos
+../.venv/bin/python upload.py quan-khi --chapters 4-23 --dry-run   # title, length, chapter markers; sends nothing
+../.venv/bin/python upload.py quan-khi --chapters 4-23             # one video
 ```
 
-Each video is titled like "Quan Khí - Chương 4-23", with merged subtitles and a
-chapter-marker line per chapter in the description. 4 videos fit the daily quota, so
-80 chapters a day. The quota resets at midnight Pacific time (15:00 in Vietnam); if it
-runs out mid-run, run the same command the next day. Without `--group` each chapter is
-its own video. Chapters 1-3 of quan-khi went up as single videos, so its groups start at 4.
+The range is one video, titled like "Quan Khí - Chương 4-23", with merged subtitles and a
+chapter-marker line per chapter in the description. 4 videos fit the daily quota, so with
+20 chapters each that is 80 chapters a day. The quota resets at midnight Pacific time
+(15:00 in Vietnam); if it runs out mid-run, run the same command the next day. A video
+never mixes chapters already uploaded with new ones: chapters 1-3 of quan-khi went up as
+single videos, so start after them (or clear their `youtube_*` fields in book.json).
 
 ### Check progress (NAS)
 
@@ -115,12 +134,9 @@ cd /mnt/ssd/tellio && .venv/bin/python -c "import json,collections;b=json.load(o
 ### A day of quan-khi
 
 ```bash
-# morning: render the next 80 chapters (about 80 min)
-tmux new -s render "ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python run.py quan-khi --chapters 84-163 --video-only'"
-# after 15:00: upload them as 4 videos of 20
+# after 15:00 (fresh quota): 4 videos of 20 chapters, each about 15 min to make + upload
 cd /mnt/ssd/tellio/src
-../.venv/bin/python upload.py quan-khi --chapters 84-163 --group 20 --dry-run
-../.venv/bin/python upload.py quan-khi --chapters 84-163 --group 20
+tmux new -s yt "../.venv/bin/python txt_to_youtube.py --chapters 24-43 && ../.venv/bin/python txt_to_youtube.py --chapters 44-63 && ../.venv/bin/python txt_to_youtube.py --chapters 64-83 && ../.venv/bin/python txt_to_youtube.py --chapters 84-103"
 ```
 
 ### Other commands
@@ -192,17 +208,14 @@ One-time setup (about 10 minutes):
 - **Quota**: the API allows 10,000 units a day and one upload costs 2,050
   (video 1,600 + subtitles 400 + playlist 50), so **4 videos a day**. When the quota runs out
   the run stops cleanly; rerun the same command the next day. More quota needs a request to Google.
-- **Several chapters per video** (`--group N`, default 1): the quota counts uploads, not
-  minutes, so `--group 20` puts up 80 chapters a day instead of 4. The chapter mp4s are
-  joined without re-encoding (seconds), their subtitles merged, and the description lists
-  each chapter's start time, which YouTube shows as chapter markers. The joined files are
-  deleted after the upload. Videos over 15 min need a phone-verified channel; the upload
-  checks this first. A video never mixes chapters already uploaded with new ones, so start
-  a grouped run after the last uploaded chapter:
-  ```
-  python src/upload.py quan-khi --chapters 4-83 --group 20 --dry-run   # 4 videos, see titles + markers
-  python src/upload.py quan-khi --chapters 4-83 --group 20
-  ```
+- **Several chapters per video**: the range given to `upload.py` / `txt_to_youtube.py`
+  is one video, and the quota counts uploads, not minutes, so 20 chapters a video puts up
+  80 chapters a day instead of 4. The chapter mp4s are joined without re-encoding
+  (seconds), their subtitles merged, and the description lists each chapter's start time,
+  which YouTube shows as chapter markers. The joined files are deleted after the upload.
+  Videos over 15 min need a phone-verified channel; the scripts check this first.
+  `--group N` splits the range into videos of N chapters (`--chapters 4-83 --group 20`
+  is 4 videos).
 - **Private until audited**: Google locks videos uploaded from an unverified API project to
   private. Change them to public in YouTube Studio, or pass Google's API audit
   (free form, takes weeks) to upload as unlisted or public directly.
@@ -231,6 +244,7 @@ stories/<slug>/
     out/chuong-NNNN.mp3 .srt .mp4
 config/
   youtube.json                   upload title, description, tags, privacy, playlist
+  gpu.json                       where txt_to_youtube.py renders: ssh user@host, folder, python
   voice.json                     narrator voice, candidates, temperature, batch size
   pauses.json                    silence after each kind of block (seconds), jitter
   abbreviations.json             words to rewrite before speaking

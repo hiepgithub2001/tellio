@@ -11,14 +11,16 @@ Each upload is saved in book.json (youtube_id), so a rerun skips chapters
 already on YouTube and resumes after a crash or a full daily quota.
 Videos are marked as AI-made (YouTube's synthetic-media label), as the voice is.
 
---group N joins N chapters into one video (merged subtitles, chapter markers in
-the description). The quota is per upload, not per minute, so --group 20 puts up
-20 times as many chapters a day. Videos over 15 min need a phone-verified channel.
+The chapters given become ONE video: their mp4s are joined (merged subtitles,
+chapter markers in the description). The quota counts uploads, not minutes, so
+--chapters 21-40 costs the same as one chapter. Over 15 min needs a phone-verified
+channel. txt_to_youtube.py runs the whole pipeline and then this.
 
 Usage:
-  python src/upload.py <slug> --chapters 1-2 --dry-run      # show what would go up
-  python src/upload.py <slug> --chapters 1-2 [--privacy unlisted]
-  python src/upload.py <slug> --chapters 4-83 --group 20     # 4 videos of 20 chapters
+  python src/upload.py <slug> --chapters 21-40 --dry-run    # show what would go up
+  python src/upload.py <slug> --chapters 21-40 [--privacy unlisted]
+  python src/upload.py <slug> --chapters 4                   # one chapter, one video
+  python src/upload.py <slug> --chapters 21-100 --group 20   # 4 videos of 20 chapters
   python src/upload.py <slug> --login                        # only sign in
   python src/upload.py <slug> --create-playlist quan_khi     # make it (or find it), save its id
 """
@@ -247,12 +249,14 @@ def create_playlist(name, privacy):
     print(f"https://www.youtube.com/playlist?list={playlist['id']}  (saved as playlist_id in config/youtube.json)")
 
 
-def run(slug, chapters, privacy=None, dry_run=False, group=1):
+def run(slug, chapters, privacy=None, dry_run=False, group=None):
+    """Upload the chapters as one video, or as videos of `group` chapters each."""
     cfg = load_config("youtube.json")
     privacy = privacy or cfg["privacy"]
     book = load_json(story_dir(slug) / "book.json")
     by_n = {ch["n"]: ch for ch in book["chapters"]}
 
+    group = group or len(chapters)
     todo = []  # (chapters, start time of each in the video)
     for i in range(0, len(chapters), group):
         chs = [by_n[n] for n in chapters[i:i + group]]
@@ -260,12 +264,12 @@ def run(slug, chapters, privacy=None, dry_run=False, group=1):
         missing = [c["n"] for c in chs if not mp4_path(slug, c["n"]).exists()]
         if len(ids) > 1:
             print(f"  [{label}] some of these chapters are already in another video: "
-                  f"choose --chapters/--group so a video never mixes uploaded and new chapters")
+                  f"a video never mixes uploaded and new chapters: choose --chapters after the last uploaded one")
         elif all(c.get("status") == "uploaded" and c.get("youtube_thumbnail") for c in chs):
             print(f"  [{label}] already on YouTube: https://youtu.be/{chs[0]['youtube_id']}")
         elif missing and not chs[0].get("youtube_id"):
-            print(f"  [{label}] no mp4 for chapter(s) {missing[:5]}: run  run.py {slug} --chapters "
-                  f"{chapters[i]}-{chapters[min(i + group, len(chapters)) - 1]} --video-only  first")
+            print(f"  [{label}] no mp4 for chapter(s) {missing[:5]}: run txt_to_youtube.py, "
+                  f"or  run.py {slug} --chapters {chapters[0]}-{chapters[-1]} --video-only  first")
         else:
             starts, t = [], 0.0
             for c in chs:  # mp4 durations, so markers and subtitles line up with the joined video
@@ -290,7 +294,7 @@ def run(slug, chapters, privacy=None, dry_run=False, group=1):
     if any(total > SHORT_LIMIT and not chs[0].get("youtube_id") for chs, _, total in todo) \
             and not long_uploads_allowed(yt):
         raise SystemExit("These videos are over 15 min, which YouTube allows only on a phone-verified "
-                         "channel: verify it at youtube.com/verify, or use a smaller --group.")
+                         "channel: verify it at youtube.com/verify, or upload fewer chapters.")
     for i, (chs, starts, _) in enumerate(todo):
         try:
             upload_video(yt, slug, book, chs, starts, cfg, privacy)
@@ -304,7 +308,7 @@ if __name__ == "__main__":
     p = chapter_parser(__doc__.splitlines()[0])
     p.add_argument("--privacy", choices=["private", "unlisted", "public"], help="default: config/youtube.json")
     p.add_argument("--dry-run", action="store_true", help="show titles and descriptions, send nothing")
-    p.add_argument("--group", type=int, default=1, metavar="N", help="N chapters per video (default 1)")
+    p.add_argument("--group", type=int, metavar="N", help="N chapters per video (default: the whole range is one video)")
     p.add_argument("--login", action="store_true", help="only sign in and save the token")
     p.add_argument("--create-playlist", metavar="NAME", help="find or create a playlist, save its id")
     args = p.parse_args()
@@ -314,4 +318,4 @@ if __name__ == "__main__":
         login()
         print(f"Signed in. Token saved to {TOKEN}")
     else:
-        run(args.slug, parse_chapters(args.chapters, args.slug), args.privacy, args.dry_run, max(1, args.group))
+        run(args.slug, parse_chapters(args.chapters, args.slug), args.privacy, args.dry_run, args.group)

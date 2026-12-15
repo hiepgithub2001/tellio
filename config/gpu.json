@@ -1,0 +1,6 @@
+{
+  "_comment": "Where txt_to_youtube.py voices and packages. ssh: user@host of the GPU PC (empty: run on this machine). root: this project's folder as the GPU PC sees it. python: its venv's python.",
+  "ssh": "lehiep@100.69.57.57",
+  "root": "/mnt/nas-ssd/tellio",
+  "python": "~/tellio/.venv/bin/python"
+}
