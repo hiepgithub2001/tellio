@@ -126,13 +126,15 @@ def whole(tts, slug, n, voice, cfg):
           f"in {(time.time() - t) / 60:.1f} min → {path}")
 
 
-def run(slug, chapters, voice=None):
+def run(slug, chapters, voice=None, tts=None):
+    """Returns the loaded model, so a caller can pass it back in for the next chapter."""
     cfg = load_config("voice.json")
     voice = voice or cfg["voice"]
-    tts = load_tts()
+    tts = tts or load_tts()
     check_voice(tts, voice)
     for n in chapters:
         voice_chapter(tts, slug, n, voice, cfg)
+    return tts
 
 
 if __name__ == "__main__":

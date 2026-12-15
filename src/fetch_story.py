@@ -157,6 +157,27 @@ def save_book(story_dir, book):
     tmp.replace(story_dir / "book.json")
 
 
+def save_cover(listing_html, listing_url, story_dir, session):
+    """Save the site's cover (og:image) once as cover-source.jpg; package.py builds
+    the story's one thumbnail, cover.jpg, from it."""
+    if any(story_dir.glob("cover-source.*")):
+        return
+    tag = BeautifulSoup(listing_html, "html.parser").find("meta", property="og:image")
+    if not tag or not tag.get("content"):
+        print("No cover image on the listing page; the thumbnail will use the title only.")
+        return
+    try:
+        from PIL import Image
+        r = session.get(urljoin(listing_url, tag["content"]), timeout=30,
+                        headers={**HEADERS, "Referer": listing_url})  # the image host checks the referer
+        r.raise_for_status()
+        import io
+        Image.open(io.BytesIO(r.content)).convert("RGB").save(story_dir / "cover-source.jpg", quality=95)
+        print(f"Cover saved: {story_dir / 'cover-source.jpg'}")
+    except Exception as e:  # a missing cover never stops the fetch
+        print(f"Cover not saved ({e}); the thumbnail will use the title only.")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("url")
@@ -194,6 +215,7 @@ def main():
     h1 = BeautifulSoup(listing_html, "html.parser").select_one("h1")
     book["title"] = re.sub("[\u200b-\u200f\ufeff]", "", h1.get_text(" ", strip=True)) if h1 else args.slug
     known = {c["n"]: c for c in book["chapters"]}
+    save_cover(listing_html, args.url, story_dir, session)
 
     # a long chapter can be split into parts on the site (chuong-87-1, chuong-87-2, …):
     # the parts are joined into one chapter folder

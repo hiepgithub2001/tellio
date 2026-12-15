@@ -5,3 +5,5 @@ vieneu
 imageio-ffmpeg
 soundfile
 numpy
+google-api-python-client   # upload.py only
+google-auth-oauthlib       # upload.py only

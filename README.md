@@ -1,14 +1,19 @@
 # Tellio
 
-Vietnamese audiobooks: a web chapter goes in; an mp3, subtitles and a video come out.
-One northern male narrator on VieNeu-TTS v3 Turbo. No LLM in the pipeline.
+Vietnamese audiobooks: a web chapter goes in; an mp3, subtitles and a video come out,
+and the video can go up to YouTube.
+One narrator, `basic`, cloned from the owner's own 7 s voice clip (`voices/basic.wav`)
+on VieNeu-TTS v3 Turbo. No LLM in the pipeline.
 
 ```
-fetch_story.py → clean.py → split.py → voice.py → join.py → package.py
-   raw.txt       clean.txt  script.json  segments/   out/*.wav   out/*.mp3 .srt .mp4
+fetch_story.py → clean.py → split.py → voice.py → join.py → package.py → upload.py
+   raw.txt       clean.txt  script.json  segments/   out/*.wav   out/*.mp4 .srt        YouTube
+                                         (wavs are deleted once the mp4 is made)
 ```
 
-Only `voice.py` is heavy: GPU recommended, CPU works at about 2× real time.
+Only `voice.py` is heavy: it runs on the GPU PC (RTX 4080 SUPER, about 50-70× real time);
+the NAS CPU manages about 1.2×. Measured: one 9-minute chapter goes from web page to a
+playable YouTube video in about 90 s; voicing 10 min of audio peaks at 2.9 GB of VRAM.
 
 System design (open in a browser): [`docs/system-design.html`](docs/system-design.html).
 Some details there predate the build; this README is current.
@@ -24,29 +29,185 @@ python3 -m venv .venv
 On Windows use `.venv\Scripts\python` and `.venv\Scripts\pip`. The first voice run
 downloads the model from Hugging Face. ffmpeg comes with `imageio-ffmpeg`.
 
-## Use
+## Use: end to end
 
-Run commands from `src/`.
+Two machines share one copy of the project. The **NAS** (`/mnt/ssd/tellio`) fetches
+and uploads. The **GPU PC** (WSL, reached from the NAS as `lehiep@100.69.57.57` over
+Tailscale) voices and packages; it sees the same folder at `/mnt/nas-ssd/tellio` over
+NFS, so nothing is copied back and forth. Each machine has its own venv:
+`/mnt/ssd/tellio/.venv` on the NAS, `~/tellio/.venv` on the GPU PC.
+Use the IP, not the name `wsl-rtx4080`: the SSH host key is saved under the IP.
+
+Every step skips finished work (tracked per chapter in `book.json`), so any command
+can simply be run again after a crash, a dropped connection or a full quota.
+
+### 0. Once: verify the YouTube channel
+
+Verify it by phone at youtube.com/verify. Without this YouTube refuses videos over
+15 min (so `--group` cannot work) and custom thumbnails.
+
+### 1. Fetch the story (NAS)
 
 ```bash
-cd src
-# 1. fetch chapters (writes stories/<slug>/chapters/NNNN/raw.txt and book.json)
-../.venv/bin/python fetch_story.py <listing_url> quan-khi --all      # or --max 2 to try; rerun to resume
-
-# 2. pick the narrator: same text read by every candidate voice → stories/quan-khi/voice_test/
-../.venv/bin/python voice.py quan-khi --chapters 1 --voices-test --blocks 4
-#    then set "voice" in config/voice.json
-
-# 3. everything else in one go
-../.venv/bin/python run.py quan-khi --chapters 1-2 --video
-
-# experiment: chapter 1 read as one whole text, to compare with the block version
-../.venv/bin/python voice.py quan-khi --chapters 1 --whole
+cd /mnt/ssd/tellio/src
+../.venv/bin/python fetch_story.py https://truyenfull.live/quan-khi/ quan-khi --all
 ```
 
-`run.py` takes `--from` / `--to` (clean, split, voice, join, package) and `--voice "Name"`.
-Every step can also run alone. Reruns are safe: a block whose text, voice and
-settings did not change is never generated again.
+Writes `stories/quan-khi/chapters/NNNN/raw.txt`, `book.json` and the site's cover as
+`cover-source.jpg`. It waits 1.5 s between pages: about 45 min for 1,730 chapters.
+`--max 10` fetches only the first 10.
+
+### 2. Optional: your own thumbnail (NAS), before step 3
+
+```bash
+cp /path/to/your-image.jpg /mnt/ssd/tellio/stories/quan-khi/cover-source.jpg
+rm -f /mnt/ssd/tellio/stories/quan-khi/cover.jpg
+```
+
+The picture is baked into every mp4, and the wavs are gone after packaging, so pick
+it before making the videos. See "Story picture" below.
+
+### 3. Voice and make the mp4s (GPU PC, started from the NAS)
+
+```bash
+tmux new -s render "ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python run.py quan-khi --chapters 24-83 --video-only'"
+```
+
+Runs clean → split → voice → join → package, about 1 min per chapter, and leaves
+`chapters/NNNN/out/chuong-NNNN.mp4` and `.srt`. tmux keeps it alive if the connection
+drops: `Ctrl-b d` to leave it, `tmux attach -t render` to look again.
+One chapter without tmux:
+
+```bash
+ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python run.py quan-khi --chapters 4 --video-only'
+```
+
+### 4. Once per story: its playlist (NAS)
+
+```bash
+cd /mnt/ssd/tellio/src
+../.venv/bin/python upload.py quan-khi --create-playlist quan_khi
+```
+
+Finds or creates the playlist and saves its id as `playlist_id` in
+`config/youtube.json` (a new story's playlist replaces the old id there).
+
+### 5. Upload, 20 chapters per video (NAS)
+
+```bash
+cd /mnt/ssd/tellio/src
+../.venv/bin/python upload.py quan-khi --chapters 4-83 --group 20 --dry-run   # preview, sends nothing
+../.venv/bin/python upload.py quan-khi --chapters 4-83 --group 20             # 4 videos
+```
+
+Each video is titled like "Quan Khí - Chương 4-23", with merged subtitles and a
+chapter-marker line per chapter in the description. 4 videos fit the daily quota, so
+80 chapters a day. The quota resets at midnight Pacific time (15:00 in Vietnam); if it
+runs out mid-run, run the same command the next day. Without `--group` each chapter is
+its own video. Chapters 1-3 of quan-khi went up as single videos, so its groups start at 4.
+
+### Check progress (NAS)
+
+```bash
+cd /mnt/ssd/tellio && .venv/bin/python -c "import json,collections;b=json.load(open('stories/quan-khi/book.json'));print(collections.Counter(c['status'] for c in b['chapters']))"
+```
+
+### A day of quan-khi
+
+```bash
+# morning: render the next 80 chapters (about 80 min)
+tmux new -s render "ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python run.py quan-khi --chapters 84-163 --video-only'"
+# after 15:00: upload them as 4 videos of 20
+cd /mnt/ssd/tellio/src
+../.venv/bin/python upload.py quan-khi --chapters 84-163 --group 20 --dry-run
+../.venv/bin/python upload.py quan-khi --chapters 84-163 --group 20
+```
+
+### Other commands
+
+```bash
+cd /mnt/ssd/tellio/src
+# compare narrators: the same text in every candidate voice → stories/quan-khi/voice_test/
+../.venv/bin/python voice.py quan-khi --chapters 1 --voices-test --blocks 4
+#   then set "voice" in config/voice.json (now: basic)
+
+# one step alone, or a range of steps
+../.venv/bin/python run.py quan-khi --chapters 4 --from voice --to join   # stops before package, so the wavs stay
+
+# sign in to YouTube again (the token expires every 7 days while the Google app is in Testing)
+../.venv/bin/python upload.py quan-khi --login
+```
+
+`run.py` takes `--from` / `--to` (clean, split, voice, join, package), `--voice NAME`,
+`--video` (mp3 and mp4) or `--video-only` (mp4 only), and `--keep-wav`.
+A block whose text, voice and settings did not change is never generated again
+while its wav still exists.
+
+## Disk space
+
+The wav files are large (about 140 MB a chapter) and only feed the packager, so
+`package.py` deletes `segments/` and `out/chuong-NNNN.wav` once the mp3/mp4 is made.
+A packaged chapter keeps only its mp4 (or mp3) and srt, about 10 MB. `run.py` voices,
+joins and packages one chapter at a time, so wavs never pile up. Pass `--keep-wav`
+to keep them, for example to listen to single blocks. Re-voicing a chapter after its
+wavs are gone generates every block again (about a minute on the GPU).
+
+## Story picture (thumbnail)
+
+One picture per story, used for every chapter. To use your own image, save it as
+`stories/<slug>/cover-source.jpg` (any common format; replace the fetcher's one),
+delete `stories/<slug>/cover.jpg`, then package again. The packager makes `cover.jpg`:
+your image on the right, a blurred copy behind it, the book title on the left. With no
+picture at all, `cover.jpg` is the title on a dark background. To use an image exactly
+as it is, save it as `cover.jpg` yourself (16:9, 1280x720 is best).
+
+Custom YouTube thumbnails need a phone-verified channel (youtube.com/verify). Until
+then the upload skips the thumbnail; YouTube picks a frame of the video, which shows
+the same picture. A rerun of `upload.py` sets the thumbnail once the channel is verified.
+
+## Upload to YouTube
+
+`upload.py` sends `out/chuong-NNNN.mp4` with its subtitles (`.srt`), the cover as
+thumbnail, and the title and description from `config/youtube.json`. It is a separate
+command on purpose: `run.py` never publishes anything.
+
+One-time setup (about 10 minutes):
+1. In [Google Cloud Console](https://console.cloud.google.com/) create a project and
+   enable **YouTube Data API v3**.
+2. **OAuth consent screen**: type External, add your own Google account as a test user.
+3. **Credentials → Create credentials → OAuth client ID → Desktop app**. Download the
+   JSON to `secrets/youtube_client.json` (`secrets/` is gitignored).
+4. `../.venv/bin/python upload.py quan-khi --login`: open the link it prints, allow
+   access, then paste back the localhost address the browser ends on (works over SSH).
+
+```bash
+../.venv/bin/python upload.py quan-khi --create-playlist quan_khi  # once; saves playlist_id
+../.venv/bin/python upload.py quan-khi --chapters 1-2 --dry-run   # check titles, send nothing
+../.venv/bin/python upload.py quan-khi --chapters 1-2             # public by default (config/youtube.json)
+../.venv/bin/python upload.py quan-khi --chapters 1-2 --privacy private   # override for one run
+```
+
+- Each video id is saved in `book.json` (`youtube_id`, status `uploaded`), so a rerun
+  skips what is already up and finishes half-done chapters (subtitles, playlist).
+- **Quota**: the API allows 10,000 units a day and one upload costs 2,050
+  (video 1,600 + subtitles 400 + playlist 50), so **4 videos a day**. When the quota runs out
+  the run stops cleanly; rerun the same command the next day. More quota needs a request to Google.
+- **Several chapters per video** (`--group N`, default 1): the quota counts uploads, not
+  minutes, so `--group 20` puts up 80 chapters a day instead of 4. The chapter mp4s are
+  joined without re-encoding (seconds), their subtitles merged, and the description lists
+  each chapter's start time, which YouTube shows as chapter markers. The joined files are
+  deleted after the upload. Videos over 15 min need a phone-verified channel; the upload
+  checks this first. A video never mixes chapters already uploaded with new ones, so start
+  a grouped run after the last uploaded chapter:
+  ```
+  python src/upload.py quan-khi --chapters 4-83 --group 20 --dry-run   # 4 videos, see titles + markers
+  python src/upload.py quan-khi --chapters 4-83 --group 20
+  ```
+- **Private until audited**: Google locks videos uploaded from an unverified API project to
+  private. Change them to public in YouTube Studio, or pass Google's API audit
+  (free form, takes weeks) to upload as unlisted or public directly.
+- Videos are marked as AI-made (YouTube's altered or synthetic content label), as the
+  voice is. Custom thumbnails need a phone-verified channel (youtube.com/verify).
 
 Tests: `.venv/bin/python tests/test_text.py`
 
@@ -56,20 +217,25 @@ Tests: `.venv/bin/python tests/test_text.py`
 stories/<slug>/
   source.txt, book.json          from the fetcher; book.json has a status per chapter
   voice_test/<voice>.wav         from voice.py --voices-test
-  cover.jpg                      optional picture for the mp4
+  cover-source.jpg               the story's picture (yours, or the site's cover the fetcher saved)
+  cover.jpg                      built from it once: 1280x720, used in every mp4 and as every
+                                 video's YouTube thumbnail. Delete it to rebuild.
   chapters/NNNN/
     raw.txt                      as fetched, never edited
     clean.txt                    tidied text, "— " marks dialogue, "***" a scene break
     script.json                  one block per title, paragraph or dialogue line:
                                  text, spoken (how VieNeu reads it), pause_after,
                                  then wav, duration, start, end
-    segments/NNNN-<hash>.wav     one file per block
-    out/chuong-NNNN.wav .mp3 .srt .mp4
+    segments/NNNN-<hash>.wav     one file per block (deleted after packaging)
+    out/chuong-NNNN.wav          the joined chapter (deleted after packaging)
+    out/chuong-NNNN.mp3 .srt .mp4
 config/
+  youtube.json                   upload title, description, tags, privacy, playlist
   voice.json                     narrator voice, candidates, temperature, batch size
   pauses.json                    silence after each kind of block (seconds), jitter
   abbreviations.json             words to rewrite before speaking
 src/                             the modules
+secrets/                         YouTube OAuth client and token (gitignored)
 tests/test_text.py
 ```
 

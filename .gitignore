@@ -10,3 +10,6 @@ stories/*
 *.wav
 *.mp3
 *.mp4
+
+# YouTube OAuth client and token: never commit
+secrets/

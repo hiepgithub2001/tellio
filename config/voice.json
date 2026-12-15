@@ -1,6 +1,6 @@
 {
   "_comment": "voice = the narrator. candidates = northern male presets for the voice test (Thiện Minh, Thiền Tâm Đức, Thanh Bình are labelled storytelling).",
-  "voice": "Thanh Bình",
+  "voice": "basic",
   "candidates": [
     "Thiện Minh",
     "Thiền Tâm Đức",

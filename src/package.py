@@ -5,14 +5,17 @@
   srt: subtitles from block timings; long blocks are cut at sentence ends and
        commas, with time shared out by length (close, not word-exact)
   mp4: a still picture plus the audio, for YouTube and TikTok. The picture is
-       stories/<slug>/cover.jpg (or .png) if present, otherwise a dark screen.
+       stories/<slug>/cover.jpg: one picture per story, also every video's YouTube
+       thumbnail. Built once from cover-source.* or the book title (see find_cover).
 
 ffmpeg comes bundled with the imageio-ffmpeg package, on Linux and Windows.
 
-Usage:  python src/package.py <slug> [--chapters 1-2] [--video]
+Usage:  python src/package.py <slug> [--chapters 1-2] [--video | --video-only]
+        --video-only: mp4 and srt, no mp3 (audio evened the same way)
 """
 
 import re
+import shutil
 import subprocess
 
 import imageio_ffmpeg
@@ -63,14 +66,74 @@ def make_srt(blocks):
     return "\n".join(lines)
 
 
-def find_cover(slug):
+FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
+
+
+def wrap(draw, text, font, width):
+    lines, line = [], ""
+    for word in text.split():
+        test = f"{line} {word}".strip()
+        if draw.textlength(test, font=font) <= width or not line:
+            line = test
+        else:
+            lines.append(line)
+            line = word
+    return lines + [line] if line else lines
+
+
+def make_cover(book_title, source, path):
+    """One 1280x720 picture per story. With a cover-source image: the cover on the
+    right over a blurred, darkened copy of itself, the book title on the left.
+    Without one: the title on a dark background. DejaVu fonts cover Vietnamese."""
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+    W, H = 1280, 720
+    text_width = 1088
+    if source:
+        art = Image.open(source).convert("RGB")
+        scale = max(W / art.width, H / art.height)
+        back = art.resize((round(art.width * scale), round(art.height * scale)))
+        back = back.crop(((back.width - W) // 2, (back.height - H) // 2, (back.width + W) // 2, (back.height + H) // 2))
+        img = ImageEnhance.Brightness(back.filter(ImageFilter.GaussianBlur(28))).enhance(0.35)
+        h = H - 80
+        front = art.resize((round(art.width * h / art.height), h))
+        img.paste(front, (W - front.width - 40, 40))
+        text_width = W - front.width - 40 - 96 - 48
+    else:
+        img = Image.new("RGB", (W, H), "#14161a")
+    d = ImageDraw.Draw(img)
+    small = ImageFont.truetype(FONT_DIR + "DejaVuSans.ttf", 34)
+    size = 120
+    big = ImageFont.truetype(FONT_DIR + "DejaVuSerif-Bold.ttf", size)
+    while size > 48 and (max(d.textlength(w, font=big) for w in book_title.split()) > text_width
+                         or len(wrap(d, book_title, big, text_width)) * size * 1.15 > H - 350):
+        size -= 8
+        big = ImageFont.truetype(FONT_DIR + "DejaVuSerif-Bold.ttf", size)
+    d.rectangle([96, 220, 176, 228], fill="#f2a93b")
+    d.text((96, 250), "TRUYỆN AUDIO", font=small, fill="#c9d1cc")
+    y = 310
+    for line in wrap(d, book_title, big, text_width)[:3]:
+        d.text((96, y), line, font=big, fill="#f4f6f5")
+        y += round(size * 1.15)
+    img.save(path, "JPEG", quality=90)
+    return path
+
+
+def find_cover(slug, build=True):
+    """The story's one picture: cover.jpg (or .png), used in every mp4 and as every
+    YouTube thumbnail. Built once from cover-source.* (the fetcher saves the site's
+    cover there) or from the book title. Delete cover.jpg to build it again."""
+    folder = story_dir(slug)
     for name in ("cover.jpg", "cover.png"):
-        if (story_dir(slug) / name).exists():
-            return story_dir(slug) / name
-    return None
+        if (folder / name).exists():
+            return folder / name
+    if not build:
+        return None
+    source = next(iter(sorted(folder.glob("cover-source.*"))), None)
+    title = load_json(folder / "book.json")["title"]
+    return make_cover(title, source, folder / "cover.jpg")
 
 
-def run(slug, chapters, video=False):
+def run(slug, chapters, video=False, video_only=False, keep_wav=False):
     for n in chapters:
         folder = chapter_dir(slug, n)
         script = load_json(folder / "script.json")
@@ -79,28 +142,39 @@ def run(slug, chapters, video=False):
         out = folder / "out"
         wav, mp3 = out / f"chuong-{n:04d}.wav", out / f"chuong-{n:04d}.mp3"
 
-        ffmpeg("-i", str(wav), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ac", "1",
-               "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", str(mp3))
+        loudnorm = ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ac", "1", "-ar", "44100"]
         (out / f"chuong-{n:04d}.srt").write_text(make_srt(script["blocks"]), encoding="utf-8")
-        made = ["mp3", "srt"]
+        made = ["srt"]
+        if video_only:
+            mp3.unlink(missing_ok=True)  # an old mp3 would no longer match the video
+        else:
+            ffmpeg("-i", str(wav), *loudnorm, "-c:a", "libmp3lame", "-b:a", "128k", str(mp3))
+            made.insert(0, "mp3")
 
-        if video:
+        if video or video_only:
             cover = find_cover(slug)
-            picture = (["-loop", "1", "-i", str(cover)] if cover else
-                       ["-f", "lavfi", "-i", "color=c=0x14161a:s=1280x720:r=1"])
-            ffmpeg(*picture, "-i", str(mp3),
+            picture = ["-loop", "1", "-i", str(cover)]
+            sound = ["-i", str(wav), *loudnorm] if video_only else ["-i", str(mp3)]
+            ffmpeg(*picture, *sound,
                    "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
                           "pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
                    "-r", "1", "-c:v", "libx264", "-tune", "stillimage",
-                   "-c:a", "aac", "-b:a", "160k", "-shortest", str(out / f"chuong-{n:04d}.mp4"))
+                   "-c:a", "aac", "-b:a", "160k", "-shortest",
+                   "-t", f"{script['duration']:.3f}",  # -shortest alone lets the picture run ~1 min past the audio
+                   str(out / f"chuong-{n:04d}.mp4"))
             made.append("mp4")
 
+        if not keep_wav:  # wavs are big (~140 MB a chapter) and only needed to make the files above
+            wav.unlink(missing_ok=True)
+            shutil.rmtree(folder / "segments", ignore_errors=True)
         set_status(slug, n, "packaged")
-        print(f"  [{n:04d}] {', '.join(made)} in {out}")
+        print(f"  [{n:04d}] {', '.join(made)} in {out}" + ("" if keep_wav else "; wavs deleted"))
 
 
 if __name__ == "__main__":
     p = chapter_parser(__doc__.splitlines()[0])
     p.add_argument("--video", action="store_true", help="also make an mp4 with a still picture")
+    p.add_argument("--video-only", action="store_true", help="mp4 and srt only, no mp3")
+    p.add_argument("--keep-wav", action="store_true", help="keep segments/ and the chapter wav")
     args = p.parse_args()
-    run(args.slug, parse_chapters(args.chapters, args.slug), args.video)
+    run(args.slug, parse_chapters(args.chapters, args.slug), args.video, args.video_only, args.keep_wav)

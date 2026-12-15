@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from clean import clean_text  # noqa: E402
 from package import make_srt, pieces, stamp  # noqa: E402
 from split import make_blocks  # noqa: E402
+from upload import clock, group_metadata, metadata, shift_srt  # noqa: E402
 
 PAUSES = {"after_title": 1.5, "between_paragraphs": 0.7, "dialogue_edge": 0.5,
           "between_dialogue": 0.4, "scene_break": 1.5, "end_of_chapter": 2.0,
@@ -51,6 +52,29 @@ def test_srt():
     assert all(len(p) <= 84 for p in pieces(long))
     srt = make_srt([{"type": "dialogue", "text": "Chào. Bạn khỏe không?", "start": 0, "end": 2}])
     assert "— Chào." in srt and "00:00:02,000" in srt
+
+
+def test_youtube_metadata():
+    cfg = {"title": "{book} - {chapter_title}", "description": "{chapter_title} #{book_tag}",
+           "tags": [], "category": "24"}
+    meta = metadata({"title": "Quan Khí"}, {"n": 1, "title": "Chương 1: <Gạch>"}, cfg, "private")
+    assert meta["snippet"]["title"] == "Quan Khí - Chương 1: Gạch", meta
+    assert meta["snippet"]["description"] == "Chương 1: <Gạch> #QuanKhí"
+    assert meta["status"]["containsSyntheticMedia"] is True
+    long = metadata({"title": "B" * 90}, {"n": 2, "title": "C" * 90}, cfg, "unlisted")
+    assert len(long["snippet"]["title"]) == 100
+
+
+def test_group_upload():
+    srt = "1\n00:00:01,000 --> 00:00:02,500\nA\n\n2\n00:00:03,000 --> 00:00:04,000\nB\n"
+    assert shift_srt(srt, 600.25, 7) == ["7\n00:10:01,250 --> 00:10:02,750\nA", "8\n00:10:03,250 --> 00:10:04,250\nB"]
+    assert clock(65) == "01:05" and clock(3725) == "1:02:05"
+    cfg = {"title": "", "description": "", "tags": [], "category": "24",
+           "group_title": "{book} - Chương {first}-{last}", "group_description": "{chapters}"}
+    chs = [{"n": 4, "title": "Chương 4: A"}, {"n": 5}]
+    meta = group_metadata({"title": "Quan Khí"}, chs, [0, 523.4], cfg, "public")
+    assert meta["snippet"]["title"] == "Quan Khí - Chương 4-5"
+    assert meta["snippet"]["description"] == "00:00 Chương 4: A\n08:43 Chương 5"
 
 
 if __name__ == "__main__":
