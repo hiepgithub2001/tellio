@@ -52,11 +52,17 @@ def render(slug, chapters):
     args = f"run.py {slug} --chapters {spec(chapters)} --video-only"
     if gpu.get("ssh"):
         print(f"Making {len(chapters)} chapter(s) on {gpu['ssh']} (about 40 s each)", flush=True)
-        cmd = ["ssh", "-o", "BatchMode=yes", gpu["ssh"], f"cd {gpu['root']}/src && {gpu['python']} {args}"]
+        # keepalive: if the GPU PC switches off or sleeps, ssh gives up after ~1 min instead of hanging
+        cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
+               "-o", "ServerAliveCountMax=4", gpu["ssh"], f"cd {gpu['root']}/src && {gpu['python']} {args}"]
     else:
         print(f"Making {len(chapters)} chapter(s) on this machine", flush=True)
         cmd = [sys.executable, *args.split()]
-    subprocess.run(cmd, cwd=SRC, check=True)
+    if subprocess.run(cmd, cwd=SRC).returncode != 0:
+        done = [n for n in chapters if upload.mp4_path(slug, n).exists()]
+        raise SystemExit(f"\nRendering stopped ({len(done)} of {len(chapters)} chapters made). Nothing was "
+                         f"uploaded. If the GPU PC was switched off, start it (and WSL), then run the same "
+                         f"command again: finished chapters and finished blocks are kept.")
 
 
 def main():

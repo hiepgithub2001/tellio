@@ -118,6 +118,11 @@ def make_cover(book_title, source, path):
     return path
 
 
+def part(path):
+    """chuong-0001.mp4 -> chuong-0001.part.mp4: written first, renamed when complete."""
+    return path.with_name(path.stem + ".part" + path.suffix)
+
+
 def find_cover(slug, build=True):
     """The story's one picture: cover.jpg (or .png), used in every mp4 and as every
     YouTube thumbnail. Built once from cover-source.* (the fetcher saves the site's
@@ -148,7 +153,8 @@ def run(slug, chapters, video=False, video_only=False, keep_wav=False):
         if video_only:
             mp3.unlink(missing_ok=True)  # an old mp3 would no longer match the video
         else:
-            ffmpeg("-i", str(wav), *loudnorm, "-c:a", "libmp3lame", "-b:a", "128k", str(mp3))
+            ffmpeg("-i", str(wav), *loudnorm, "-c:a", "libmp3lame", "-b:a", "128k", str(part(mp3)))
+            part(mp3).replace(mp3)
             made.insert(0, "mp3")
 
         if video or video_only:
@@ -161,7 +167,9 @@ def run(slug, chapters, video=False, video_only=False, keep_wav=False):
                    "-r", "1", "-c:v", "libx264", "-tune", "stillimage",
                    "-c:a", "aac", "-b:a", "160k", "-shortest",
                    "-t", f"{script['duration']:.3f}",  # -shortest alone lets the picture run ~1 min past the audio
-                   str(out / f"chuong-{n:04d}.mp4"))
+                   str(part(out / f"chuong-{n:04d}.mp4")))
+            # renamed only when complete: an mp4 that exists is whole, so the uploader can trust it
+            part(out / f"chuong-{n:04d}.mp4").replace(out / f"chuong-{n:04d}.mp4")
             made.append("mp4")
 
         if not keep_wav:  # wavs are big (~140 MB a chapter) and only needed to make the files above

@@ -85,7 +85,9 @@ def voice_chapter(tts, slug, n, voice, cfg):
         audios = tts.infer_batch([b["text"] for b in group], voice=voice,
                                  temperature=cfg["temperature"])
         for b, audio in zip(group, audios):
-            tts.save(audio, folder / b["wav"])
+            part = folder / (b["wav"][:-4] + ".part.wav")  # renamed when complete: a crash
+            tts.save(audio, part)                           # never leaves a half file that
+            part.replace(folder / b["wav"])                 # a rerun would take as done
             b["duration"] = round(len(audio) / tts.sample_rate, 3)
             audio_s += b["duration"]
         save_json(script_path, script)  # checkpoint after every group
