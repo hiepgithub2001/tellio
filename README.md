@@ -55,7 +55,9 @@ It checks each chapter for an mp4, makes the missing ones on the GPU PC (named i
 `config/gpu.json`; leave `ssh` empty to run on this machine), then uploads chapters
 21-40 as one video "Quan Khí - Chương 21-40". The range you give is always exactly one
 video: `--chapters 41` makes a one-chapter video. To split a range into several videos
-add `--group N`: `--chapters 41-120 --group 20` makes 4 videos of 20 chapters. The story name can be left out while
+add `--group N`: `--chapters 41-120 --group 20` makes 4 videos of 20 chapters. Each group is
+uploaded as soon as it is rendered; if YouTube refuses (daily quota), the rest is still
+rendered, and the same command the next day only uploads. The story name can be left out while
 `stories/` holds one story (`txt_to_youtube.py quan-khi --chapters 21-40` otherwise).
 Steps 3 and 5 below are what it runs, for doing one part alone.
 

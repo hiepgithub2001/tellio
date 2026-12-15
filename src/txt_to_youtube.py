@@ -5,7 +5,9 @@
      packaged (run.py --video-only). This runs on the GPU PC over ssh when
      config/gpu.json names one, otherwise on this machine.
   2. The chapters are uploaded as ONE video: subtitles, chapter markers, thumbnail,
-     playlist (upload.py).
+     playlist (upload.py). With --group N, one video per N chapters, and each group
+     is uploaded as soon as it is made, before the next group is rendered. If YouTube
+     refuses (daily quota), the remaining groups are still rendered.
 
 Chapters must be fetched first (fetch_story.py). Every step skips finished work,
 so after a crash, a dropped connection or a full quota just run it again.
@@ -103,11 +105,24 @@ def main():
     if (args.group or len(chapters)) > 1 and not upload.long_uploads_allowed(upload.login()):
         raise SystemExit("Several chapters make a video over 15 min, which YouTube allows only on a "
                          "phone-verified channel: verify it at youtube.com/verify first.")
-    if todo:
-        render(slug, todo)
-    if missing := [n for n in chapters if not upload.mp4_path(slug, n).exists()]:
-        raise SystemExit(f"No mp4 for chapter(s) {spec(missing)}: see the output above")
-    upload.run(slug, chapters, args.privacy, group=args.group)
+    size = args.group or len(chapters)
+    stopped = None  # why uploads stopped (e.g. the daily quota); rendering goes on regardless
+    for i in range(0, len(chapters), size):
+        video = chapters[i:i + size]
+        if todo := [n for n in video if not upload.mp4_path(slug, n).exists()]:
+            render(slug, todo)
+        if missing := [n for n in video if not upload.mp4_path(slug, n).exists()]:
+            raise SystemExit(f"No mp4 for chapter(s) {spec(missing)}: see the output above")
+        if stopped:
+            continue
+        print(f"\n== upload chapters {spec(video)} ==", flush=True)
+        try:  # each group goes up as soon as it is made
+            upload.run(slug, video, args.privacy)
+        except SystemExit as e:
+            stopped = str(e)
+            print(f"Uploads stopped: {stopped}\nRendering the remaining chapters anyway.", flush=True)
+    if stopped:
+        raise SystemExit(f"\nAll chapters are made; uploads stopped early: {stopped}")
 
 
 if __name__ == "__main__":
