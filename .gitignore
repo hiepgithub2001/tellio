@@ -13,3 +13,6 @@ stories/*
 
 # YouTube OAuth client and token: never commit
 secrets/
+
+# run logs
+logs-*
