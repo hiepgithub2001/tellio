@@ -61,6 +61,14 @@ rendered, and the same command the next day only uploads. The story name can be 
 `stories/` holds one story (`txt_to_youtube.py quan-khi --chapters 21-40` otherwise).
 Steps 3 and 5 below are what it runs, for doing one part alone.
 
+To use the GPU for the whole story first and upload later (the daily upload cap is the
+slow part), render everything once, then upload in groups day by day:
+
+```bash
+tmux new -s render "../.venv/bin/python txt_to_youtube.py --chapters 1-1730 --render-only"  # ~18 h
+../.venv/bin/python txt_to_youtube.py --chapters 121-1730 --group 20   # each day; stops at the cap
+```
+
 ### 0. Once: verify the YouTube channel
 
 Verify it by phone at youtube.com/verify. Without this YouTube refuses videos over
