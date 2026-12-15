@@ -23,6 +23,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -94,6 +95,16 @@ def inspect(url, session):
 
 
 CHAPTER_NUMBER = re.compile(r"chuong-(\d+)")
+GARBLED = re.compile("∆∞|·∫|·ªù|ƒë")  # Vietnamese UTF-8 shown as Mac Roman
+
+
+def repair(text):
+    """Undo Vietnamese UTF-8 that was decoded as Mac Roman ("Ch∆∞∆°ng" -> "Chương").
+    The site's variant writes byte A0 as "Ý" instead of "†"."""
+    try:
+        return unicodedata.normalize("NFC", text.replace("Ý", "†").encode("mac_roman").decode("utf-8"))
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
 
 
 def get_retry(url, session, tries=3):
@@ -200,6 +211,10 @@ def main():
             title, bodies = "", []
             for u in urls:
                 t, b = extract_content(get_retry(u, session))
+                if GARBLED.search(t + b):  # stored garbled on the site: undo it
+                    t, b = repair(t), repair(b)
+                    if GARBLED.search(t + b):
+                        print(f"  [{n}] text looks garbled (wrong character set), check raw.txt")
                 title = title or t
                 bodies.append(b)
                 if len(urls) > 1:
