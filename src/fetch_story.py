@@ -184,18 +184,29 @@ def main():
     book["title"] = re.sub("[\u200b-\u200f\ufeff]", "", h1.get_text(" ", strip=True)) if h1 else args.slug
     known = {c["n"]: c for c in book["chapters"]}
 
-    todo = []
+    # a long chapter can be split into parts on the site (chuong-87-1, chuong-87-2, …):
+    # the parts are joined into one chapter folder
+    parts = {}
     for i, link in enumerate(links, 1):
-        n = chapter_number(link, i)
-        if args.refetch or not (chapters_dir / f"{n:04d}" / "raw.txt").exists():
-            todo.append((n, link))
-    print(f"{len(links)} chapters listed, {len(links) - len(todo)} already saved, "
+        parts.setdefault(chapter_number(link, i), []).append(link)
+    todo = [(n, urls) for n, urls in parts.items()
+            if args.refetch or not (chapters_dir / f"{n:04d}" / "raw.txt").exists()]
+    print(f"{len(parts)} chapters listed ({len(links)} pages), {len(parts) - len(todo)} already saved, "
           f"{len(todo)} to fetch, {args.delay}s apart.")
 
     failures = 0
-    for k, (n, link) in enumerate(todo, 1):
+    for k, (n, urls) in enumerate(todo, 1):
         try:
-            title, body = extract_content(get_retry(link, session))
+            title, bodies = "", []
+            for u in urls:
+                t, b = extract_content(get_retry(u, session))
+                title = title or t
+                bodies.append(b)
+                if len(urls) > 1:
+                    time.sleep(args.delay)
+            body = "\n".join(b for b in bodies if b)
+            if len(urls) > 1:  # "Chương 87-1: Tên (1)" -> "Chương 87: Tên"
+                title = re.sub(r"\s*\(1\)\s*$", "", re.sub(r"^(Chương \d+)-1\b", r"\1", title))
             failures = 0
         except requests.RequestException as e:
             failures += 1
@@ -204,6 +215,7 @@ def main():
                 print("  5 failures in a row, stopping. Run again to resume.")
                 break
             continue
+        link = urls[0]
         if not body:
             print(f"  [{n}] empty page, skipped (check content_selector with --inspect)")
             continue
@@ -212,7 +224,7 @@ def main():
         chapter_title = title or f"Chương {n}"
         (ch_dir / "raw.txt").write_text(f"{chapter_title}\n\n{body}\n", encoding="utf-8")
         entry = known.setdefault(n, {"n": n})
-        entry.update({"title": chapter_title, "url": link})
+        entry.update({"title": chapter_title, "url": link, **({"parts": urls} if len(urls) > 1 else {})})
         if args.refetch or "status" not in entry:
             entry["status"] = "fetched"
         if n not in {c["n"] for c in book["chapters"]}:
