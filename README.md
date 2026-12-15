@@ -272,3 +272,20 @@ tests/test_text.py
   (`pip install "vieneu[watermark]"`); the requirements here leave it out.
 - Owning the site is not the same as holding audio rights to a novel: get the author's
   or translator's permission before publishing narrated chapters.
+
+## Film voice-over (thuyết minh)
+
+A Vietnamese voice track for a film in Jellyfin, read from its Vietnamese subtitle in
+the `basic` voice. The film's own files are never changed: the track is a separate
+`<film>.vie.mka` next to the video, which Jellyfin lists as an extra audio track.
+
+```bash
+.venv/bin/python src/dub.py "Infernal Affairs" --scene 10:00-13:00   # test: films/<film>/out/scene.mp4
+.venv/bin/python src/dub.py "Infernal Affairs"                       # whole film → Jellyfin
+```
+
+Each line starts when its subtitle appears and must end before the next one appears.
+It plays at normal speed when it fits; otherwise it is sped up just enough (pitch kept).
+A line that would need over 1.5× is voiced once more and the shorter take is kept.
+`films/<film>/report.json` counts the lines per speed. Settings: `config/dub.json`.
+Tests: `.venv/bin/python tests/test_dub.py`.

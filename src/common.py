@@ -17,6 +17,11 @@ def chapter_dir(slug, n):
     return story_dir(slug) / "chapters" / f"{n:04d}"
 
 
+def film_dir(name):
+    """One folder per dubbed film: films/<name>/ (script.json, segments/, out/)."""
+    return ROOT / "films" / name
+
+
 def load_json(path, default=None):
     path = Path(path)
     if not path.exists():

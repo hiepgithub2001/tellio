@@ -1,0 +1,16 @@
+{
+  "_comment": "Film voice-over (dub.py). speed_cap: a line never plays faster than this; one that would need more is voiced once more (retakes), then capped and may run late. duck_db: how much the film is turned down while the voice speaks. voice_rms_db: loudness of each line before mixing. voice_gain_db: the voice track against the film in the final mix.",
+  "voice": "basic",
+  "speed_cap": 1.5,
+  "retakes": 1,
+  "voice_rms_db": -20,
+  "duck_db": 12,
+  "duck_attack_s": 0.08,
+  "duck_release_s": 0.3,
+  "duck_pad_before_s": 0.12,
+  "duck_pad_after_s": 0.25,
+  "voice_gain_db": 0,
+  "track_title": "Vietnamese AI Voice-over",
+  "track_language": "vie",
+  "bitrate": "160k"
+}

@@ -53,15 +53,24 @@ def check_voice(tts, voice):
                          f"or put {voice}.wav in {VOICES}")
 
 
-def block_hash(text, voice, temperature):
+def block_hash(text, voice, temperature, take=1):
+    """take 2, 3 … give the same text a new file: another reading, for a film line that
+    came out too long. Take 1 keeps the old key, so existing audiobook blocks stay valid."""
     clip = VOICES / f"{voice}.wav"   # a re-recorded clip must regenerate the blocks
     clip_id = hashlib.sha1(clip.read_bytes()).hexdigest() if clip.exists() else ""
-    key = json.dumps([MODEL, voice, clip_id, temperature, text], ensure_ascii=False)
+    parts = [MODEL, voice, clip_id, temperature, text] + ([take] if take > 1 else [])
+    key = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
 
 
 def voice_chapter(tts, slug, n, voice, cfg):
-    folder = chapter_dir(slug, n)
+    voice_folder(tts, chapter_dir(slug, n), voice, cfg, label=f"{n:04d}")
+    set_status(slug, n, "voiced")
+
+
+def voice_folder(tts, folder, voice, cfg, label=None):
+    """Voice every block of folder/script.json into folder/segments/: a chapter or a film."""
+    label = label or folder.name
     script_path = folder / "script.json"
     script = load_json(script_path)
     seg_dir = folder / "segments"
@@ -69,14 +78,14 @@ def voice_chapter(tts, slug, n, voice, cfg):
 
     todo = []
     for b in script["blocks"]:
-        h = block_hash(b["text"], voice, cfg["temperature"])
+        h = block_hash(b["text"], voice, cfg["temperature"], b.get("take", 1))
         b["wav"] = f"segments/{b['id']:04d}-{h}.wav"
         b["voice"] = voice
         if (folder / b["wav"]).exists():
             b["duration"] = round(sf.info(str(folder / b["wav"])).duration, 3)
         else:
             todo.append(b)
-    print(f"  [{n:04d}] {len(script['blocks'])} blocks, {len(todo)} to generate with {voice}")
+    print(f"  [{label}] {len(script['blocks'])} blocks, {len(todo)} to generate with {voice}")
 
     started, audio_s = time.time(), 0.0
     size = max(1, cfg["batch_size"])
@@ -94,10 +103,9 @@ def voice_chapter(tts, slug, n, voice, cfg):
         print(f"    {min(i + size, len(todo))}/{len(todo)} blocks done")
 
     save_json(script_path, script)
-    set_status(slug, n, "voiced")
     if todo:
         took = time.time() - started
-        print(f"  [{n:04d}] {audio_s / 60:.1f} min of audio in {took / 60:.1f} min "
+        print(f"  [{label}] {audio_s / 60:.1f} min of audio in {took / 60:.1f} min "
               f"({audio_s / took:.1f}× real time)")
 
 

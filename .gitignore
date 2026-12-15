@@ -16,3 +16,6 @@ secrets/
 
 # run logs
 logs-*
+
+# film voice-over work files (dub.py)
+films/
