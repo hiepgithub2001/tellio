@@ -1,0 +1,4 @@
+{
+  "_comment": "Whole-word replacements done by the cleaner. VieNeu already reads numbers, dates, UBND, HĐND and TP.HCM. Add only words you hear read wrongly.",
+  "v.v.": "vân vân"
+}

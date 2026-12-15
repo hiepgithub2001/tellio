@@ -1,0 +1,7 @@
+# Tellio. On a GPU PC install VieNeu with CUDA instead:  pip install "vieneu[cuda]"
+requests
+beautifulsoup4
+vieneu
+imageio-ffmpeg
+soundfile
+numpy

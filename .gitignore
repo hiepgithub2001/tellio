@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.tmp
+
+# Story text and generated audio stay local (copyrighted text, large files)
+stories/*
+!stories/.gitkeep
+*.wav
+*.mp3
+*.mp4

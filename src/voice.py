@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Voice: chapters/NNNN/script.json -> segments/*.wav (one file per block)
+
+Runs VieNeu-TTS v3 Turbo with one narrator voice from config/voice.json.
+On a GPU PC (with `pip install "vieneu[cuda]"`) it batches blocks for speed;
+on CPU it still works, at about real time.
+
+Each block's file name holds a hash of its text, voice and settings, so a
+block is generated only once: rerun after a crash and it continues; change one
+paragraph and only that block is generated again.
+
+Usage:
+  python src/voice.py <slug> [--chapters 1] [--voice "Thanh Bình"]
+  python src/voice.py <slug> --voices-test [--blocks 4]   # same text, every candidate voice
+  python src/voice.py <slug> --whole --chapters 1         # whole clean.txt in one call (experiment)
+"""
+
+import hashlib
+import json
+import time
+
+import soundfile as sf
+
+from common import chapter_dir, chapter_parser, load_config, load_json, parse_chapters, save_json, set_status, story_dir
+
+MODEL = "vieneu-v3turbo"
+
+
+def load_tts():
+    from vieneu import Vieneu  # slow import: only when we really generate
+    print("Loading VieNeu-TTS v3 Turbo (first run downloads the model)…")
+    t = time.time()
+    tts = Vieneu()
+    print(f"  loaded in {time.time() - t:.0f} s")
+    return tts
+
+
+def check_voice(tts, voice):
+    names = [vid for _, vid in tts.list_preset_voices()]
+    if voice not in names:
+        raise SystemExit(f"Unknown voice {voice!r}. Available: {', '.join(names)}")
+
+
+def block_hash(text, voice, temperature):
+    key = json.dumps([MODEL, voice, temperature, text], ensure_ascii=False)
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
+
+
+def voice_chapter(tts, slug, n, voice, cfg):
+    folder = chapter_dir(slug, n)
+    script_path = folder / "script.json"
+    script = load_json(script_path)
+    seg_dir = folder / "segments"
+    seg_dir.mkdir(exist_ok=True)
+
+    todo = []
+    for b in script["blocks"]:
+        h = block_hash(b["text"], voice, cfg["temperature"])
+        b["wav"] = f"segments/{b['id']:04d}-{h}.wav"
+        b["voice"] = voice
+        if (folder / b["wav"]).exists():
+            b["duration"] = round(sf.info(str(folder / b["wav"])).duration, 3)
+        else:
+            todo.append(b)
+    print(f"  [{n:04d}] {len(script['blocks'])} blocks, {len(todo)} to generate with {voice}")
+
+    started, audio_s = time.time(), 0.0
+    size = max(1, cfg["batch_size"])
+    for i in range(0, len(todo), size):
+        group = todo[i:i + size]
+        audios = tts.infer_batch([b["text"] for b in group], voice=voice,
+                                 temperature=cfg["temperature"])
+        for b, audio in zip(group, audios):
+            tts.save(audio, folder / b["wav"])
+            b["duration"] = round(len(audio) / tts.sample_rate, 3)
+            audio_s += b["duration"]
+        save_json(script_path, script)  # checkpoint after every group
+        print(f"    {min(i + size, len(todo))}/{len(todo)} blocks done")
+
+    save_json(script_path, script)
+    set_status(slug, n, "voiced")
+    if todo:
+        took = time.time() - started
+        print(f"  [{n:04d}] {audio_s / 60:.1f} min of audio in {took / 60:.1f} min "
+              f"({audio_s / took:.1f}× real time)")
+
+
+def voices_test(tts, slug, chapter, voices, n_blocks, cfg):
+    script = load_json(chapter_dir(slug, chapter) / "script.json")
+    text = "\n".join(b["text"] for b in script["blocks"][:n_blocks])
+    out = story_dir(slug) / "voice_test"
+    out.mkdir(exist_ok=True)
+    (out / "text.txt").write_text(text + "\n", encoding="utf-8")
+    for voice in voices:
+        t = time.time()
+        audio = tts.infer(text, voice=voice, temperature=cfg["temperature"])
+        path = out / f"{voice}.wav"
+        tts.save(audio, path)
+        print(f"  {voice:<14} {len(audio) / tts.sample_rate:5.1f} s audio, "
+              f"{time.time() - t:5.1f} s to make → {path}")
+
+
+def whole(tts, slug, n, voice, cfg):
+    folder = chapter_dir(slug, n)
+    text = (folder / "clean.txt").read_text(encoding="utf-8").replace("— ", "")
+    t = time.time()
+    audio = tts.infer(text, voice=voice, temperature=cfg["temperature"])
+    (folder / "out").mkdir(exist_ok=True)
+    path = folder / "out" / f"whole-{voice}.wav"
+    tts.save(audio, path)
+    print(f"  [{n:04d}] whole text: {len(audio) / tts.sample_rate / 60:.1f} min audio "
+          f"in {(time.time() - t) / 60:.1f} min → {path}")
+
+
+def run(slug, chapters, voice=None):
+    cfg = load_config("voice.json")
+    voice = voice or cfg["voice"]
+    tts = load_tts()
+    check_voice(tts, voice)
+    for n in chapters:
+        voice_chapter(tts, slug, n, voice, cfg)
+
+
+if __name__ == "__main__":
+    p = chapter_parser(__doc__.splitlines()[0])
+    p.add_argument("--voice", help="preset voice name (default: config/voice.json)")
+    p.add_argument("--voices-test", action="store_true", help="read the same text with every candidate voice")
+    p.add_argument("--blocks", type=int, default=4, help="blocks of text for --voices-test")
+    p.add_argument("--whole", action="store_true", help="read clean.txt in one call (experiment)")
+    args = p.parse_args()
+    chapters = parse_chapters(args.chapters, args.slug)
+    cfg = load_config("voice.json")
+
+    if args.voices_test:
+        tts = load_tts()
+        voices = [args.voice] if args.voice else cfg["candidates"]
+        for v in voices:
+            check_voice(tts, v)
+        voices_test(tts, args.slug, chapters[0], voices, args.blocks, cfg)
+    elif args.whole:
+        tts = load_tts()
+        v = args.voice or cfg["voice"]
+        check_voice(tts, v)
+        for n in chapters:
+            whole(tts, args.slug, n, v, cfg)
+    else:
+        run(args.slug, chapters, args.voice)

@@ -1,0 +1,11 @@
+{
+  "_comment": "Silence in seconds added AFTER each block. Tune by listening. jitter 0.1 = each pause varies by up to 10%.",
+  "after_title": 1.5,
+  "between_paragraphs": 0.7,
+  "dialogue_edge": 0.5,
+  "between_dialogue": 0.4,
+  "scene_break": 1.5,
+  "end_of_chapter": 2.0,
+  "jitter": 0.1,
+  "merge_under_words": 4
+}
