@@ -28,7 +28,7 @@ Run commands from `src/`.
 ```bash
 cd src
 # 1. fetch chapters (writes stories/<slug>/chapters/NNNN/raw.txt and book.json)
-../.venv/bin/python fetch_story.py <listing_url> quan-khi --max 2
+../.venv/bin/python fetch_story.py <listing_url> quan-khi --all      # or --max 2 to try; rerun to resume
 
 # 2. pick the narrator: same text read by every candidate voice → stories/quan-khi/voice_test/
 ../.venv/bin/python voice.py quan-khi --chapters 1 --voices-test --blocks 4

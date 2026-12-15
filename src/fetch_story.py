@@ -13,7 +13,8 @@ Owning the server is not the same as owning audio rights to the work: get the
 author's or translator's permission before you publish narrated audio.
 
 Usage:
-    python fetch_story.py <listing_url> <slug> [--max N] [--delay SECONDS]
+    python fetch_story.py <listing_url> <slug> [--all] [--max N] [--delay SECONDS]
+    (--all follows every page of the chapter list; saved chapters are skipped, so a rerun resumes)
     python fetch_story.py <listing_url> <slug> --inspect   # show page structure
 """
 
@@ -92,12 +93,67 @@ def inspect(url, session):
         print(f"  {length:>7}  {ident}")
 
 
+CHAPTER_NUMBER = re.compile(r"chuong-(\d+)")
+
+
+def get_retry(url, session, tries=3):
+    """A failed request is tried again after 5 s, then 15 s."""
+    for attempt in range(tries):
+        try:
+            return get(url, session)
+        except requests.RequestException:
+            if attempt == tries - 1:
+                raise
+            time.sleep(5 * 3 ** attempt)
+
+
+def total_pages(html):
+    soup = BeautifulSoup(html, "html.parser")
+    field = soup.select_one("input#total-page")
+    if field and field.get("value", "").isdigit():
+        return int(field["value"])
+    numbers = [int(m) for a in soup.select(".pagination a")
+               for m in re.findall(r"trang-(\d+)", a.get("href", ""))]
+    return max(numbers, default=1)
+
+
+def all_chapter_links(url, session, delay, all_pages):
+    first = get_retry(url, session)
+    links = find_chapter_links(first, url)
+    pages = total_pages(first) if all_pages else 1
+    base = url if url.endswith("/") else url + "/"
+    for page in range(2, pages + 1):
+        time.sleep(delay)
+        links += find_chapter_links(get_retry(f"{base}trang-{page}/", session), url)
+        print(f"  chapter list page {page}/{pages}: {len(links)} links")
+    seen, unique = set(), []
+    for link in links:
+        if link not in seen:
+            seen.add(link)
+            unique.append(link)
+    return first, unique
+
+
+def chapter_number(link, fallback):
+    m = CHAPTER_NUMBER.search(link)
+    return int(m.group(1)) if m else fallback
+
+
+def save_book(story_dir, book):
+    book["chapters"].sort(key=lambda c: c["n"])
+    tmp = story_dir / "book.json.tmp"
+    tmp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(story_dir / "book.json")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("url")
     p.add_argument("slug")
-    p.add_argument("--max", type=int, default=0, help="stop after N chapters (0 = all on page)")
+    p.add_argument("--all", action="store_true", help="follow every page of the chapter list")
+    p.add_argument("--max", type=int, default=0, help="stop after N chapters (0 = no limit)")
     p.add_argument("--delay", type=float, default=1.5, help="seconds between requests")
+    p.add_argument("--refetch", action="store_true", help="fetch chapters again even if saved")
     p.add_argument("--inspect", action="store_true", help="show page structure and exit")
     args = p.parse_args()
 
@@ -110,42 +166,63 @@ def main():
         return
 
     print(f"Listing: {args.url}")
-    links = find_chapter_links(get(args.url, session), args.url)
+    listing_html, links = all_chapter_links(args.url, session, args.delay, args.all)
     if not links:
         sys.exit("No chapter links found. Run with --inspect and fix "
                  "chapter_link_selector in CONFIG.")
     if args.max:
         links = links[: args.max]
-    print(f"{len(links)} chapters to fetch, {args.delay}s apart.")
 
     story_dir = ROOT / "stories" / args.slug
     chapters_dir = story_dir / "chapters"
     chapters_dir.mkdir(parents=True, exist_ok=True)
 
-    book = {"slug": args.slug, "title": "", "source": args.url, "chapters": []}
+    book_path = story_dir / "book.json"
+    book = (json.loads(book_path.read_text(encoding="utf-8")) if book_path.exists()
+            else {"slug": args.slug, "title": "", "source": args.url, "chapters": []})
+    h1 = BeautifulSoup(listing_html, "html.parser").select_one("h1")
+    book["title"] = re.sub("[\u200b-\u200f\ufeff]", "", h1.get_text(" ", strip=True)) if h1 else args.slug
+    known = {c["n"]: c for c in book["chapters"]}
+
+    todo = []
     for i, link in enumerate(links, 1):
+        n = chapter_number(link, i)
+        if args.refetch or not (chapters_dir / f"{n:04d}" / "raw.txt").exists():
+            todo.append((n, link))
+    print(f"{len(links)} chapters listed, {len(links) - len(todo)} already saved, "
+          f"{len(todo)} to fetch, {args.delay}s apart.")
+
+    failures = 0
+    for k, (n, link) in enumerate(todo, 1):
         try:
-            title, body = extract_content(get(link, session))
-        except requests.HTTPError as e:
-            print(f"  [{i}] HTTP error, stopping: {e}")
-            break
-        if not body:
-            print(f"  [{i}] empty — fix content_selector (--inspect). Skipping.")
+            title, body = extract_content(get_retry(link, session))
+            failures = 0
+        except requests.RequestException as e:
+            failures += 1
+            print(f"  [{n}] failed after retries: {e}")
+            if failures >= 5:
+                print("  5 failures in a row, stopping. Run again to resume.")
+                break
             continue
-        ch_dir = chapters_dir / f"{i:04d}"
+        if not body:
+            print(f"  [{n}] empty page, skipped (check content_selector with --inspect)")
+            continue
+        ch_dir = chapters_dir / f"{n:04d}"
         ch_dir.mkdir(exist_ok=True)
-        chapter_title = title or f"Chương {i}"
+        chapter_title = title or f"Chương {n}"
         (ch_dir / "raw.txt").write_text(f"{chapter_title}\n\n{body}\n", encoding="utf-8")
-        book["chapters"].append({"n": i, "title": chapter_title, "url": link, "status": "fetched"})
-        print(f"  [{i}/{len(links)}] {chapter_title[:60]}")
+        entry = known.setdefault(n, {"n": n})
+        entry.update({"title": chapter_title, "url": link})
+        if args.refetch or "status" not in entry:
+            entry["status"] = "fetched"
+        if n not in {c["n"] for c in book["chapters"]}:
+            book["chapters"].append(entry)
+        if k % 20 == 0 or k == len(todo):
+            save_book(story_dir, book)
+            print(f"  [{k}/{len(todo)}] chương {n}: {chapter_title[:50]}")
         time.sleep(args.delay)
 
-    # book title = site <h1> on the listing page, if any
-    listing_soup = BeautifulSoup(get(args.url, session), "html.parser")
-    h1 = listing_soup.select_one("h1")
-    book["title"] = h1.get_text(" ", strip=True) if h1 else args.slug
-    (story_dir / "book.json").write_text(
-        json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
+    save_book(story_dir, book)
     (story_dir / "source.txt").write_text(
         f"source_url: {args.url}\n"
         f"host: {urlparse(args.url).netloc}\n"
@@ -153,8 +230,7 @@ def main():
         f"note: confirm you hold audio rights before publishing narrated output.\n",
         encoding="utf-8",
     )
-    print(f"\nSaved {len(book['chapters'])} chapter(s) under {chapters_dir}")
-    print(f"Index: {story_dir / 'book.json'}")
+    print(f"\nbook.json now lists {len(book['chapters'])} chapter(s) under {chapters_dir}")
 
 
 if __name__ == "__main__":
