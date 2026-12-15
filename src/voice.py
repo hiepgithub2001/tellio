@@ -12,6 +12,7 @@ paragraph and only that block is generated again.
 Usage:
   python src/voice.py <slug> [--chapters 1] [--voice "Thanh Bình"]
   python src/voice.py <slug> --voices-test [--blocks 4]   # same text, every candidate voice
+  python src/voice.py <slug> --voices-test --voices north_male,north_female
   python src/voice.py <slug> --whole --chapters 1         # whole clean.txt in one call (experiment)
 """
 
@@ -125,6 +126,7 @@ if __name__ == "__main__":
     p = chapter_parser(__doc__.splitlines()[0])
     p.add_argument("--voice", help="preset voice name (default: config/voice.json)")
     p.add_argument("--voices-test", action="store_true", help="read the same text with every candidate voice")
+    p.add_argument("--voices", help='for --voices-test: comma-separated names, or a group from voice.json (e.g. "north_female")')
     p.add_argument("--blocks", type=int, default=4, help="blocks of text for --voices-test")
     p.add_argument("--whole", action="store_true", help="read clean.txt in one call (experiment)")
     args = p.parse_args()
@@ -133,7 +135,12 @@ if __name__ == "__main__":
 
     if args.voices_test:
         tts = load_tts()
-        voices = [args.voice] if args.voice else cfg["candidates"]
+        if args.voices:
+            voices = []
+            for item in args.voices.split(","):
+                voices += cfg.get("groups", {}).get(item.strip(), [item.strip()])
+        else:
+            voices = [args.voice] if args.voice else cfg["candidates"]
         for v in voices:
             check_voice(tts, v)
         voices_test(tts, args.slug, chapters[0], voices, args.blocks, cfg)

@@ -1,7 +1,38 @@
 {
   "_comment": "voice = the narrator. candidates = northern male presets for the voice test (Thiện Minh, Thiền Tâm Đức, Thanh Bình are labelled storytelling).",
   "voice": "Thanh Bình",
-  "candidates": ["Thiện Minh", "Thiền Tâm Đức", "Thanh Bình", "Hải Đăng", "Phạm Tuyên", "Xuân Vĩnh", "Quốc Tuấn", "Minh Đức", "Adam bựa"],
+  "candidates": [
+    "Thiện Minh",
+    "Thiền Tâm Đức",
+    "Thanh Bình",
+    "Hải Đăng",
+    "Phạm Tuyên",
+    "Xuân Vĩnh",
+    "Quốc Tuấn",
+    "Minh Đức",
+    "Adam bựa"
+  ],
   "temperature": 0.8,
-  "batch_size": 16
+  "batch_size": 16,
+  "groups": {
+    "north_male": [
+      "Thiện Minh",
+      "Thiền Tâm Đức",
+      "Thanh Bình",
+      "Hải Đăng",
+      "Phạm Tuyên",
+      "Xuân Vĩnh",
+      "Quốc Tuấn",
+      "Minh Đức",
+      "Adam bựa"
+    ],
+    "north_female": [
+      "Ngọc Linh",
+      "Quỳnh Anh",
+      "Trúc Ly",
+      "Ngọc Huyền",
+      "Đoan Trang",
+      "Mai Anh"
+    ]
+  }
 }
