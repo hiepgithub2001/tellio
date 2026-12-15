@@ -13,6 +13,7 @@ Usage:
   python src/voice.py <slug> [--chapters 1] [--voice "Thanh Bình"]
   python src/voice.py <slug> --voices-test [--blocks 4]   # same text, every candidate voice
   python src/voice.py <slug> --voices-test --voices north_male,north_female
+  python src/voice.py <slug> --voices-test --voices "my-voice"   # cloned from voices/my-voice.wav
   python src/voice.py <slug> --whole --chapters 1         # whole clean.txt in one call (experiment)
 """
 
@@ -22,7 +23,7 @@ import time
 
 import soundfile as sf
 
-from common import chapter_dir, chapter_parser, load_config, load_json, parse_chapters, save_json, set_status, story_dir
+from common import ROOT, chapter_dir, chapter_parser, load_config, load_json, parse_chapters, save_json, set_status, story_dir
 
 MODEL = "vieneu-v3turbo"
 
@@ -36,14 +37,26 @@ def load_tts():
     return tts
 
 
+VOICES = ROOT / "voices"   # cloned voices: voices/<name>.wav (3-8 s of one clear speaker)
+
+
 def check_voice(tts, voice):
+    """A preset name, or the name of a clip in voices/, which is cloned on first use."""
+    clip = VOICES / f"{voice}.wav"
+    if clip.exists():
+        if voice not in [vid for _, vid in tts.list_preset_voices()]:
+            tts.add_voice(voice, str(clip))
+        return
     names = [vid for _, vid in tts.list_preset_voices()]
     if voice not in names:
-        raise SystemExit(f"Unknown voice {voice!r}. Available: {', '.join(names)}")
+        raise SystemExit(f"Unknown voice {voice!r}. Presets: {', '.join(names)}; "
+                         f"or put {voice}.wav in {VOICES}")
 
 
 def block_hash(text, voice, temperature):
-    key = json.dumps([MODEL, voice, temperature, text], ensure_ascii=False)
+    clip = VOICES / f"{voice}.wav"   # a re-recorded clip must regenerate the blocks
+    clip_id = hashlib.sha1(clip.read_bytes()).hexdigest() if clip.exists() else ""
+    key = json.dumps([MODEL, voice, clip_id, temperature, text], ensure_ascii=False)
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
 
 
