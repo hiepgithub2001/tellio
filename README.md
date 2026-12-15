@@ -134,9 +134,12 @@ cd /mnt/ssd/tellio && .venv/bin/python -c "import json,collections;b=json.load(o
 ### A day of quan-khi
 
 ```bash
-# after 15:00 (fresh quota): 4 videos of 20 chapters, each about 15 min to make + upload
+# after 15:00 (fresh quota): 80 chapters as 4 videos of 20 (a full day's quota).
+# It renders all missing chapters first (about 55 min on the GPU), then uploads.
 cd /mnt/ssd/tellio/src
-tmux new -s yt "../.venv/bin/python txt_to_youtube.py --chapters 24-43 && ../.venv/bin/python txt_to_youtube.py --chapters 44-63 && ../.venv/bin/python txt_to_youtube.py --chapters 64-83 && ../.venv/bin/python txt_to_youtube.py --chapters 84-103"
+../.venv/bin/python txt_to_youtube.py --chapters 41-120 --group 20 --dry-run
+tmux new -s yt "../.venv/bin/python txt_to_youtube.py --chapters 41-120 --group 20"
+# next day: --chapters 121-200 --group 20, and so on
 ```
 
 ### Other commands
