@@ -10,6 +10,7 @@ from clean import clean_text  # noqa: E402
 from package import make_srt, pieces, stamp  # noqa: E402
 from split import make_blocks  # noqa: E402
 from upload import clock, group_metadata, metadata, shift_srt  # noqa: E402
+from vtt_to_story import find_chapters, paragraphs, subtitle_text  # noqa: E402
 
 PAUSES = {"after_title": 1.5, "between_paragraphs": 0.7, "dialogue_edge": 0.5,
           "between_dialogue": 0.4, "scene_break": 1.5, "end_of_chapter": 2.0,
@@ -75,6 +76,22 @@ def test_group_upload():
     meta = group_metadata({"title": "Quan Khí"}, chs, [0, 523.4], cfg, "public")
     assert meta["snippet"]["title"] == "Quan Khí - Chương 4-5"
     assert meta["snippet"]["description"] == "00:00 Chương 4: A\n08:43 Chương 5"
+
+
+def test_subtitles_to_chapters():
+    import tempfile
+    vtt = ("WEBVTT\nKind: captions\n\n00:00:00.120 --> 00:00:07.560 align:start position:19%\n"
+           "Xin chào. Hãy đăng ký kênh nhé. Bài hốc 1, Không ai điên.\nMọi người khác nhau.\n\n"
+           "00:00:07.560 --> 00:00:09.000\nMọi người khác nhau.\nĐọc trong bài học 3 sau. Bài học hai: May mắn.\n"
+           "Có S&amp;P 500.\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".vtt", delete=False, encoding="utf-8") as f:
+        f.write(vtt)
+    text = subtitle_text(f.name)
+    assert text.count("Mọi người khác nhau.") == 1 and "S&P" in text, text
+    chs = find_chapters(text)
+    assert [t for t, _ in chs] == ["Mở đầu", "Bài học 1: Không ai điên", "Bài học 2: May mắn"], chs
+    assert paragraphs(chs[0][1], 45) == ["Xin chào."]  # the channel's own talk is dropped
+    assert chs[1][1].startswith("Mọi người") and "bài học 3" in chs[1][1]
 
 
 if __name__ == "__main__":

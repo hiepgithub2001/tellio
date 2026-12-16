@@ -85,6 +85,19 @@ Writes `stories/quan-khi/chapters/NNNN/raw.txt`, `book.json` and the site's cove
 `cover-source.jpg`. It waits 1.5 s between pages: about 45 min for 1,730 chapters.
 `--max 10` fetches only the first 10.
 
+**From subtitles instead of a website.** Turn a `.vtt` or `.srt` file of a book being read
+into the same layout, then make every `script.json`:
+
+```bash
+../.venv/bin/python vtt_to_story.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
+../.venv/bin/python clean.py tam-ly-hoc-ve-tien && ../.venv/bin/python split.py tam-ly-hoc-ve-tien
+```
+
+New chapters start where the text says "Bài học N", "Chương N" or "Phần N", in order.
+A chapter over 5,000 words (a heading the speech recognition garbled) is cut into equal
+parts titled "Phần N". Sentences that speak to the video's viewers ("đăng ký kênh") are dropped.
+Auto subtitles misspell names and words: read `clean.txt` and fix it before voicing.
+
 ### 2. Optional: your own thumbnail (NAS), before step 3
 
 ```bash
@@ -246,6 +259,7 @@ Tests: `.venv/bin/python tests/test_text.py` and `.venv/bin/python tests/test_du
 ```
 stories/<slug>/
   source.txt, book.json          from the fetcher; book.json has a status per chapter
+  source.vtt                     the subtitles, when vtt_to_story.py made the story
   voice_test/<voice>.wav         from voice.py --voices-test
   cover-source.jpg               the story's picture (yours, or the site's cover the fetcher saved)
   cover.jpg                      built from it once: 1280x720, used in every mp4 and as every
