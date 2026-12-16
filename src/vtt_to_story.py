@@ -164,29 +164,34 @@ def main():
         chapters += found or ([(None, text)] if len(files) > 1 else by_length(text, args.words))
     chapters = cap_length(chapters, args.max_words)
     folder = story_dir(args.slug)
+    if len(files) == 1 and files[0].resolve().parent != folder.resolve():
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copy(files[0], folder / ("source" + files[0].suffix))
+    source = files[0].name if len(files) == 1 else f"{len(files)} files from {files[0].parent.name}/"
+    write_story(args.slug, args.title, chapters, source, args.para)
+
+
+def write_story(slug, title, chapters, source, para=45):
+    """[(title or None, text)] -> stories/<slug>/book.json and chapters/NNNN/raw.txt."""
+    folder = story_dir(slug)
     if (folder / "chapters").exists():
         raise SystemExit(f"{folder}/chapters already exists: remove it first to rebuild")
     (folder / "chapters").mkdir(parents=True)
-    if len(files) == 1 and files[0].resolve().parent != folder.resolve():
-        shutil.copy(files[0], folder / ("source" + files[0].suffix))
-
-    source = files[0].name if len(files) == 1 else f"{len(files)} files from {files[0].parent.name}/"
-    book = {"slug": args.slug, "title": args.title, "source": source, "chapters": []}
-    for n, (title, body) in enumerate(chapters, 1):
-        title = title or f"Phần {n}"
+    book = {"slug": slug, "title": title, "source": source, "chapters": []}
+    for n, (name, body) in enumerate(chapters, 1):
+        name = name or f"Phần {n}"
         ch = folder / "chapters" / f"{n:04d}"
         ch.mkdir()
-        body = "\n".join(paragraphs(body, args.para))
-        (ch / "raw.txt").write_text(f"{title}\n\n{body}\n", encoding="utf-8")
-        book["chapters"].append({"n": n, "title": title, "status": "fetched"})
-        print(f"  [{n:04d}] {len(body.split()):>5} words  {title[:60]}")
+        body = "\n".join(paragraphs(body, para))
+        (ch / "raw.txt").write_text(f"{name}\n\n{body}\n", encoding="utf-8")
+        book["chapters"].append({"n": n, "title": name, "status": "fetched"})
+        print(f"  [{n:04d}] {len(body.split()):>6} words  {name[:70]}")
     save_json(folder / "book.json", book)
     (folder / "source.txt").write_text(
         f"source: {source} (subtitles)\nmade: {time.strftime('%Y-%m-%d %H:%M')}\n"
         "note: subtitles from speech recognition: check names and numbers in clean.txt before voicing.\n",
         encoding="utf-8")
-    print(f"{len(chapters)} chapter(s), {words} words -> {folder}\n"
-          f"next: python src/run.py {args.slug} --chapters 1 --video-only")
+    print(f"{len(chapters)} chapter(s) -> {folder}")
 
 
 if __name__ == "__main__":

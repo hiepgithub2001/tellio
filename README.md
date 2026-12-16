@@ -93,6 +93,19 @@ into the same layout, then make every `script.json`:
 ../.venv/bin/python clean.py tam-ly-hoc-ve-tien && ../.venv/bin/python split.py tam-ly-hoc-ve-tien
 ```
 
+**From a YouTube playlist, one chapter per video** (downloads the Vietnamese subtitles,
+the first video's thumbnail as the cover, then makes every `script.json`):
+
+```bash
+../.venv/bin/python playlist_to_story.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr" --dry-run
+../.venv/bin/python playlist_to_story.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr"
+```
+
+`--dry-run` shows the book, folder and chapter titles first. `--reverse` when the playlist lists
+the last part first. `--slug` / `--title` to override. Titles are the video titles without what
+every video shares. A rerun downloads only missing subtitles. A video with no Vietnamese
+subtitles stops it before anything is written.
+
 A book split over several videos: download every video's subtitles into one folder, named
 so they sort in reading order (`00-…vtt`, `01-…vtt`), and pass the folder:
 

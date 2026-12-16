@@ -10,6 +10,7 @@ from clean import clean_text  # noqa: E402
 from package import make_srt, pieces, stamp  # noqa: E402
 from split import make_blocks  # noqa: E402
 from upload import clock, group_metadata, metadata, shift_srt  # noqa: E402
+from playlist_to_story import book_title, chapter_titles, slugify  # noqa: E402
 from vtt_to_story import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
 
 PAUSES = {"after_title": 1.5, "between_paragraphs": 0.7, "dialogue_edge": 0.5,
@@ -102,6 +103,16 @@ def test_looped_upload_kept_once():
     last = {}
     assert [t for t, _ in find_chapters("Chương 1. A b c d e f g h i j k l m n o.", last)] == ["Chương 1"]
     assert [t for t, _ in find_chapters("Chương 2. Tên. Nội dung.", last)][0] == "Chương 2: Tên"  # numbering carries on
+
+
+def test_playlist_titles():
+    book = book_title("Hầu Vệ Đông Quan Trường Bút Ký - Tiểu Kiều Lão Thụ - Truyện Audio")
+    assert book == "Hầu Vệ Đông Quan Trường Bút Ký" and slugify(book) == "hau-ve-dong-quan-truong-but-ky"
+    titles = [f"{book} Tập {i}: Chương {i} Tới {i + 1} - Quan Trường" for i in (1, 2)]
+    assert chapter_titles(titles, book) == ["Tập 1: Chương 1 Tới 2", "Tập 2: Chương 2 Tới 3"]
+    dw = ["[Audio Book] Deep Work - Làm ra làm chơi ra chơi |  Phần 2 | Sách Nói Hay | Cal Newport",
+          "[Audio Book] Deep Work - Làm ra làm chơi ra chơi |  Phần Mở Đầu | Sách Nói Hay | Cal Newport"]
+    assert chapter_titles(dw, "Deep Work") == ["Phần 2", "Phần Mở Đầu"]
 
 
 if __name__ == "__main__":
