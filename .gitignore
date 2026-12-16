@@ -24,3 +24,6 @@ retry-upload.sh
 # voice samples (voice.py --voices-test)
 voice_test/
 join-book.py
+
+# WARP proxy binaries (wgcf, wireproxy): downloadable again
+vpn/
