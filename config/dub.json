@@ -1,10 +1,11 @@
 {
-  "_comment": "Film voice-over (dub.py). speed_cap: a line never plays faster than this; one that would need more is voiced once more (retakes), then capped and may run late. duck_db: how much the film is turned down while the voice speaks. voice_rms_db: loudness of each line before mixing. voice_gain_db: the voice track against the film in the final mix.",
+  "_comment": "Film voice-over (dub.py). speed_cap: a line never plays faster than this; one that would need more is voiced once more (retakes), then capped and may run late. duck_db: how much the film is turned down while the voice speaks. duck_mode: centre (5.1 films: only the dialogue channel is turned down, music and effects stay) or all (the whole film). voice_rms_db: loudness of each line before mixing. voice_gain_db: the voice track against the film in the final mix.",
   "voice": "basic",
   "speed_cap": 1.5,
   "retakes": 1,
   "voice_rms_db": -20,
   "duck_db": 12,
+  "duck_mode": "centre",
   "duck_attack_s": 0.08,
   "duck_release_s": 0.3,
   "duck_pad_before_s": 0.12,

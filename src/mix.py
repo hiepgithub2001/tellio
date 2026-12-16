@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Mix: the film's own sound + out/voice.wav -> the Vietnamese voice-over track
 
-The film is turned down by duck_db while a line is spoken (with short ramps, so the
-music dips and comes back smoothly), the voice is laid on top, and a limiter stops
-clipping. The result is one stereo AAC track in a .mka file:
+While a line is spoken the film's dialogue is turned down by duck_db (with short
+ramps, so it dips and comes back smoothly), the voice is laid on top, and a limiter
+stops clipping. duck_mode "centre" (5.1 films): only the centre channel, where the
+actors' voices are, is turned down; music and effects stay at full volume. For a
+stereo film, or duck_mode "all", the whole film is turned down as before. The result is one stereo AAC track in a .mka file:
 
     <film file name>.vie.mka   next to the film: Jellyfin lists it as an extra audio
                                track (checked on Jellyfin 12: it plays by remux, the
@@ -23,6 +25,11 @@ from common import load_config, load_json
 from place import ffmpeg_exe
 
 RATE = 48000
+# ffmpeg's own 5.1 -> stereo downmix (measured: L = FL + 0.7071 FC + 0.7071 BL, no LFE,
+# no normalising), split in two: "bed" (everything but the centre) and the centre.
+# bed + centre equals what "-ac 2" gives, so the film's level between lines is unchanged.
+SPLIT_51 = ("pan=4c|c0=c0+0.70710678*c4|c1=c1+0.70710678*c5"
+            "|c2=0.70710678*c2|c3=0.70710678*c2")
 CHUNK = RATE * 10          # 10 s at a time
 
 
@@ -35,7 +42,8 @@ def audio_tracks(video):
         m = re.match(r"\s*Stream #\d+:\d+(?:\[\w+\])?(?:\((\w+)\))?: Audio: (.*)", line)
         if m:
             tracks.append({"index": len(tracks), "lang": m.group(1) or "und",
-                           "default": "(default)" in line, "desc": m.group(2)[:60]})
+                           "default": "(default)" in line, "desc": m.group(2)[:60],
+                           "surround": bool(re.search(r", 5\.1(\(side\))?,", m.group(2)))})
     return tracks
 
 
@@ -78,9 +86,14 @@ def mix(video, track_index, voice_wav, out_path, blocks, origin=0.0, length=None
     cfg = cfg or load_config("dub.json")
     ff = ffmpeg_exe()
     span = (["-ss", f"{origin:.3f}"] if origin else []) + (["-t", f"{length:.3f}"] if length else [])
+    centre = cfg.get("duck_mode", "centre") == "centre" and audio_tracks(video)[track_index]["surround"]
+    chans = 4 if centre else 2
     film = subprocess.Popen(
         [ff, "-v", "error", *span, "-i", str(video), "-map", f"0:a:{track_index}", "-vn",
-         "-ac", "2", "-ar", str(RATE), "-f", "f32le", "pipe:"], stdout=subprocess.PIPE)
+         *(["-af", SPLIT_51] if centre else ["-ac", "2"]),
+         "-ar", str(RATE), "-f", "f32le", "pipe:"], stdout=subprocess.PIPE)
+    print(f"  mix: {'centre channel (dialogue) ducked, music and effects kept' if centre else 'whole film ducked'}"
+          f" by {cfg['duck_db']} dB under the voice")
     voice = subprocess.Popen(
         [ff, "-v", "error", "-i", str(voice_wav), "-ac", "1", "-ar", str(RATE),
          "-f", "f32le", "pipe:"], stdout=subprocess.PIPE)
@@ -90,22 +103,32 @@ def mix(video, track_index, voice_wav, out_path, blocks, origin=0.0, length=None
          "-c:a", "aac", "-b:a", cfg["bitrate"],
          "-metadata:s:a:0", f"language={cfg['track_language']}",
          "-metadata:s:a:0", f"title={cfg['track_title']}",
+         # A cluster, and so a seek point, every 0.1 s. Jellyfin seeks the dub
+         # with the same -ss as the film and copies it from the seek point
+         # before; with ffmpeg's default clusters (~5 s) the voice started up to
+         # 4 s before the picture after every seek or resume, and the iPhone
+         # player showed the subtitles late against it. Costs ~2% in size.
+         "-cluster_time_limit", "100", "-cluster_size_limit", "65536",
          "-f", "matroska", str(out_path)], stdin=subprocess.PIPE)
     spans = speech_spans(blocks, origin, cfg)
     gain = 10 ** (cfg["voice_gain_db"] / 20)
     pos = 0
     try:
         while True:
-            fb = film.stdout.read(CHUNK * 2 * 4)
+            fb = film.stdout.read(CHUNK * chans * 4)
             if not fb:
                 break
-            f = np.frombuffer(fb[: len(fb) // 8 * 8], dtype=np.float32).reshape(-1, 2)
+            f = np.frombuffer(fb[: len(fb) // (chans * 4) * (chans * 4)], dtype=np.float32).reshape(-1, chans)
             vb = voice.stdout.read(f.shape[0] * 4)
             v = np.frombuffer(vb[: len(vb) // 4 * 4], dtype=np.float32)
             if v.size < f.shape[0]:
                 v = np.concatenate([v, np.zeros(f.shape[0] - v.size, np.float32)])
             t = (pos + np.arange(f.shape[0])) / RATE
-            out = f * duck_filter(t, spans, cfg)[:, None] + (v * gain)[:, None]
+            duck = duck_filter(t, spans, cfg)[:, None]
+            if centre:      # bed untouched, only the dialogue dips
+                out = f[:, :2] + f[:, 2:] * duck + (v * gain)[:, None]
+            else:
+                out = f * duck + (v * gain)[:, None]
             enc.stdin.write(out.astype(np.float32).tobytes())
             pos += f.shape[0]
     finally:

@@ -10,7 +10,7 @@ Steps (each one is skipped when its result is already there):
   3. segments/      each line voiced with `basic`                       voice.py, GPU PC
   4. out/voice.wav  each line at its subtitle's time, sped up if needed place.py
                     (lines needing over 1.5× are voiced once more first)
-  5. the track      film turned down 14 dB under the voice, mixed       mix.py
+  5. the track      dialogue (5.1 centre) down duck_db under the voice  mix.py
                     whole film: <film>.vie.mka next to the video, Jellyfin rescans
 
 Work files go to films/<film>/. The film's own files are never changed.
