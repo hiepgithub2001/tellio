@@ -105,7 +105,8 @@ fetcher builds the story from all of them:
 ```bash
 # on the GPU PC (its own venv, so VieNeu's stays untouched)
 cd /mnt/nas-ssd/tellio/src
-PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python whisper_subtitles.py <slug> "<playlist url>" --videos 5,9
+./whisper_until_done.sh <slug> "<playlist url>"      # every video with no subtitle file yet
+PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python whisper_subtitles.py <slug> "<playlist url>" --videos 9   # redo one (e.g. captions that stop early)
 # then on the NAS
 ../.venv/bin/python ytb_playlist_fetcher.py "<playlist url>"
 ```
@@ -118,8 +119,10 @@ PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python whisper_subtitles.py <sl
   Without `--videos` it does every video that has no subtitle file yet.
 - **Audio:** downloaded to `~/whisper-work/` on the GPU PC and deleted once that video's
   transcript is written. A rerun reuses a download that is still there.
-- **GPU memory:** audio goes in 30-minute pieces cut at pauses. A batch that runs out of
-  memory (Whisper stuck repeating itself) is redone with a smaller one: 8 → 4 → 2 → 1.
+- **GPU memory:** audio goes in 30-minute pieces cut at pauses. When Whisper gets stuck
+  repeating itself, a batch can spike past the 16 GB, and that breaks CUDA for the whole
+  process, so the script stops (exit 3) and `whisper_until_done.sh` restarts it with half the
+  batch (8 → 4 → 2 → 1). Finished videos and the download are kept; the video restarts.
 - **Names:** Whisper mishears some names ("hậu vệ đông" for "Hầu Vệ Đông", "tiểu dai" for
   "Tiểu Giai"). Fix them with a find-and-replace in the `.vtt` files before running the
   fetcher. `--prompt` with the names is there, but on this book it fixed nothing and a long

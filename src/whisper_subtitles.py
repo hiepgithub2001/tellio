@@ -86,16 +86,17 @@ def pieces(audio, minutes=30, rate=16000):
 
 
 def transcribe_piece(model, audio, batch, prompt):
-    """Segments of one piece. A batch that runs the GPU out of memory is redone with a smaller one."""
-    while True:
-        try:
-            segments, _ = model.transcribe(audio, language="vi", batch_size=batch, initial_prompt=prompt or None)
-            return list(segments)
-        except RuntimeError as e:
-            if "out of memory" not in str(e) or batch == 1:
-                raise
-            batch //= 2
-            print(f"  out of GPU memory, redoing this piece with batch {batch}", flush=True)
+    """Segments of one piece. Out of GPU memory (Whisper stuck repeating itself makes a batch
+    spike) breaks the CUDA context for this process, so stop with exit code 3: the shell loop
+    in the README restarts with a smaller --batch, and finished videos and downloads are kept."""
+    try:
+        segments, _ = model.transcribe(audio, language="vi", batch_size=batch, initial_prompt=prompt or None)
+        return list(segments)
+    except RuntimeError as e:
+        if "out of memory" in str(e):
+            print(f"  out of GPU memory at batch {batch}: rerun with a smaller --batch", flush=True)
+            sys.exit(3)
+        raise
 
 
 def clock(s):
@@ -111,7 +112,7 @@ def main():
     p.add_argument("--videos", help="playlist positions, e.g. 5,9,10 (default: those without subtitles)")
     p.add_argument("--prompt", default="", help="names to spell right; off by default: on this narration it fixed nothing, and a long one lost text")
     p.add_argument("--model", default="large-v3")
-    p.add_argument("--batch", type=int, default=8, help="16 runs out of memory on the 16 GB RTX 4080")
+    p.add_argument("--batch", type=int, default=8, help="windows decoded at once; 16 runs out of memory on the 16 GB RTX 4080")
     args = p.parse_args()
 
     folder = story_dir(args.slug) / "subtitles"
