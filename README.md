@@ -95,7 +95,9 @@ already have works the same way (then `--title` is needed):
 ```
 
 Fetchers, by source: `truyen_full_live_fetcher.py` (truyenfull.live), `ytb_video_fetcher.py`
-(one YouTube video, or subtitle files), `ytb_playlist_fetcher.py` (a YouTube playlist).
+(one YouTube video, or subtitle files), `ytb_playlist_fetcher.py` (a YouTube playlist), `vietnamthuquan_fetcher.py`
+(vietnamthuquan.eu: blocked by the home ISP, so it goes through the WARP proxy on the NAS,
+tmux `warp` on 127.0.0.1:40000; see `secrets/warp/`).
 
 **From a YouTube playlist, one chapter per video** (downloads the Vietnamese subtitles,
 the first video's thumbnail as the cover, then makes every `script.json`):
