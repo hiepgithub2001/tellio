@@ -80,6 +80,15 @@ def test_group_upload():
     assert meta["snippet"]["description"] == "00:00 Chương 4: A\n08:43 Chương 5"
 
 
+def test_channel_plugs_dropped():
+    from ytb_video_fetcher import paragraphs
+    text = ("Anh đi viết đơn đi. Hết chương 279. Chuyện được đọc trên kênh youtube Galaxy Audio và website "
+            "truyệnaudio.store. Ghé thăm website truyệnaudio.store để nghe nhiều chuyện hơn nhé. Cái vẻ văn nhân nặng quá.")
+    out = " ".join(paragraphs(text, 45))
+    assert "Galaxy" not in out and "website" not in out, out
+    assert "Hết chương 279." in out and "Cái vẻ văn nhân nặng quá." in out, out
+
+
 def test_subtitles_to_chapters():
     import tempfile
     vtt = ("WEBVTT\nKind: captions\n\n00:00:00.120 --> 00:00:07.560 align:start position:19%\n"
