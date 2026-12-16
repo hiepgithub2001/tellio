@@ -8,6 +8,8 @@ on VieNeu-TTS v3 Turbo. No LLM in the pipeline.
 ```
 truyen_full_live_fetcher.py → clean.py → split.py → voice.py → join.py → package.py → upload.py
                (txt_to_youtube.py runs clean … upload in one command)
+   (other sources: ytb_video_fetcher.py, ytb_playlist_fetcher.py, vietnamthuquan_fetcher.py;
+    whisper_subtitles.py transcribes videos that have no subtitles)
    raw.txt       clean.txt  script.json  segments/   out/*.wav   out/*.mp4 .srt        YouTube
                                          (wavs are deleted once the mp4 is made)
 ```
@@ -94,12 +96,37 @@ already have works the same way (then `--title` is needed):
 ../.venv/bin/python ytb_video_fetcher.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
 ```
 
-**Videos with no subtitles** (YouTube made none, or they stop early): transcribe them on
-the GPU PC with Whisper large-v3, then rerun the playlist fetcher:
+### Transcribe service (videos with no subtitles)
+
+YouTube makes no captions for some videos (often very long ones), and some captions stop
+early. `whisper_subtitles.py` transcribes those videos on the GPU PC, then the playlist
+fetcher builds the story from all of them:
 
 ```bash
-~/whisper-venv/bin/python src/whisper_subtitles.py <slug> "<playlist url>" --videos 5,9   # on the GPU PC
+# on the GPU PC (its own venv, so VieNeu's stays untouched)
+cd /mnt/nas-ssd/tellio/src
+PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python whisper_subtitles.py <slug> "<playlist url>" --videos 5,9
+# then on the NAS
+../.venv/bin/python ytb_playlist_fetcher.py "<playlist url>"
 ```
+
+- **Model:** Whisper large-v3 (faster-whisper, batched, with a voice-activity filter). Tried
+  against PhoWhisper-large on this narration: closer to YouTube's captions, and punctuated
+  (PhoWhisper writes lowercase with no punctuation, and the voice needs sentence ends).
+- **Speed:** about 50× real time on the RTX 4080 SUPER: a 10-hour video in about 12 minutes.
+- **Output:** `stories/<slug>/subtitles/NN-<id>.vi.vtt`, the names the playlist fetcher reads.
+  Without `--videos` it does every video that has no subtitle file yet.
+- **Audio:** downloaded to `~/whisper-work/` on the GPU PC and deleted once that video's
+  transcript is written. A rerun reuses a download that is still there.
+- **GPU memory:** audio goes in 30-minute pieces cut at pauses. A batch that runs out of
+  memory (Whisper stuck repeating itself) is redone with a smaller one: 8 → 4 → 2 → 1.
+- **Names:** Whisper mishears some names ("hậu vệ đông" for "Hầu Vệ Đông", "tiểu dai" for
+  "Tiểu Giai"). Fix them with a find-and-replace in the `.vtt` files before running the
+  fetcher. `--prompt` with the names is there, but on this book it fixed nothing and a long
+  one lost text.
+- **Setup (once, on the GPU PC):**
+  `python3 -m venv ~/whisper-venv && ~/whisper-venv/bin/pip install faster-whisper yt-dlp nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"`,
+  then link any ffmpeg into `~/whisper-venv/bin/ffmpeg`.
 
 Fetchers, by source: `truyen_full_live_fetcher.py` (truyenfull.live), `ytb_video_fetcher.py`
 (one YouTube video, or subtitle files), `ytb_playlist_fetcher.py` (a YouTube playlist), `vietnamthuquan_fetcher.py`

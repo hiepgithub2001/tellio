@@ -85,6 +85,19 @@ def pieces(audio, minutes=30, rate=16000):
     return list(zip(cuts, cuts[1:] + [len(audio)]))
 
 
+def transcribe_piece(model, audio, batch, prompt):
+    """Segments of one piece. A batch that runs the GPU out of memory is redone with a smaller one."""
+    while True:
+        try:
+            segments, _ = model.transcribe(audio, language="vi", batch_size=batch, initial_prompt=prompt or None)
+            return list(segments)
+        except RuntimeError as e:
+            if "out of memory" not in str(e) or batch == 1:
+                raise
+            batch //= 2
+            print(f"  out of GPU memory, redoing this piece with batch {batch}", flush=True)
+
+
 def clock(s):
     h, rest = divmod(s, 3600)
     m, s = divmod(rest, 60)
@@ -121,9 +134,7 @@ def main():
         t0 = time.time()
         lines = ["WEBVTT", ""]
         for a, b in pieces(audio):
-            segments, _ = model.transcribe(audio[a:b], language="vi", batch_size=args.batch,
-                                           initial_prompt=args.prompt or None)
-            for s in segments:
+            for s in transcribe_piece(model, audio[a:b], args.batch, args.prompt):
                 if s.text.strip():
                     lines += [f"{clock(a / 16000 + s.start)} --> {clock(a / 16000 + s.end)}", s.text.strip(), ""]
         out = folder / f"{n:02d}-{vid}.vi.vtt"
