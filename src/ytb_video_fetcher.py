@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Subtitles (.vtt or .srt, one file or a folder of them) of a book reading -> a Tellio story, ready for run.py.
+"""ytb_video_fetcher: a YouTube video of a book reading (or its subtitle files) -> a Tellio story.
 
-Writes stories/<slug>/book.json and chapters/NNNN/raw.txt, the same layout
-fetch_story.py makes, so clean.py and split.py then make each script.json.
+Downloads the video's Vietnamese subtitles and thumbnail (cover) into stories/<slug>/,
+then writes book.json and chapters/NNNN/raw.txt, clean.txt and script.json, ready for run.py.
+Local .vtt/.srt files (or a folder of them, read in name order as one book) work too.
 
 Chapters start at headings such as "Bài học 3" / "Chương 3" / "Phần 3" (digits or
 Vietnamese number words) that begin a sentence and come in order; the text before
@@ -11,7 +12,10 @@ cut every --words words at a sentence end. A chapter over --max-words (a heading
 speech recognition garbled) is cut too, and its extra parts are titled "Phần N".
 Paragraphs are ~--para words.
 
-Usage:  python src/vtt_to_story.py book.vi.vtt --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
+Usage:
+  python src/ytb_video_fetcher.py "https://www.youtube.com/watch?v=9dIdjVy4-dw" [--slug x] [--title "..."]
+  python src/ytb_video_fetcher.py book.vi.vtt --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
+  python src/ytb_video_fetcher.py stories/deep-work/subtitles --slug deep-work --title "Deep Work"
 """
 
 import argparse
@@ -19,6 +23,8 @@ import html
 import re
 import shutil
 import time
+import unicodedata
+import urllib.request
 from pathlib import Path
 
 from common import save_json, story_dir
@@ -142,18 +148,79 @@ def paragraphs(text, para_words):
     return out
 
 
+def slugify(text):
+    text = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "D"))
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+
+
+def video_title(url):
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+        info = ydl.extract_info(url, download=False, process=False)
+    return info["id"], info.get("title") or info["id"]
+
+
+def download_subtitles(video_id, folder, n):
+    """folder/NN-<id>.vi.vtt; None when the video has no Vietnamese subtitles."""
+    done = list(folder.glob(f"{n:02d}-{video_id}.vi.*"))
+    if done:
+        return done[0]
+    import yt_dlp  # only needed for downloads
+    opts = {"skip_download": True, "writesubtitles": True, "writeautomaticsub": True,
+            "subtitleslangs": ["vi"], "subtitlesformat": "vtt", "quiet": True, "no_warnings": True, "noprogress": True,
+            "outtmpl": str(folder / f"{n:02d}-{video_id}.%(ext)s")}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
+    found = list(folder.glob(f"{n:02d}-{video_id}.vi.*"))
+    return found[0] if found else None
+
+
+def save_cover(video_id, folder):
+    """The first video's thumbnail. Full-size (1280x720) is used as it is; a smaller one
+    becomes cover-source.jpg, which package.py frames into a 1280x720 cover."""
+    if (folder / "cover.jpg").exists() or (folder / "cover-source.jpg").exists():
+        return
+    for name, target in (("maxresdefault", "cover.jpg"), ("hqdefault", "cover-source.jpg")):
+        try:
+            data = urllib.request.urlopen(f"https://i.ytimg.com/vi/{video_id}/{name}.jpg", timeout=20).read()
+        except Exception:
+            continue
+        (folder / target).write_bytes(data)
+        if target == "cover.jpg":
+            (folder / "cover-source.jpg").write_bytes(data)
+        return
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("subtitles", nargs="+", help="one file, or several (or a folder) read in name order as one book")
-    p.add_argument("--slug", required=True)
-    p.add_argument("--title", required=True)
+    p.add_argument("sources", nargs="+", help="a YouTube video link, or subtitle files / a folder of them")
+    p.add_argument("--slug", help="folder under stories/ (default: from the title)")
+    p.add_argument("--title", help="book title (default: the video title before its first ' - ' or '|')")
     p.add_argument("--words", type=int, default=2500, help="chapter size when no headings are found")
     p.add_argument("--max-words", type=int, default=5000, help="longer chapters are cut (a heading was missed)")
     p.add_argument("--para", type=int, default=45, help="about this many words per paragraph (one voice block)")
     args = p.parse_args()
 
-    files = sorted(f for a in map(Path, args.subtitles)
-                   for f in (a.glob("*.[vs][rt][tt]") if a.is_dir() else [a]))
+    files, links = [], [s for s in args.sources if s.startswith("http")]
+    if links:
+        vid, vtitle = video_title(links[0])
+        args.title = args.title or re.split(r"\s*(?:\||\s-\s|\s–\s)\s*", vtitle)[0]
+    if not args.title:
+        raise SystemExit("--title is needed for subtitle files")
+    args.slug = args.slug or slugify(args.title)
+    folder = story_dir(args.slug)
+    for n, link in enumerate(links, 1):
+        vid, _ = video_title(link)
+        (folder / "subtitles").mkdir(parents=True, exist_ok=True)
+        if n == 1:
+            save_cover(vid, folder)
+        f = download_subtitles(vid, folder / "subtitles", n)
+        if not f:
+            raise SystemExit(f"{link} has no Vietnamese subtitles")
+        files.append(f)
+    files += sorted(f for a in map(Path, (s for s in args.sources if not s.startswith("http")))
+                    for f in (a.glob("*.[vs][rt][tt]") if a.is_dir() else [a]))
     chapters, last, words = [], {}, 0
     for f in files:  # each file starts a chapter; headings inside it start more
         text = without_loops(subtitle_text(f))
@@ -163,12 +230,19 @@ def main():
             found[0] = (None, found[0][1])
         chapters += found or ([(None, text)] if len(files) > 1 else by_length(text, args.words))
     chapters = cap_length(chapters, args.max_words)
-    folder = story_dir(args.slug)
-    if len(files) == 1 and files[0].resolve().parent != folder.resolve():
+    if not links and len(files) == 1 and files[0].resolve().parent != folder.resolve():
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copy(files[0], folder / ("source" + files[0].suffix))
     source = files[0].name if len(files) == 1 else f"{len(files)} files from {files[0].parent.name}/"
+    if links:
+        source = " ".join(links)
     write_story(args.slug, args.title, chapters, source, args.para)
+    import clean
+    import split
+    numbers = list(range(1, len(chapters) + 1))
+    clean.run(args.slug, numbers)
+    split.run(args.slug, numbers)
+    print(f"next: python src/run.py {args.slug} --chapters 1-{len(chapters)} --video-only   (on the GPU PC)")
 
 
 def write_story(slug, title, chapters, source, para=45):

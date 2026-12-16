@@ -6,7 +6,7 @@ One narrator, `basic`, cloned from the owner's own 7 s voice clip (`voices/basic
 on VieNeu-TTS v3 Turbo. No LLM in the pipeline.
 
 ```
-fetch_story.py → clean.py → split.py → voice.py → join.py → package.py → upload.py
+truyen_full_live_fetcher.py → clean.py → split.py → voice.py → join.py → package.py → upload.py
                (txt_to_youtube.py runs clean … upload in one command)
    raw.txt       clean.txt  script.json  segments/   out/*.wav   out/*.mp4 .srt        YouTube
                                          (wavs are deleted once the mp4 is made)
@@ -78,27 +78,31 @@ Verify it by phone at youtube.com/verify. Without this YouTube refuses videos ov
 
 ```bash
 cd /mnt/ssd/tellio/src
-../.venv/bin/python fetch_story.py https://truyenfull.live/quan-khi/ quan-khi --all
+../.venv/bin/python truyen_full_live_fetcher.py https://truyenfull.live/quan-khi/ quan-khi --all
 ```
 
 Writes `stories/quan-khi/chapters/NNNN/raw.txt`, `book.json` and the site's cover as
 `cover-source.jpg`. It waits 1.5 s between pages: about 45 min for 1,730 chapters.
 `--max 10` fetches only the first 10.
 
-**From subtitles instead of a website.** Turn a `.vtt` or `.srt` file of a book being read
-into the same layout, then make every `script.json`:
+**From one YouTube video of a book being read.** Downloads its Vietnamese subtitles and
+thumbnail, finds the chapters, and makes every `script.json`. A `.vtt`/`.srt` file you
+already have works the same way (then `--title` is needed):
 
 ```bash
-../.venv/bin/python vtt_to_story.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
-../.venv/bin/python clean.py tam-ly-hoc-ve-tien && ../.venv/bin/python split.py tam-ly-hoc-ve-tien
+../.venv/bin/python ytb_video_fetcher.py "https://www.youtube.com/watch?v=9dIdjVy4-dw"
+../.venv/bin/python ytb_video_fetcher.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
 ```
+
+Fetchers, by source: `truyen_full_live_fetcher.py` (truyenfull.live), `ytb_video_fetcher.py`
+(one YouTube video, or subtitle files), `ytb_playlist_fetcher.py` (a YouTube playlist).
 
 **From a YouTube playlist, one chapter per video** (downloads the Vietnamese subtitles,
 the first video's thumbnail as the cover, then makes every `script.json`):
 
 ```bash
-../.venv/bin/python playlist_to_story.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr" --dry-run
-../.venv/bin/python playlist_to_story.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr"
+../.venv/bin/python ytb_playlist_fetcher.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr" --dry-run
+../.venv/bin/python ytb_playlist_fetcher.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr"
 ```
 
 `--dry-run` shows the book, folder and chapter titles first. `--reverse` when the playlist lists
@@ -112,7 +116,7 @@ so they sort in reading order (`00-…vtt`, `01-…vtt`), and pass the folder:
 ```bash
 ../.venv/bin/yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs vi --sub-format vtt \
   -o "00-%(id)s.%(ext)s" "https://www.youtube.com/watch?v=<id>"
-../.venv/bin/python vtt_to_story.py ../stories/deep-work/subtitles --slug deep-work --title "Deep Work"
+../.venv/bin/python ytb_video_fetcher.py ../stories/deep-work/subtitles --slug deep-work --title "Deep Work"
 ```
 
 New chapters start where the text says "Bài học N", "Chương N", "Phần N" or "Quy tắc N", in
@@ -283,7 +287,7 @@ Tests: `.venv/bin/python tests/test_text.py` and `.venv/bin/python tests/test_du
 ```
 stories/<slug>/
   source.txt, book.json          from the fetcher; book.json has a status per chapter
-  source.vtt                     the subtitles, when vtt_to_story.py made the story
+  source.vtt                     the subtitles, when ytb_video_fetcher.py made the story
   cover-source.jpg               the story's picture (yours, or the site's cover the fetcher saved)
   cover.jpg                      built from it once: 1280x720, used in every mp4 and as every
                                  video's YouTube thumbnail. Delete it to rebuild.

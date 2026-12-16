@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch a story's chapters from a listing URL into per-chapter files.
+"""truyen_full_live_fetcher: a story's chapters from truyenfull.live (listing URL) into per-chapter files.
 
 Layout written:
     stories/<slug>/
@@ -13,9 +13,9 @@ Owning the server is not the same as owning audio rights to the work: get the
 author's or translator's permission before you publish narrated audio.
 
 Usage:
-    python fetch_story.py <listing_url> <slug> [--all] [--max N] [--delay SECONDS]
+    python src/truyen_full_live_fetcher.py <listing_url> <slug> [--all] [--max N] [--delay SECONDS]
     (--all follows every page of the chapter list; saved chapters are skipped, so a rerun resumes)
-    python fetch_story.py <listing_url> <slug> --inspect   # show page structure
+    python src/truyen_full_live_fetcher.py <listing_url> <slug> --inspect   # show page structure
 """
 
 import argparse

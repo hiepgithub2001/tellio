@@ -10,8 +10,9 @@ from clean import clean_text  # noqa: E402
 from package import make_srt, pieces, stamp  # noqa: E402
 from split import make_blocks  # noqa: E402
 from upload import clock, group_metadata, metadata, shift_srt  # noqa: E402
-from playlist_to_story import book_title, chapter_titles, slugify  # noqa: E402
-from vtt_to_story import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
+from ytb_playlist_fetcher import book_title, chapter_titles
+from ytb_video_fetcher import slugify  # noqa: E402
+from ytb_video_fetcher import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
 
 PAUSES = {"after_title": 1.5, "between_paragraphs": 0.7, "dialogue_edge": 0.5,
           "between_dialogue": 0.4, "scene_break": 1.5, "end_of_chapter": 2.0,

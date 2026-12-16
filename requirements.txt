@@ -7,4 +7,4 @@ soundfile
 numpy
 google-api-python-client   # upload.py only
 google-auth-oauthlib       # upload.py only
-yt-dlp                     # vtt_to_story.py only: subtitles from a YouTube video
+yt-dlp                     # ytb_video_fetcher.py, ytb_playlist_fetcher.py: YouTube subtitles

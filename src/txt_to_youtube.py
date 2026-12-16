@@ -9,7 +9,7 @@
      is uploaded as soon as it is made, before the next group is rendered. If YouTube
      refuses (daily quota), the remaining groups are still rendered.
 
-Chapters must be fetched first (fetch_story.py). Every step skips finished work,
+Chapters must be fetched first (truyen_full_live_fetcher.py, ytb_video_fetcher.py or ytb_playlist_fetcher.py). Every step skips finished work,
 so after a crash, a dropped connection or a full quota just run it again.
 
 Usage:
