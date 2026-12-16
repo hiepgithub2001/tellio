@@ -94,6 +94,13 @@ already have works the same way (then `--title` is needed):
 ../.venv/bin/python ytb_video_fetcher.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
 ```
 
+**Videos with no subtitles** (YouTube made none, or they stop early): transcribe them on
+the GPU PC with Whisper large-v3, then rerun the playlist fetcher:
+
+```bash
+~/whisper-venv/bin/python src/whisper_subtitles.py <slug> "<playlist url>" --videos 5,9   # on the GPU PC
+```
+
 Fetchers, by source: `truyen_full_live_fetcher.py` (truyenfull.live), `ytb_video_fetcher.py`
 (one YouTube video, or subtitle files), `ytb_playlist_fetcher.py` (a YouTube playlist), `vietnamthuquan_fetcher.py`
 (vietnamthuquan.eu: blocked by the home ISP, so it goes through the WARP proxy on the NAS,
