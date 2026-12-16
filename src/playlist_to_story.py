@@ -20,6 +20,7 @@ import argparse
 import re
 import unicodedata
 import urllib.request
+from urllib.parse import parse_qs, urlparse
 
 import yt_dlp
 
@@ -38,6 +39,10 @@ def slugify(text):
 
 
 def playlist(url):
+    """(title, [(video id, video title)]). A link to one video of the playlist works too."""
+    list_id = parse_qs(urlparse(url).query).get("list")
+    if list_id:
+        url = f"https://www.youtube.com/playlist?list={list_id[0]}"
     with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
         info = ydl.extract_info(url, download=False)
     return info.get("title") or "", [(e["id"], e.get("title") or e["id"]) for e in info["entries"] if e]
