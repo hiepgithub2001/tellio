@@ -239,7 +239,7 @@ One-time setup (about 10 minutes):
 - Videos are marked as AI-made (YouTube's altered or synthetic content label), as the
   voice is. Custom thumbnails need a phone-verified channel (youtube.com/verify).
 
-Tests: `.venv/bin/python tests/test_text.py`
+Tests: `.venv/bin/python tests/test_text.py` and `.venv/bin/python tests/test_dub.py`. GitHub Actions (`.github/workflows/ci.yml`) runs both, plus a compile check of every script, on each push. It does not install the TTS model.
 
 ## Files
 
