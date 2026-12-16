@@ -169,7 +169,7 @@ tmux new -s yt "../.venv/bin/python txt_to_youtube.py --chapters 41-120 --group 
 
 ```bash
 cd /mnt/ssd/tellio/src
-# compare narrators: the same text in every candidate voice → stories/quan-khi/voice_test/
+# compare narrators: the same text in every candidate voice → voice_test/
 ../.venv/bin/python voice.py quan-khi --chapters 1 --voices-test --blocks 4
 #   then set "voice" in config/voice.json (now: basic)
 
@@ -260,7 +260,6 @@ Tests: `.venv/bin/python tests/test_text.py` and `.venv/bin/python tests/test_du
 stories/<slug>/
   source.txt, book.json          from the fetcher; book.json has a status per chapter
   source.vtt                     the subtitles, when vtt_to_story.py made the story
-  voice_test/<voice>.wav         from voice.py --voices-test
   cover-source.jpg               the story's picture (yours, or the site's cover the fetcher saved)
   cover.jpg                      built from it once: 1280x720, used in every mp4 and as every
                                  video's YouTube thumbnail. Delete it to rebuild.
@@ -273,6 +272,7 @@ stories/<slug>/
     segments/NNNN-<hash>.wav     one file per block (deleted after packaging)
     out/chuong-NNNN.wav          the joined chapter (deleted after packaging)
     out/chuong-NNNN.mp3 .srt .mp4
+voice_test/<voice>.wav           from voice.py --voices-test (one folder for every story), text.txt = what they read
 config/
   youtube.json                   upload title, description, tags, privacy, playlist
   gpu.json                       where txt_to_youtube.py renders: ssh user@host, folder, python

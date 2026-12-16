@@ -23,7 +23,7 @@ import time
 
 import soundfile as sf
 
-from common import ROOT, chapter_dir, chapter_parser, load_config, load_json, parse_chapters, save_json, set_status, story_dir
+from common import ROOT, chapter_dir, chapter_parser, load_config, load_json, parse_chapters, save_json, set_status
 
 MODEL = "vieneu-v3turbo"
 
@@ -112,7 +112,7 @@ def voice_folder(tts, folder, voice, cfg, label=None):
 def voices_test(tts, slug, chapter, voices, n_blocks, cfg):
     script = load_json(chapter_dir(slug, chapter) / "script.json")
     text = "\n".join(b["text"] for b in script["blocks"][:n_blocks])
-    out = story_dir(slug) / "voice_test"
+    out = ROOT / "voice_test"  # one folder for every story: the samples compare voices, not stories
     out.mkdir(exist_ok=True)
     (out / "text.txt").write_text(text + "\n", encoding="utf-8")
     for voice in voices:
