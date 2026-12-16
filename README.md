@@ -93,7 +93,18 @@ into the same layout, then make every `script.json`:
 ../.venv/bin/python clean.py tam-ly-hoc-ve-tien && ../.venv/bin/python split.py tam-ly-hoc-ve-tien
 ```
 
-New chapters start where the text says "Bài học N", "Chương N" or "Phần N", in order.
+A book split over several videos: download every video's subtitles into one folder, named
+so they sort in reading order (`00-…vtt`, `01-…vtt`), and pass the folder:
+
+```bash
+../.venv/bin/yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs vi --sub-format vtt \
+  -o "00-%(id)s.%(ext)s" "https://www.youtube.com/watch?v=<id>"
+../.venv/bin/python vtt_to_story.py ../stories/deep-work/subtitles --slug deep-work --title "Deep Work"
+```
+
+New chapters start where the text says "Bài học N", "Chương N", "Phần N" or "Quy tắc N", in
+order (numbering carries on across files), and at the start of each file. Some uploads play
+the same reading two or three times: only one copy is kept.
 A chapter over 5,000 words (a heading the speech recognition garbled) is cut into equal
 parts titled "Phần N". Sentences that speak to the video's viewers ("đăng ký kênh") are dropped.
 Auto subtitles misspell names and words: read `clean.txt` and fix it before voicing.

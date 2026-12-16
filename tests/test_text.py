@@ -10,7 +10,7 @@ from clean import clean_text  # noqa: E402
 from package import make_srt, pieces, stamp  # noqa: E402
 from split import make_blocks  # noqa: E402
 from upload import clock, group_metadata, metadata, shift_srt  # noqa: E402
-from vtt_to_story import find_chapters, paragraphs, subtitle_text  # noqa: E402
+from vtt_to_story import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
 
 PAUSES = {"after_title": 1.5, "between_paragraphs": 0.7, "dialogue_edge": 0.5,
           "between_dialogue": 0.4, "scene_break": 1.5, "end_of_chapter": 2.0,
@@ -92,6 +92,16 @@ def test_subtitles_to_chapters():
     assert [t for t, _ in chs] == ["Mở đầu", "Bài học 1: Không ai điên", "Bài học 2: May mắn"], chs
     assert paragraphs(chs[0][1], 45) == ["Xin chào."]  # the channel's own talk is dropped
     assert chs[1][1].startswith("Mọi người") and "bài học 3" in chs[1][1]
+
+
+def test_looped_upload_kept_once():
+    book = " ".join(f"Câu số {i} của sách." for i in range(300))
+    looped = book[:2000] + " " + book + " " + book  # cut short, then played in full twice
+    assert without_loops(looped) == book
+    assert without_loops(book) == book
+    last = {}
+    assert [t for t, _ in find_chapters("Chương 1. A b c d e f g h i j k l m n o.", last)] == ["Chương 1"]
+    assert [t for t, _ in find_chapters("Chương 2. Tên. Nội dung.", last)][0] == "Chương 2: Tên"  # numbering carries on
 
 
 if __name__ == "__main__":

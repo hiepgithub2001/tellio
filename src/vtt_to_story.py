@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Subtitles (.vtt or .srt) of a book reading -> a Tellio story, ready for run.py.
+"""Subtitles (.vtt or .srt, one file or a folder of them) of a book reading -> a Tellio story, ready for run.py.
 
 Writes stories/<slug>/book.json and chapters/NNNN/raw.txt, the same layout
 fetch_story.py makes, so clean.py and split.py then make each script.json.
@@ -25,7 +25,7 @@ from common import save_json, story_dir
 
 NUMBER_WORDS = {"một": 1, "hai": 2, "ba": 3, "bả": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7,
                 "tám": 8, "chín": 9, "ín": 9, "mười": 10}
-HEADING = re.compile(r"(?:(?<=[.!?:]\s)|^)(Bài h\w{1,2}c|Chương|Phần)\s+(\d{1,3}|" + "|".join(NUMBER_WORDS)
+HEADING = re.compile(r"(?:(?<=[.!?:]\s)|^)(Bài h\w{1,2}c|Chương|Phần|Quy tắc(?: số)?)\s+(\d{1,3}|" + "|".join(NUMBER_WORDS)
                      + r")\b\s*[,.:]?\s*", re.IGNORECASE)
 # lines that talk to the video's viewers, not part of the book
 CHANNEL_TALK = re.compile(r"đăng ký kênh|bấm like|nhấn like|nút chuông|subscribe|trong video này", re.IGNORECASE)
@@ -49,15 +49,43 @@ def sentences(text):
     return [s for s in re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ỹ\"“0-9])", text) if s]
 
 
-def find_chapters(text):
-    """[(title, body)] split at in-order headings; the part before the first is 'Mở đầu'."""
-    cuts, last = [], 0
+def kind_of(m):
+    word = m.group(1).lower()
+    return "Bài học" if word.startswith("bài") else "Quy tắc" if word.startswith("quy") else m.group(1).capitalize()
+
+
+def without_loops(text):
+    """Some uploads play the same reading several times over. When the opening words come
+    back, keep the first copy, then the last copy from where the first one broke off."""
+    w = text.split()
+    starts = []
+    for k in range(10, min(len(w) - 8, 400), 10):  # speech recognition hears each copy a bit differently
+        probe = " ".join(w[k:k + 8])
+        found = [m.start() for m in re.finditer(re.escape(probe), text)]
+        if len(found) >= 2:
+            starts = [f - found[0] for f in found]  # where each copy begins, near enough
+            break
+    if len(starts) < 2:
+        return text
+    first, last = text[:starts[1]].split(), text[starts[-1]:]
+    for back in range(8, min(len(first), 2000), 8):  # the first copy's last words that the last copy also has
+        probe = " ".join(first[-back - 8:-back])
+        i = last.find(probe)
+        if i >= 0:
+            return " ".join(first[:-back - 8]) + " " + last[i:].strip()  # last[i:] starts with the probe
+    return " ".join(first)
+
+
+def find_chapters(text, last=None):
+    """[(title, body)] split at in-order headings; the part before the first is 'Mở đầu'.
+    last: {kind: number} so far, when one book comes in several files."""
+    cuts, last = [], {} if last is None else last
     for m in HEADING.finditer(text):
-        word = m.group(2).lower()
+        word, kind = m.group(2).lower(), kind_of(m)
         n = int(word) if word.isdigit() else NUMBER_WORDS[word]
-        if last < n <= last + 2:  # in order; one missed heading is allowed
+        if last.get(kind, 0) < n <= last.get(kind, 0) + 2:  # in order; one missed heading is allowed
             cuts.append((m, n))
-            last = n
+            last[kind] = n
     if not cuts:
         return []
     parts = [("Mở đầu", text[:cuts[0][0].start()])]
@@ -67,7 +95,7 @@ def find_chapters(text):
         name = re.split(r"(?<=[.!?])\s", rest, maxsplit=1)[0]
         if len(name.split()) > 14:  # no short heading sentence: keep the label alone
             name = ""
-        kind = "Bài học" if m.group(1).lower().startswith("bài") else m.group(1).capitalize()
+        kind = kind_of(m)
         name = name.rstrip(".!?:")
         title = f"{kind} {n}: {name[:1].upper()}{name[1:]}" if name else f"{kind} {n}"
         parts.append((title, rest[len(name):].lstrip(".!?: ") if name else rest))
@@ -116,7 +144,7 @@ def paragraphs(text, para_words):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("subtitles")
+    p.add_argument("subtitles", nargs="+", help="one file, or several (or a folder) read in name order as one book")
     p.add_argument("--slug", required=True)
     p.add_argument("--title", required=True)
     p.add_argument("--words", type=int, default=2500, help="chapter size when no headings are found")
@@ -124,15 +152,26 @@ def main():
     p.add_argument("--para", type=int, default=45, help="about this many words per paragraph (one voice block)")
     args = p.parse_args()
 
-    text = subtitle_text(args.subtitles)
-    chapters = cap_length(find_chapters(text) or by_length(text, args.words), args.max_words)
+    files = sorted(f for a in map(Path, args.subtitles)
+                   for f in (a.glob("*.[vs][rt][tt]") if a.is_dir() else [a]))
+    chapters, last, words = [], {}, 0
+    for f in files:  # each file starts a chapter; headings inside it start more
+        text = without_loops(subtitle_text(f))
+        words += len(text.split())
+        found = find_chapters(text, last)
+        if found and found[0][0] == "Mở đầu" and len(files) > 1:
+            found[0] = (None, found[0][1])
+        chapters += found or ([(None, text)] if len(files) > 1 else by_length(text, args.words))
+    chapters = cap_length(chapters, args.max_words)
     folder = story_dir(args.slug)
     if (folder / "chapters").exists():
         raise SystemExit(f"{folder}/chapters already exists: remove it first to rebuild")
     (folder / "chapters").mkdir(parents=True)
-    shutil.copy(args.subtitles, folder / ("source" + Path(args.subtitles).suffix))
+    if len(files) == 1 and files[0].resolve().parent != folder.resolve():
+        shutil.copy(files[0], folder / ("source" + files[0].suffix))
 
-    book = {"slug": args.slug, "title": args.title, "source": Path(args.subtitles).name, "chapters": []}
+    source = files[0].name if len(files) == 1 else f"{len(files)} files from {files[0].parent.name}/"
+    book = {"slug": args.slug, "title": args.title, "source": source, "chapters": []}
     for n, (title, body) in enumerate(chapters, 1):
         title = title or f"Phần {n}"
         ch = folder / "chapters" / f"{n:04d}"
@@ -143,10 +182,10 @@ def main():
         print(f"  [{n:04d}] {len(body.split()):>5} words  {title[:60]}")
     save_json(folder / "book.json", book)
     (folder / "source.txt").write_text(
-        f"source: {Path(args.subtitles).name} (subtitles)\nmade: {time.strftime('%Y-%m-%d %H:%M')}\n"
+        f"source: {source} (subtitles)\nmade: {time.strftime('%Y-%m-%d %H:%M')}\n"
         "note: subtitles from speech recognition: check names and numbers in clean.txt before voicing.\n",
         encoding="utf-8")
-    print(f"{len(chapters)} chapter(s), {len(text.split())} words -> {folder}\n"
+    print(f"{len(chapters)} chapter(s), {words} words -> {folder}\n"
           f"next: python src/run.py {args.slug} --chapters 1 --video-only")
 
 
