@@ -304,11 +304,12 @@ def run(slug, chapters, privacy=None, dry_run=False, group=None):
     for i, (chs, starts, _) in enumerate(todo):
         try:
             upload_video(yt, slug, book, chs, starts, cfg, privacy)
-        except QuotaExceeded:
+        except QuotaExceeded as q:
             save_json(story_dir(slug) / "book.json", book)
-            raise SystemExit(f"YouTube's daily limit reached after {i} video(s) (API quota, or the "
-                             "channel's daily upload cap). "
-                             "Rerun the same command tomorrow: it picks up where it stopped.")
+            which = ("the API quota (resets at midnight Pacific time)" if b"quotaExceeded" in q.__cause__.content
+                     else "the channel's upload cap (frees up 24 h after each upload)")
+            raise SystemExit(f"YouTube's daily limit reached after {i} video(s): {which}. "
+                             "Rerun the same command later: it picks up where it stopped.")
 
 
 if __name__ == "__main__":
