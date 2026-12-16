@@ -48,9 +48,10 @@ def book_title(playlist_title):
 
 
 def chapter_titles(titles, book):
-    """Drop the title parts that at least half the videos share, then the book's name in front."""
+    """Drop the title parts that more than half the videos share, then the book's name in front."""
     pieces = [[p.strip(" []") for p in SEPARATORS.split(t) if p.strip(" []")] for t in titles]
-    common = {p for ps in pieces for p in set(ps) if sum(p in qs for qs in pieces) * 2 >= len(pieces)}
+    shared = lambda p: sum(p in qs for qs in pieces)  # noqa: E731
+    common = {p for ps in pieces for p in set(ps) if shared(p) >= 2 and shared(p) * 2 > len(pieces)}
     out = []
     for t, ps in zip(titles, pieces):
         name = " - ".join(p for p in ps if p not in common) or t
