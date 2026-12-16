@@ -72,7 +72,7 @@ def download_subtitles(video_id, folder, n):
     if done:
         return done[0]
     opts = {"skip_download": True, "writesubtitles": True, "writeautomaticsub": True,
-            "subtitleslangs": ["vi"], "subtitlesformat": "vtt", "quiet": True, "no_warnings": True,
+            "subtitleslangs": ["vi"], "subtitlesformat": "vtt", "quiet": True, "no_warnings": True, "noprogress": True,
             "outtmpl": str(folder / f"{n:02d}-{video_id}.%(ext)s")}
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
