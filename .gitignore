@@ -14,8 +14,8 @@ stories/*
 # YouTube OAuth client and token: never commit
 secrets/
 
-# run logs
-logs-*
+# run logs (logs/<job>.txt)
+logs/
 
 # film voice-over work files (dub.py)
 films/
