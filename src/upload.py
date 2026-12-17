@@ -22,7 +22,7 @@ Usage:
   python src/upload.py <slug> --chapters 4                   # one chapter, one video
   python src/upload.py <slug> --chapters 21-100 --group 20   # 4 videos of 20 chapters
   python src/upload.py <slug> --login                        # only sign in
-  python src/upload.py <slug> --create-playlist quan_khi     # make it (or find it), save its id
+  python src/upload.py <slug> --create-playlist quan_khi     # make it (or find it), save its id for this story
 """
 
 import os
@@ -217,9 +217,10 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
         except HttpError as e:  # custom thumbnails need a phone-verified channel
             print(f"  [{label}] thumbnail skipped ({e.resp.status}): verify the channel at youtube.com/verify")
 
-    if cfg.get("playlist_id") and not ch.get("youtube_playlist"):
+    playlist_id = cfg.get("playlists", {}).get(slug) or cfg.get("playlist_id")
+    if playlist_id and not ch.get("youtube_playlist"):
         call(yt.playlistItems().insert(part="snippet", body={"snippet": {
-            "playlistId": cfg["playlist_id"], "resourceId": {"kind": "youtube#video", "videoId": vid}}}))
+            "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}))
         mark("youtube_playlist", True)
 
     mark("status", "uploaded")
@@ -238,8 +239,9 @@ def long_uploads_allowed(yt):
     return status.get("longUploadsStatus") == "allowed"
 
 
-def create_playlist(name, privacy):
-    """Find the channel's playlist with this name, or create it; save its id in config/youtube.json."""
+def create_playlist(name, privacy, slug=None):
+    """Find the channel's playlist with this name, or create it; save its id in config/youtube.json:
+    under playlists.<slug> when a slug is given (that story only), else as playlist_id (every story)."""
     yt = login()
     found = call(yt.playlists().list(part="snippet", mine=True, maxResults=50))
     playlist = next((p for p in found.get("items", []) if p["snippet"]["title"] == name), None)
@@ -250,9 +252,13 @@ def create_playlist(name, privacy):
             "snippet": {"title": name, "defaultLanguage": "vi"}, "status": {"privacyStatus": privacy}}))
         print(f"Created playlist {name!r} ({privacy})")
     raw = load_json(CONFIG / "youtube.json")
-    raw["playlist_id"] = playlist["id"]
+    if slug:
+        raw.setdefault("playlists", {})[slug] = playlist["id"]
+    else:
+        raw["playlist_id"] = playlist["id"]
     save_json(CONFIG / "youtube.json", raw)
-    print(f"https://www.youtube.com/playlist?list={playlist['id']}  (saved as playlist_id in config/youtube.json)")
+    where = f"playlists.{slug}" if slug else "playlist_id"
+    print(f"https://www.youtube.com/playlist?list={playlist['id']}  (saved as {where} in config/youtube.json)")
 
 
 def run(slug, chapters, privacy=None, dry_run=False, group=None):
@@ -321,7 +327,7 @@ if __name__ == "__main__":
     p.add_argument("--create-playlist", metavar="NAME", help="find or create a playlist, save its id")
     args = p.parse_args()
     if args.create_playlist:
-        create_playlist(args.create_playlist, args.privacy or load_config("youtube.json")["privacy"])
+        create_playlist(args.create_playlist, args.privacy or load_config("youtube.json")["privacy"], args.slug)
     elif args.login:
         login()
         print(f"Signed in. Token saved to {TOKEN}")

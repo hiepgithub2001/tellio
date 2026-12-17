@@ -1,5 +1,5 @@
 {
-  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. playlist_id: optional, from the playlist URL (list=...). With --group N: group_title and group_description, placeholders {book} {first} {last} {book_tag} {chapters} (one 'time title' line per chapter; YouTube turns them into chapter markers).",
+  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. playlist_id: optional, from the playlist URL (list=...), for stories not in playlists. playlists: {slug: playlist id}, written by --create-playlist. With --group N: group_title and group_description, placeholders {book} {first} {last} {book_tag} {chapters} (one 'time title' line per chapter; YouTube turns them into chapter markers).",
   "title": "{book} - {chapter_title}",
   "description": "{book} - {chapter_title}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
   "tags": [
@@ -11,5 +11,8 @@
   "privacy": "public",
   "playlist_id": "PLPpdaAtabZog",
   "group_title": "{book} - Chương {first}-{last}",
-  "group_description": "{book} - Chương {first}-{last}\n\n{chapters}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}"
+  "group_description": "{book} - Chương {first}-{last}\n\n{chapters}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
+  "playlists": {
+    "hau-ve-dong-quan-truong-but-ky": "PLZymKlF-_sVc"
+  }
 }
