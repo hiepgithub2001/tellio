@@ -156,7 +156,7 @@ def call(request):
     """Run one API request; a full daily quota stops the whole run cleanly."""
     from googleapiclient.errors import HttpError
     try:
-        return request.execute(num_retries=3)
+        return request.execute()  # no retry here: a failed request waits for the next hourly run
     except HttpError as e:
         if daily_limit(e):
             raise QuotaExceeded from e
@@ -187,7 +187,7 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
         response = None
         try:
             while response is None:
-                progress, response = request.next_chunk(num_retries=3)
+                progress, response = request.next_chunk()
                 if progress:
                     print(f"\r  [{label}] uploading {progress.progress() * 100:3.0f}%", end="", flush=True)
         except HttpError as e:
