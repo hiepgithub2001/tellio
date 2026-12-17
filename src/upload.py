@@ -217,7 +217,7 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
         except HttpError as e:  # custom thumbnails need a phone-verified channel
             print(f"  [{label}] thumbnail skipped ({e.resp.status}): verify the channel at youtube.com/verify")
 
-    playlist_id = cfg.get("playlists", {}).get(slug) or cfg.get("playlist_id")
+    playlist_id = cfg.get("playlist_id")
     if playlist_id and not ch.get("youtube_playlist"):
         call(yt.playlistItems().insert(part="snippet", body={"snippet": {
             "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}))
@@ -241,7 +241,7 @@ def long_uploads_allowed(yt):
 
 def create_playlist(name, privacy, slug=None):
     """Find the channel's playlist with this name, or create it; save its id in config/youtube.json:
-    under playlists.<slug> when a slug is given (that story only), else as playlist_id (every story)."""
+    as stories.<slug>.playlist_id when a slug is given (that story only), else as playlist_id."""
     yt = login()
     found = call(yt.playlists().list(part="snippet", mine=True, maxResults=50))
     playlist = next((p for p in found.get("items", []) if p["snippet"]["title"] == name), None)
@@ -253,17 +253,18 @@ def create_playlist(name, privacy, slug=None):
         print(f"Created playlist {name!r} ({privacy})")
     raw = load_json(CONFIG / "youtube.json")
     if slug:
-        raw.setdefault("playlists", {})[slug] = playlist["id"]
+        raw.setdefault("stories", {}).setdefault(slug, {})["playlist_id"] = playlist["id"]
     else:
         raw["playlist_id"] = playlist["id"]
     save_json(CONFIG / "youtube.json", raw)
-    where = f"playlists.{slug}" if slug else "playlist_id"
+    where = f"stories.{slug}.playlist_id" if slug else "playlist_id"
     print(f"https://www.youtube.com/playlist?list={playlist['id']}  (saved as {where} in config/youtube.json)")
 
 
 def run(slug, chapters, privacy=None, dry_run=False, group=None):
     """Upload the chapters as one video, or as videos of `group` chapters each."""
     cfg = load_config("youtube.json")
+    cfg.update(cfg.get("stories", {}).get(slug, {}))  # this story's own settings win
     privacy = privacy or cfg["privacy"]
     book = load_json(story_dir(slug) / "book.json")
     by_n = {ch["n"]: ch for ch in book["chapters"]}
