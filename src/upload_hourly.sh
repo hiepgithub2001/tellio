@@ -11,6 +11,7 @@ for n in $(seq "$first" "$last"); do
   until uploaded $n; do
     start=$(date +%s); date -u
     mp4=$(printf "../stories/$slug/chapters/%04d/out/chuong-%04d.mp4" $n $n)
+    while ssh -o BatchMode=yes $GPU "pgrep -f 'run[.]py $slug'" >/dev/null; do sleep 60; done  # a render already running
     if [ ! -f "$mp4" ]; then
       echo "[$n] rendering on the GPU PC"
       ssh -o BatchMode=yes $GPU "cd /mnt/nas-ssd/tellio && ~/tellio/.venv/bin/python -u src/run.py $slug --chapters $n --video-only $voice" 2>&1 \
