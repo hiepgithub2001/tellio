@@ -216,6 +216,13 @@ a chapter on the GPU PC over SSH when its .mp4 is missing, then uploads it; anyt
 tmux new -d -s upload-hvd "src/upload_hourly.sh hau-ve-dong-quan-truong-but-ky 2 18 cdwhy 2>&1 | tee logs/upload-hvd.txt"
 ```
 
+Or render a range first (on the GPU PC; chapters that already have an .mp4 are skipped), and
+upload later:
+
+```bash
+tmux new -d -s hvd "src/render_missing.sh hau-ve-dong-quan-truong-but-ky 5 18 cdwhy 2>&1 | tee -a logs/hvd-render.txt"
+```
+
 The range is one video, titled like "Quan Khí - Chương 4-23", with merged subtitles and a
 chapter-marker line per chapter in the description. 4 videos fit the daily quota, so with
 20 chapters each that is 80 chapters a day. The quota resets at midnight Pacific time
