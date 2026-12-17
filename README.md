@@ -194,7 +194,7 @@ ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python
 
 ```bash
 cd /mnt/ssd/tellio/src
-../.venv/bin/python upload.py quan-khi --create-playlist quan_khi
+../.venv/bin/python upload.py quan-khi --create-playlist "Quan Khí"
 ```
 
 Finds or creates the playlist and saves its id as `playlist_id` in
@@ -298,7 +298,7 @@ One-time setup (about 10 minutes):
    access, then paste back the localhost address the browser ends on (works over SSH).
 
 ```bash
-../.venv/bin/python upload.py quan-khi --create-playlist quan_khi  # once; saves playlist_id
+../.venv/bin/python upload.py quan-khi --create-playlist "Quan Khí"  # once; saves playlist_id
 ../.venv/bin/python upload.py quan-khi --chapters 1-2 --dry-run   # check titles, send nothing
 ../.venv/bin/python upload.py quan-khi --chapters 1-2             # public by default (config/youtube.json)
 ../.venv/bin/python upload.py quan-khi --chapters 1-2 --privacy private   # override for one run

@@ -22,7 +22,7 @@ Usage:
   python src/upload.py <slug> --chapters 4                   # one chapter, one video
   python src/upload.py <slug> --chapters 21-100 --group 20   # 4 videos of 20 chapters
   python src/upload.py <slug> --login                        # only sign in
-  python src/upload.py <slug> --create-playlist quan_khi     # make it (or find it), save its id for this story
+  python src/upload.py <slug> --create-playlist "Quan Khí"     # make it (or find it), save its id for this story
 """
 
 import os
