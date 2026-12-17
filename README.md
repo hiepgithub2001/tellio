@@ -203,15 +203,18 @@ One chapter without tmux:
 ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python run.py quan-khi --chapters 4 --video-only'
 ```
 
-### 4. Once per story: its playlist (NAS)
+### 4. Optional: a dedicated playlist for the story (NAS)
+
+Every new book upload goes into the channel's Books playlist. To also add it to its
+own playlist, run this once for that story.
 
 ```bash
 cd /mnt/ssd/tellio/src
 ../.venv/bin/python upload.py quan-khi --create-playlist "Quan Khí"
 ```
 
-Finds or creates the playlist and saves its id as `playlist_id` in
-`config/youtube.json` (a new story's playlist replaces the old id there).
+The command finds or creates the playlist and saves `playlist_id` under that story
+in `config/youtube.json`. The shared Books playlist uses `books_playlist_id`.
 
 ### 5. Upload the chapters as one video (NAS)
 

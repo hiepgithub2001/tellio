@@ -173,12 +173,19 @@ def call(request):
         raise
 
 
+def pending_playlists(chs, cfg):
+    configured = dict.fromkeys((cfg.get("books_playlist_id"), cfg.get("playlist_id")))
+    return [playlist_id for playlist_id in configured if playlist_id and any(
+        playlist_id not in ch.get("youtube_playlist_ids", []) for ch in chs)]
+
+
 def upload_video(yt, slug, book, chs, starts, cfg, privacy):
     """One YouTube video for chs: a single chapter, or a group joined into one file."""
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
 
     ch, label = chs[0], label_of(chs)
+    book_path = story_dir(slug) / "book.json"
     if len(chs) == 1:
         out = chapter_dir(slug, ch["n"]) / "out"
         mp4, srt = out / f"chuong-{ch['n']:04d}.mp4", out / f"chuong-{ch['n']:04d}.srt"
@@ -208,7 +215,7 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
         if len(chs) > 1:
             for c, t in zip(chs, starts):
                 c["youtube_start"] = round(t, 1)
-        save_json(story_dir(slug) / "book.json", book)  # saved at once: a crash never uploads twice
+        save_json(book_path, book)  # saved at once: a crash never uploads twice
         print(f"\r  [{label}] uploaded: https://youtu.be/{ch['youtube_id']}")
     vid = ch["youtube_id"]
 
@@ -217,6 +224,7 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
                                   body={"snippet": {"videoId": vid, "language": "vi", "name": "Tiếng Việt"}},
                                   media_body=MediaFileUpload(str(srt), mimetype="application/octet-stream")))
         mark("youtube_captions", True)
+        save_json(book_path, book)
         print(f"  [{label}] subtitles added")
 
     cover = find_cover(slug)
@@ -224,17 +232,26 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
         try:
             call(yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(cover), mimetype="image/jpeg" if cover.suffix == ".jpg" else "image/png")))
             mark("youtube_thumbnail", True)
+            save_json(book_path, book)
         except HttpError as e:  # custom thumbnails need a phone-verified channel
             print(f"  [{label}] thumbnail skipped ({e.resp.status}): verify the channel at youtube.com/verify")
 
-    playlist_id = cfg.get("playlist_id")
-    if playlist_id and not ch.get("youtube_playlist"):
-        call(yt.playlistItems().insert(part="snippet", body={"snippet": {
-            "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}))
+    for playlist_id in pending_playlists(chs, cfg):
+        # Older books tracked membership without a playlist ID. Check YouTube before retrying.
+        items = call(yt.playlistItems().list(part="id", playlistId=playlist_id, videoId=vid, maxResults=1))
+        if not items["items"]:
+            call(yt.playlistItems().insert(part="snippet", body={"snippet": {
+                "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}))
+            print(f"  [{label}] added to playlist {playlist_id}")
+        for c in chs:
+            memberships = c.setdefault("youtube_playlist_ids", [])
+            if playlist_id not in memberships:
+                memberships.append(playlist_id)
         mark("youtube_playlist", True)
+        save_json(book_path, book)
 
     mark("status", "uploaded")
-    save_json(story_dir(slug) / "book.json", book)
+    save_json(book_path, book)
     if len(chs) > 1:  # the joined files were only for the upload; the chapter mp4s stay
         mp4.unlink(missing_ok=True)
         srt.unlink(missing_ok=True)
@@ -288,7 +305,8 @@ def run(slug, chapters, privacy=None, dry_run=False, group=None):
         if len(ids) > 1:
             print(f"  [{label}] some of these chapters are already in another video: "
                   f"a video never mixes uploaded and new chapters: choose --chapters after the last uploaded one")
-        elif all(c.get("status") == "uploaded" and c.get("youtube_thumbnail") for c in chs):
+        elif (all(c.get("status") == "uploaded" and c.get("youtube_thumbnail") for c in chs)
+              and not pending_playlists(chs, cfg)):
             print(f"  [{label}] already on YouTube: https://youtu.be/{chs[0]['youtube_id']}")
         elif missing and not chs[0].get("youtube_id"):
             print(f"  [{label}] no mp4 for chapter(s) {missing[:5]}: run txt_to_youtube.py, "

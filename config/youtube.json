@@ -1,5 +1,5 @@
 {
-  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. playlist_id: optional, from the playlist URL (list=...). stories: {slug: {any setting}} overrides the settings for that story (--create-playlist saves its playlist_id there). With --group N: group_title and group_description, placeholders {book} {first} {last} {book_tag} {chapters} (one 'time title' line per chapter; YouTube turns them into chapter markers).",
+  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. books_playlist_id is the shared Books playlist. playlist_id is an optional additional playlist. Both ids come from the playlist URL (list=...). stories: {slug: {any setting}} overrides the settings for that story (--create-playlist saves its playlist_id there). With --group N: group_title and group_description, placeholders {book} {first} {last} {book_tag} {chapters} (one 'time title' line per chapter; YouTube turns them into chapter markers).",
   "title": "{book} - {chapter_title}",
   "description": "{book} - {chapter_title}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
   "tags": [
@@ -9,15 +9,17 @@
   ],
   "category": "24",
   "privacy": "public",
-  "playlist_id": "PLPpdaAtabZog",
+  "books_playlist_id": "PLOUsi_qEVnzs",
   "group_title": "{book} - Chương {first}-{last}",
   "group_description": "{book} - Chương {first}-{last}\n\n{chapters}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
   "stories": {
+    "quan-khi": {
+      "playlist_id": "PLPpdaAtabZog"
+    },
     "deep-work-oringin": {
       "group_title": "Deep Work – Làm Ra Làm Chơi Ra Chơi | Cal Newport | Sách Nói Tiếng Việt",
       "group_description": "Deep Work – Làm Ra Làm Chơi Ra Chơi của Cal Newport, bản sách nói tiếng Việt. Giọng đọc tổng hợp bằng VieNeu-TTS.\n\n{chapters}\n\n#DeepWork #CalNewport #SachNoi",
-      "tags": ["Deep Work", "Cal Newport", "sách nói tiếng Việt", "làm việc sâu", "audiobook"],
-      "playlist_id": null
+      "tags": ["Deep Work", "Cal Newport", "sách nói tiếng Việt", "làm việc sâu", "audiobook"]
     },
     "hau-ve-dong-quan-truong-but-ky": {
       "playlist_id": "PLZymKlF-_sVc",
