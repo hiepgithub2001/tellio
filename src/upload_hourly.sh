@@ -6,7 +6,7 @@
 slug=$1; first=$2; last=$3; voice=${4:+--voice $4}
 GPU=lehiep@100.69.57.57            # the GPU PC (WSL), NAS mounted there at /mnt/nas-ssd/tellio
 cd "$(dirname "$0")"
-uploaded() { ../.venv/bin/python -c "import json,sys; sys.exit(0 if json.load(open('../stories/$slug/book.json'))['chapters'][$1-1].get('youtube_id') else 1)"; }
+uploaded() { ../.venv/bin/python -c "import json,sys; sys.exit(0 if json.load(open('../stories/$slug/book.json'))['chapters'][$1-1].get('status') == 'uploaded' else 1)"; }
 for n in $(seq "$first" "$last"); do
   until uploaded $n; do
     start=$(date +%s); date -u
