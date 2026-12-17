@@ -34,7 +34,7 @@ NUMBER_WORDS = {"một": 1, "hai": 2, "ba": 3, "bả": 3, "bốn": 4, "tư": 4, 
 HEADING = re.compile(r"(?:(?<=[.!?:]\s)|^)(Bài h\w{1,2}c|Chương|Phần|Quy tắc(?: số)?)\s+(\d{1,3}|" + "|".join(NUMBER_WORDS)
                      + r")\b\s*[,.:]?\s*", re.IGNORECASE)
 # lines that talk to the video's viewers, not part of the book
-CHANNEL_TALK = re.compile(r"đăng ký kênh|bấm like|nhấn like|nút chuông|subscribe|trong video này|website|kênh youtube",
+CHANNEL_TALK = re.compile(r"đăng ký kênh|bấm like|nhấn like|nút chuông|subscribe|trong video này|website|kênh youtube|nghe nhiều (?:truyện|chuyện) hơn",
                           re.IGNORECASE)
 
 
