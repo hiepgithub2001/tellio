@@ -39,6 +39,7 @@ SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
           "https://www.googleapis.com/auth/youtube.force-ssl"]  # force-ssl: captions, playlists
 REDIRECT = "http://localhost:8765/"
 SHORT_LIMIT = 15 * 60  # longer videos need a phone-verified channel
+MIN_CHAPTER_SECONDS = 10
 
 
 class QuotaExceeded(Exception):
@@ -94,7 +95,16 @@ def metadata(book, ch, cfg, privacy):
 
 def group_metadata(book, chs, starts, cfg, privacy):
     """One video for several chapters: 'time title' lines become YouTube chapter markers."""
-    lines = "\n".join(f"{clock(t)} {ch.get('title') or 'Chương ' + str(ch['n'])}" for ch, t in zip(chs, starts))
+    markers = []
+    for ch, start in zip(chs, starts):
+        title = ch.get("title") or f"Chương {ch['n']}"
+        if markers and int(start) - int(markers[-1][0]) < MIN_CHAPTER_SECONDS:
+            # Keep short part dividers in the video and label the following chapter with them.
+            previous_start, previous_title = markers[-1]
+            markers[-1] = (previous_start, f"{previous_title} – {title}")
+        else:
+            markers.append((start, title))
+    lines = "\n".join(f"{clock(start)} {title}" for start, title in markers)
     fields = {"book": book["title"], "first": chs[0]["n"], "last": chs[-1]["n"],
               "book_tag": book["title"].replace(" ", ""), "chapters": lines}
     meta = metadata(book, chs[0], cfg, privacy)

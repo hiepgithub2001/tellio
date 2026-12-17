@@ -165,6 +165,19 @@ A chapter over 5,000 words (a heading the speech recognition garbled) is cut int
 parts titled "Phần N". Sentences that speak to the video's viewers ("đăng ký kênh") are dropped.
 Auto subtitles misspell names and words: read `clean.txt` and fix it before voicing.
 
+**From a PDF with selectable text.** From the repo root, install the optional dependency
+and import the book into a new story folder.
+
+```bash
+.venv/bin/python -m pip install pymupdf
+.venv/bin/python src/pdf_to_story.py book.pdf --slug my-book
+```
+
+Each bookmark at the selected level starts a chapter on its own page. Use
+`--bookmark-level 2` for chapters nested under part headings. A PDF without bookmarks
+imports as one chapter. Add `--deep-work-layout` when importing the original Vietnamese
+*Deep Work* edition to preserve its printed footnotes in `raw.txt`.
+
 ### 2. Optional: your own thumbnail (NAS), before step 3
 
 ```bash

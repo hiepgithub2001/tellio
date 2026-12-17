@@ -34,6 +34,13 @@ def test_abbreviation_whole_word_only():
     assert clean_text("T\nCA đến, CAN không.", {"CA": "công an"}) == "T\ncông an đến, CAN không.\n"
 
 
+def test_pdf_footnotes_keep_main_reading():
+    main = "Lời mở đầu\nDòng tweet[^1] duy nhất bà đăng.\n"
+    raw = main + "\n<!-- footnotes -->\n[^1]: Giải thích của biên tập viên.\n"
+    assert clean_text(raw, {}) == "Lời mở đầu\nDòng tweet duy nhất bà đăng.\n"
+    assert clean_text(main, {}) == main
+
+
 def test_split_pauses():
     blocks = make_blocks("Chương 1\nĐoạn một dài đủ chữ.\n— Chào anh nhé bạn.\n— Vâng, chào em nhé.\n"
                          "Đoạn hai dài đủ chữ.\n***\nCảnh mới bắt đầu ở đây.\n", PAUSES)
@@ -78,6 +85,21 @@ def test_group_upload():
     meta = group_metadata({"title": "Quan Khí"}, chs, [0, 523.4], cfg, "public")
     assert meta["snippet"]["title"] == "Quan Khí - Chương 4-5"
     assert meta["snippet"]["description"] == "00:00 Chương 4: A\n08:43 Chương 5"
+
+
+def test_group_short_divider_label():
+    cfg = {"title": "{book} - {chapter_title}", "description": "", "tags": [], "category": "24",
+           "group_title": "{book}", "group_description": "{chapters}"}
+    chapters = [
+        {"n": 1, "title": "Lời mở đầu"},
+        {"n": 2, "title": "Phần 1"},
+        {"n": 3, "title": "Chương một"},
+        {"n": 4, "title": "Chương hai"},
+    ]
+    metadata = group_metadata({"title": "Deep Work"}, chapters, [0, 75, 78, 150], cfg, "unlisted")
+    assert metadata["snippet"]["description"].splitlines() == [
+        "00:00 Lời mở đầu", "01:15 Phần 1 – Chương một", "02:30 Chương hai",
+    ]
 
 
 def test_channel_plugs_dropped():

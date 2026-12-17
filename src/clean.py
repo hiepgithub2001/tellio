@@ -24,6 +24,8 @@ DIALOGUE = re.compile(r"^[-–—]\s*")
 SCENE = re.compile(r"^[\s*\-_~=·•.]{3,}$")
 URL = re.compile(r"https?://\S+|www\.\S+")
 QUOTES = str.maketrans({"“": '"', "”": '"', "„": '"', "«": '"', "»": '"', "‘": "'", "’": "'"})
+FOOTNOTE_SECTION = "\n<!-- footnotes -->\n"
+FOOTNOTE_REFERENCE = re.compile(r"\[\^(\d+)\]")
 
 
 def apply_abbreviations(line, abbreviations):
@@ -33,6 +35,10 @@ def apply_abbreviations(line, abbreviations):
 
 
 def clean_text(raw, abbreviations):
+    # PDF imports keep source notes at the end of raw.txt, outside the main reading.
+    raw, has_footnotes, _ = raw.partition(FOOTNOTE_SECTION)
+    if has_footnotes:
+        raw = FOOTNOTE_REFERENCE.sub("", raw)
     text = unicodedata.normalize("NFC", raw)
     text = INVISIBLE.sub("", text).replace(" ", " ")
     out = []

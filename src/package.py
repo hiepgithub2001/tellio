@@ -159,14 +159,14 @@ def run(slug, chapters, video=False, video_only=False, keep_wav=False):
 
         if video or video_only:
             cover = find_cover(slug)
-            picture = ["-loop", "1", "-i", str(cover)]
+            picture = ["-framerate", "1", "-loop", "1", "-i", str(cover)]
             sound = ["-i", str(wav), *loudnorm] if video_only else ["-i", str(mp3)]
             ffmpeg(*picture, *sound,
                    "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
                           "pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
                    "-r", "1", "-c:v", "libx264", "-tune", "stillimage",
-                   "-c:a", "aac", "-b:a", "160k", "-shortest",
-                   "-t", f"{script['duration']:.3f}",  # -shortest alone lets the picture run ~1 min past the audio
+                   "-c:a", "aac", "-b:a", "160k",
+                   "-t", f"{script['duration']:.3f}",  # The cover input loops, so cut it at the chapter duration.
                    str(part(out / f"chuong-{n:04d}.mp4")))
             # renamed only when complete: an mp4 that exists is whole, so the uploader can trust it
             part(out / f"chuong-{n:04d}.mp4").replace(out / f"chuong-{n:04d}.mp4")

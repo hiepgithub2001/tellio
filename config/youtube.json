@@ -13,6 +13,12 @@
   "group_title": "{book} - Chương {first}-{last}",
   "group_description": "{book} - Chương {first}-{last}\n\n{chapters}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
   "stories": {
+    "deep-work-oringin": {
+      "group_title": "Deep Work – Làm Ra Làm Chơi Ra Chơi | Cal Newport | Sách Nói Tiếng Việt",
+      "group_description": "Deep Work – Làm Ra Làm Chơi Ra Chơi của Cal Newport, bản sách nói tiếng Việt. Giọng đọc tổng hợp bằng VieNeu-TTS.\n\n{chapters}\n\n#DeepWork #CalNewport #SachNoi",
+      "tags": ["Deep Work", "Cal Newport", "sách nói tiếng Việt", "làm việc sâu", "audiobook"],
+      "playlist_id": null
+    },
     "hau-ve-dong-quan-truong-but-ky": {
       "playlist_id": "PLZymKlF-_sVc",
       "description": "{book} - {chapter_title}\n\nTruyện gồm 1050 chương, chia thành 18 phần; mỗi video là một phần, gồm các chương ghi trong tên video.\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}"
