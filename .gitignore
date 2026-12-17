@@ -20,7 +20,6 @@ logs/
 # film voice-over work files (dub.py)
 films/
 retry-upload.sh
-upload-hvd.sh
 
 # voice samples (voice.py --voices-test)
 voice_test/

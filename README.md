@@ -208,6 +208,14 @@ cd /mnt/ssd/tellio/src
 ../.venv/bin/python upload.py quan-khi --chapters 4-23             # one video
 ```
 
+Render and upload a whole story unattended, one chapter (one video) per hour: the job renders
+a chapter on the GPU PC over SSH when its .mp4 is missing, then uploads it; anything refused
+(quota, PC off) is tried again the next hour.
+
+```bash
+tmux new -d -s upload-hvd "src/upload_hourly.sh hau-ve-dong-quan-truong-but-ky 2 18 cdwhy 2>&1 | tee logs/upload-hvd.txt"
+```
+
 The range is one video, titled like "Quan Khí - Chương 4-23", with merged subtitles and a
 chapter-marker line per chapter in the description. 4 videos fit the daily quota, so with
 20 chapters each that is 80 chapters a day. The quota resets at midnight Pacific time
