@@ -2,8 +2,8 @@
 
 Vietnamese audiobooks: a web chapter goes in; an mp3, subtitles and a video come out,
 and the video can go up to YouTube.
-One narrator, `basic`, cloned from the owner's own 7 s voice clip (`voices/basic.wav`)
-on VieNeu-TTS v3 Turbo. No LLM in the pipeline.
+The default audiobook narrator is `cdwhy`, loaded from `voices/cdwhy.wav` by
+VieNeu-TTS v3 Turbo. No LLM in the pipeline.
 
 ```
 truyen_full_live_fetcher.py → clean.py → split.py → voice.py → join.py → package.py → upload.py
@@ -95,6 +95,18 @@ already have works the same way (then `--title` is needed):
 ../.venv/bin/python ytb_video_fetcher.py "https://www.youtube.com/watch?v=9dIdjVy4-dw"
 ../.venv/bin/python ytb_video_fetcher.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
 ```
+
+### Wake the GPU PC (Wake-on-LAN)
+
+When the GPU PC is off or asleep, the NAS can switch it on (same home network only):
+
+```bash
+.venv/bin/python src/wake_gpu.py    # sends the magic packet to config/gpu.json "mac", waits for SSH
+```
+
+Needs, once: BIOS → Advanced → APM Configuration → Power On By PCI-E = Enabled, ErP Ready =
+Disabled; Windows: the Ethernet adapter's "Wake on Magic Packet" and "Shutdown Wake-On-Lan" on,
+Fast Startup off; a wired connection.
 
 ### Transcribe service (videos with no subtitles)
 
@@ -205,8 +217,8 @@ ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python
 
 ### 4. Optional: a dedicated playlist for the story (NAS)
 
-Every new book upload goes into the channel's Books playlist. To also add it to its
-own playlist, run this once for that story.
+Books is the fallback for uploads without another channel playlist. To give a
+story its own playlist, run this once for that story.
 
 ```bash
 cd /mnt/ssd/tellio/src
@@ -269,7 +281,7 @@ tmux new -s yt "../.venv/bin/python txt_to_youtube.py --chapters 41-120 --group 
 cd /mnt/ssd/tellio/src
 # compare narrators: the same text in every candidate voice → voice_test/
 ../.venv/bin/python voice.py quan-khi --chapters 1 --voices-test --blocks 4
-#   then set "voice" in config/voice.json (now: basic)
+#   then set "voice" in config/voice.json (default: cdwhy)
 
 # one step alone, or a range of steps
 ../.venv/bin/python run.py quan-khi --chapters 4 --from voice --to join   # stops before package, so the wavs stay
