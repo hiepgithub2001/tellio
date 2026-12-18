@@ -1,5 +1,5 @@
 {
-  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. books_playlist_id is the shared Books playlist. playlist_id is an optional additional playlist. Both ids come from the playlist URL (list=...). stories: {slug: {any setting}} overrides the settings for that story (--create-playlist saves its playlist_id there). With --group N: group_title and group_description, placeholders {book} {first} {last} {book_tag} {chapters} (one 'time title' line per chapter; YouTube turns them into chapter markers).",
+  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. books_playlist_id is the fallback for uploads without another channel playlist. playlist_id is the dedicated playlist for a story. Both ids come from the playlist URL (list=...). stories: {slug: {any setting}} overrides the settings for that story (--create-playlist saves its playlist_id there). For multi-chapter uploads, group_title and group_description use {book} {first} {last} {book_tag} {chapters} (chapter markers). Optional group_titles overrides the title for exact ranges such as 1-4.",
   "title": "{book} - {chapter_title}",
   "description": "{book} - {chapter_title}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
   "tags": [
@@ -13,6 +13,28 @@
   "group_title": "{book} - Chương {first}-{last}",
   "group_description": "{book} - Chương {first}-{last}\n\n{chapters}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
   "stories": {
+    "basic-economics": {
+      "category": "27",
+      "group_title": "Kinh tế học cơ bản | Chương {first}–{last} | Thomas Sowell",
+      "group_titles": {
+        "1-4": "Kinh tế học cơ bản – Phần I: Giá cả và thị trường | Chương {first}–{last}",
+        "5-9": "Kinh tế học cơ bản – Phần II: Công nghiệp và thương mại | Chương {first}–{last}",
+        "10-12": "Kinh tế học cơ bản – Phần III: Lao động và tiền lương | Chương {first}–{last}",
+        "13-15": "Kinh tế học cơ bản – Phần IV: Thời gian và rủi ro | Chương {first}–{last}",
+        "16-20": "Kinh tế học cơ bản – Phần V: Nền kinh tế quốc gia | Chương {first}–{last}",
+        "21-23": "Kinh tế học cơ bản – Phần VI: Kinh tế quốc tế | Chương {first}–{last}",
+        "24-27": "Kinh tế học cơ bản – Phần VII: Các vấn đề kinh tế đặc biệt | Chương {first}–{last}"
+      },
+      "group_description": "Basic Economics – Kinh tế học cơ bản của Thomas Sowell. Bản sách nói tiếng Việt, chương {first}–{last}. Giọng đọc tổng hợp bằng VieNeu-TTS.\n\n{chapters}\n\nDanh sách video tham chiếu: https://www.youtube.com/playlist?list=PL9Piuh1FIgAbSHNDWHXoYtNgEVsOmRxTb\n\n#BasicEconomics #ThomasSowell #SachNoi",
+      "tags": [
+        "Basic Economics",
+        "Thomas Sowell",
+        "kinh tế học cơ bản",
+        "kinh tế học",
+        "sách nói tiếng Việt"
+      ],
+      "playlist_id": "PLLyyyYmECb0s"
+    },
     "quan-khi": {
       "playlist_id": "PLPpdaAtabZog"
     },

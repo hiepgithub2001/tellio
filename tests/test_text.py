@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from clean import clean_text  # noqa: E402
 from package import make_srt, pieces, stamp  # noqa: E402
 from split import make_blocks  # noqa: E402
-from upload import clock, group_metadata, metadata, shift_srt  # noqa: E402
+from upload import clock, group_metadata, has_books_and_dedicated_target, metadata, pending_playlists, shift_srt  # noqa: E402
 from ytb_playlist_fetcher import book_title, chapter_titles
 from ytb_video_fetcher import slugify  # noqa: E402
 from ytb_video_fetcher import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
@@ -85,6 +85,17 @@ def test_group_upload():
     meta = group_metadata({"title": "Quan Khí"}, chs, [0, 523.4], cfg, "public")
     assert meta["snippet"]["title"] == "Quan Khí - Chương 4-5"
     assert meta["snippet"]["description"] == "00:00 Chương 4: A\n08:43 Chương 5"
+
+
+def test_books_playlist_is_a_fallback():
+    fallback = {"books_playlist_id": "books"}
+    dedicated = {**fallback, "playlist_id": "story"}
+    assert pending_playlists([{}], fallback) == ["books"]
+    assert pending_playlists([{}], dedicated) == ["story"]
+    assert pending_playlists([{"youtube_playlist_ids": ["manual"]}], fallback) == []
+    assert pending_playlists([{"youtube_playlist_ids": ["story"]}], dedicated) == []
+    assert has_books_and_dedicated_target([{"youtube_playlist_ids": ["books", "story"]}], dedicated)
+    assert not has_books_and_dedicated_target([{"youtube_playlist_ids": ["books"]}], fallback)
 
 
 def test_group_short_divider_label():

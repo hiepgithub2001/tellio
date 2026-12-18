@@ -108,7 +108,9 @@ def group_metadata(book, chs, starts, cfg, privacy):
     fields = {"book": book["title"], "first": chs[0]["n"], "last": chs[-1]["n"],
               "book_tag": book["title"].replace(" ", ""), "chapters": lines}
     meta = metadata(book, chs[0], cfg, privacy)
-    meta["snippet"]["title"] = cfg["group_title"].format(**fields).replace("<", "").replace(">", "")[:100]
+    chapter_range = f"{fields['first']}-{fields['last']}"
+    group_title = cfg.get("group_titles", {}).get(chapter_range, cfg["group_title"])
+    meta["snippet"]["title"] = group_title.format(**fields).replace("<", "").replace(">", "")[:100]
     meta["snippet"]["description"] = cfg["group_description"].format(**fields)[:5000]
     return meta
 
@@ -174,9 +176,60 @@ def call(request):
 
 
 def pending_playlists(chs, cfg):
-    configured = dict.fromkeys((cfg.get("books_playlist_id"), cfg.get("playlist_id")))
-    return [playlist_id for playlist_id in configured if playlist_id and any(
-        playlist_id not in ch.get("youtube_playlist_ids", []) for ch in chs)]
+    dedicated_id = cfg.get("playlist_id")
+    books_id = cfg.get("books_playlist_id")
+    if not dedicated_id and any(
+        any(playlist_id != books_id for playlist_id in ch.get("youtube_playlist_ids", []))
+        for ch in chs
+    ):
+        return []
+    target = dedicated_id or books_id
+    return [target] if target and any(target not in ch.get("youtube_playlist_ids", []) for ch in chs) else []
+
+
+def playlist_pages(list_request, **kwargs):
+    while True:
+        response = call(list_request(maxResults=50, **kwargs))
+        yield from response["items"]
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return
+        kwargs["pageToken"] = page_token
+
+
+def other_channel_playlist(yt, video_id, books_id):
+    for playlist in playlist_pages(yt.playlists().list, part="id", mine=True):
+        playlist_id = playlist["id"]
+        if playlist_id != books_id and call(yt.playlistItems().list(
+            part="id", playlistId=playlist_id, videoId=video_id, maxResults=1
+        ))["items"]:
+            return playlist_id
+    return None
+
+
+def has_books_and_dedicated_target(chs, cfg):
+    books_id = cfg.get("books_playlist_id")
+    dedicated_id = cfg.get("playlist_id")
+    return bool(books_id and dedicated_id and books_id != dedicated_id and any(
+        books_id in ch.get("youtube_playlist_ids", []) for ch in chs
+    ))
+
+
+def remove_from_playlist(yt, playlist_id, video_id):
+    entries = list(playlist_pages(yt.playlistItems().list, part="id",
+                                  playlistId=playlist_id, videoId=video_id))
+    for entry in entries:
+        call(yt.playlistItems().delete(id=entry["id"]))
+
+
+def upload_subtitles(yt, video_id, srt):
+    from googleapiclient.http import MediaFileUpload
+
+    return call(yt.captions().insert(
+        part="snippet",
+        body={"snippet": {"videoId": video_id, "language": "vi", "name": "Tiếng Việt"}},
+        media_body=MediaFileUpload(str(srt), mimetype="application/octet-stream"),
+    ))
 
 
 def upload_video(yt, slug, book, chs, starts, cfg, privacy):
@@ -198,7 +251,8 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
         for c in chs:
             c[key] = value
 
-    if not ch.get("youtube_id"):
+    existing_video = bool(ch.get("youtube_id"))
+    if not existing_video:
         media = MediaFileUpload(str(mp4), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
         request = yt.videos().insert(part="snippet,status", body=meta, media_body=media)
         response = None
@@ -220,9 +274,7 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
     vid = ch["youtube_id"]
 
     if srt.exists() and not ch.get("youtube_captions"):
-        call(yt.captions().insert(part="snippet",
-                                  body={"snippet": {"videoId": vid, "language": "vi", "name": "Tiếng Việt"}},
-                                  media_body=MediaFileUpload(str(srt), mimetype="application/octet-stream")))
+        upload_subtitles(yt, vid, srt)
         mark("youtube_captions", True)
         save_json(book_path, book)
         print(f"  [{label}] subtitles added")
@@ -236,15 +288,28 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy):
         except HttpError as e:  # custom thumbnails need a phone-verified channel
             print(f"  [{label}] thumbnail skipped ({e.resp.status}): verify the channel at youtube.com/verify")
 
-    for playlist_id in pending_playlists(chs, cfg):
-        # Older books tracked membership without a playlist ID. Check YouTube before retrying.
-        items = call(yt.playlistItems().list(part="id", playlistId=playlist_id, videoId=vid, maxResults=1))
-        if not items["items"]:
-            call(yt.playlistItems().insert(part="snippet", body={"snippet": {
-                "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}))
-            print(f"  [{label}] added to playlist {playlist_id}")
+    books_id = cfg.get("books_playlist_id")
+    moving_from_books = has_books_and_dedicated_target(chs, cfg)
+    targets = [cfg["playlist_id"]] if moving_from_books else pending_playlists(chs, cfg)
+    for playlist_id in targets:
+        other_id = None
+        if existing_video and playlist_id == books_id and not cfg.get("playlist_id"):
+            other_id = other_channel_playlist(yt, vid, books_id)
+        if other_id:
+            playlist_id = other_id
+        else:
+            # Check YouTube before retrying, including uploads with older metadata.
+            items = call(yt.playlistItems().list(part="id", playlistId=playlist_id, videoId=vid, maxResults=1))
+            if not items["items"]:
+                call(yt.playlistItems().insert(part="snippet", body={"snippet": {
+                    "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": vid}}}))
+                print(f"  [{label}] added to playlist {playlist_id}")
+        if moving_from_books or other_id:
+            remove_from_playlist(yt, books_id, vid)
         for c in chs:
             memberships = c.setdefault("youtube_playlist_ids", [])
+            if (moving_from_books or other_id) and books_id in memberships:
+                memberships.remove(books_id)
             if playlist_id not in memberships:
                 memberships.append(playlist_id)
         mark("youtube_playlist", True)
@@ -306,7 +371,7 @@ def run(slug, chapters, privacy=None, dry_run=False, group=None):
             print(f"  [{label}] some of these chapters are already in another video: "
                   f"a video never mixes uploaded and new chapters: choose --chapters after the last uploaded one")
         elif (all(c.get("status") == "uploaded" and c.get("youtube_thumbnail") for c in chs)
-              and not pending_playlists(chs, cfg)):
+              and not pending_playlists(chs, cfg) and not has_books_and_dedicated_target(chs, cfg)):
             print(f"  [{label}] already on YouTube: https://youtu.be/{chs[0]['youtube_id']}")
         elif missing and not chs[0].get("youtube_id"):
             print(f"  [{label}] no mp4 for chapter(s) {missing[:5]}: run txt_to_youtube.py, "
