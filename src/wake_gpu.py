@@ -24,7 +24,8 @@ def magic_packet(mac):
     raw = bytes.fromhex(mac.replace(":", "").replace("-", ""))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        s.sendto(b"\xff" * 6 + raw * 16, ("255.255.255.255", 9))
+        for addr in ("255.255.255.255", "192.168.31.255"):  # all networks, and the home network itself
+            s.sendto(b"\xff" * 6 + raw * 16, (addr, 9))
 
 
 def main():
