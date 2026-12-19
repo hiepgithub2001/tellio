@@ -95,6 +95,8 @@ def inspect(url, session):
 
 
 CHAPTER_NUMBER = re.compile(r"chuong-(\d+)")
+VOLUME_CHAPTER = re.compile(r"quyen-(\d+)-chuong-(\d+)")
+VOLUME_TITLE = re.compile(r"^Quyển\s+\d+\s*[-–—]\s*Chương\s+\d+\b")
 GARBLED = re.compile("∆∞|·∫|·ªù|ƒë")  # Vietnamese UTF-8 shown as Mac Roman
 
 
@@ -112,10 +114,16 @@ def get_retry(url, session, tries=3):
     for attempt in range(tries):
         try:
             return get(url, session)
-        except requests.RequestException:
+        except requests.RequestException as error:
             if attempt == tries - 1:
                 raise
-            time.sleep(5 * 3 ** attempt)
+            delay = 5 * 3 ** attempt
+            response = getattr(error, "response", None)
+            if response is not None and response.status_code in (429, 503):
+                retry_after = response.headers.get("Retry-After", "")
+                delay = max(delay, int(retry_after) if retry_after.isdigit() else 60)
+                print(f"  service returned {response.status_code}, retrying after {delay}s")
+            time.sleep(delay)
 
 
 def total_pages(html):
@@ -148,6 +156,50 @@ def all_chapter_links(url, session, delay, all_pages):
 def chapter_number(link, fallback):
     m = CHAPTER_NUMBER.search(link)
     return int(m.group(1)) if m else fallback
+
+
+def group_chapter_links(links, continuous_volume_numbering=False):
+    """Keep multipart chapters together and number volume-based stories in reading order."""
+    if not any(VOLUME_CHAPTER.search(urlparse(link).path) for link in links):
+        parts = {}
+        for i, link in enumerate(links, 1):
+            parts.setdefault(chapter_number(link, i), []).append(link)
+        return parts
+
+    groups = {}
+    for link in links:
+        path = urlparse(link).path
+        volume = VOLUME_CHAPTER.search(path)
+        chapter = CHAPTER_NUMBER.search(path)
+        # A new volume can begin at chapter 1 again. Plain chapters before or
+        # between volumes and unnumbered entries also retain their listing order.
+        if volume:
+            key = (int(volume.group(1)), int(volume.group(2)))
+        elif chapter:
+            key = (None, int(chapter.group(1)))
+        else:
+            key = link
+        groups.setdefault(key, []).append(link)
+    if not continuous_volume_numbering:
+        return dict(enumerate(groups.values(), 1))
+
+    # Respect printed chapter numbers before the first volume, including gaps.
+    parts = {}
+    next_number = 1
+    volume_started = False
+    for key, urls in groups.items():
+        if isinstance(key, tuple):
+            if key[0] is not None:
+                volume_started = True
+            elif not volume_started:
+                next_number = max(next_number, key[1])
+        parts[next_number] = urls
+        next_number += 1
+    return parts
+
+
+def continuous_chapter_title(title, number):
+    return VOLUME_TITLE.sub(f"Chương {number}", title, count=1)
 
 
 def save_book(story_dir, book):
@@ -219,11 +271,14 @@ def main():
 
     # a long chapter can be split into parts on the site (chuong-87-1, chuong-87-2, …):
     # the parts are joined into one chapter folder
-    parts = {}
-    for i, link in enumerate(links, 1):
-        parts.setdefault(chapter_number(link, i), []).append(link)
+    continuous_numbering = book.get("continuous_volume_numbering", False)
+    parts = group_chapter_links(links, continuous_numbering)
+    if args.all and not args.max:
+        book["source_chapter_count"] = len(parts)
+        book["source_chapter_pages"] = len(links)
+        save_book(story_dir, book)
     todo = [(n, urls) for n, urls in parts.items()
-            if args.refetch or not (chapters_dir / f"{n:04d}" / "raw.txt").exists()]
+            if args.refetch or n not in known or not (chapters_dir / f"{n:04d}" / "raw.txt").exists()]
     print(f"{len(parts)} chapters listed ({len(links)} pages), {len(parts) - len(todo)} already saved, "
           f"{len(todo)} to fetch, {args.delay}s apart.")
 
@@ -259,9 +314,16 @@ def main():
         ch_dir = chapters_dir / f"{n:04d}"
         ch_dir.mkdir(exist_ok=True)
         chapter_title = title or f"Chương {n}"
-        (ch_dir / "raw.txt").write_text(f"{chapter_title}\n\n{body}\n", encoding="utf-8")
+        if continuous_numbering:
+            chapter_title = continuous_chapter_title(chapter_title, n)
+        raw_path = ch_dir / "raw.txt"
+        tmp = raw_path.with_suffix(".txt.tmp")
+        tmp.write_text(f"{chapter_title}\n\n{body}\n", encoding="utf-8")
+        tmp.replace(raw_path)
         entry = known.setdefault(n, {"n": n})
         entry.update({"title": chapter_title, "url": link, **({"parts": urls} if len(urls) > 1 else {})})
+        if continuous_numbering and title and title != chapter_title:
+            entry["source_title"] = title
         if args.refetch or "status" not in entry:
             entry["status"] = "fetched"
         if n not in {c["n"] for c in book["chapters"]}:
@@ -280,6 +342,10 @@ def main():
         encoding="utf-8",
     )
     print(f"\nbook.json now lists {len(book['chapters'])} chapter(s) under {chapters_dir}")
+    missing = [n for n in parts if n not in known or not (chapters_dir / f"{n:04d}" / "raw.txt").is_file()]
+    if missing:
+        print(f"{len(missing)} listed chapter(s) still missing: {missing[:20]}. Run again to resume.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

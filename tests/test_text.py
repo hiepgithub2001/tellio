@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from clean import clean_text  # noqa: E402
 from package import make_srt, pieces, stamp  # noqa: E402
 from split import make_blocks  # noqa: E402
+from truyen_full_live_fetcher import continuous_chapter_title, group_chapter_links  # noqa: E402
 from upload import clock, group_metadata, has_books_and_dedicated_target, metadata, pending_playlists, shift_srt  # noqa: E402
 from ytb_playlist_fetcher import book_title, chapter_titles
 from ytb_video_fetcher import slugify  # noqa: E402
@@ -96,6 +97,29 @@ def test_books_playlist_is_a_fallback():
     assert pending_playlists([{"youtube_playlist_ids": ["story"]}], dedicated) == []
     assert has_books_and_dedicated_target([{"youtube_playlist_ids": ["books", "story"]}], dedicated)
     assert not has_books_and_dedicated_target([{"youtube_playlist_ids": ["books"]}], fallback)
+
+
+def test_truyenfull_chapters_across_volumes():
+    base = "https://example.test/story/"
+    plain = [base + suffix for suffix in ("chuong-1/", "chuong-2-1/", "chuong-2-2/")]
+    assert group_chapter_links(plain) == {1: plain[:1], 2: plain[1:]}
+    volumes = [base + suffix for suffix in (
+        "chuong-1/", "quyen-1-chuong-1-1/", "quyen-1-chuong-1-2/",
+        "quyen-1-chuong-2-3/", "quyen-2-chuong-1/",
+    )]
+    assert group_chapter_links(volumes) == {
+        1: volumes[:1], 2: volumes[1:3], 3: volumes[3:4], 4: volumes[4:],
+    }
+
+    mixed = [base + suffix for suffix in (
+        "chuong-299/", "chuong-301/", "chuong-302/", "chuong-303/", "chuong-304/",
+        "quyen-8-chuong-1/", "quyen-8-chuong-2/", "quyen-9-chuong-1/",
+    )]
+    assert group_chapter_links(mixed, continuous_volume_numbering=True) == {
+        number: [url] for number, url in zip((299, 301, 302, 303, 304, 305, 306, 307), mixed)
+    }
+    assert continuous_chapter_title("Quyển 8 - Chương 1: Tên", 305) == "Chương 305: Tên"
+    assert continuous_chapter_title("Chương 304: Tên", 304) == "Chương 304: Tên"
 
 
 def test_group_short_divider_label():
