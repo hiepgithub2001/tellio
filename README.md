@@ -96,6 +96,19 @@ already have works the same way (then `--title` is needed):
 ../.venv/bin/python ytb_video_fetcher.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
 ```
 
+### Join a whole book into one video
+
+For a short book uploaded as a single video (the Books playlist) or watched in Jellyfin:
+
+```bash
+.venv/bin/python src/join_book.py luoc-su-thoi-gian
+```
+
+It joins every chapter mp4 without re-encoding and writes `stories/<slug>/<slug>.mp4`, `<slug>.srt`
+(subtitles shifted into place) and `<slug>-chapters.txt` (YouTube chapter markers). Every chapter
+needs its mp4 first. Long stories go up in groups instead (`upload.py --chapters A-B`), which use
+the same join.
+
 ### Wake the GPU PC (Wake-on-LAN)
 
 When the GPU PC is off or asleep, the NAS can switch it on (same home network only):
