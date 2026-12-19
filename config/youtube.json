@@ -46,6 +46,18 @@
     "hau-ve-dong-quan-truong-but-ky": {
       "playlist_id": "PLZymKlF-_sVc",
       "description": "{book} - {chapter_title}\n\nTruyện gồm 1050 chương, chia thành 18 phần; mỗi video là một phần, gồm các chương ghi trong tên video.\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}"
+    },
+    "quan-sach": {
+      "playlist_id": "PLTthH26UoziM"
+    },
+    "quan-thuong": {
+      "playlist_id": "PLFAoTzpXWwLw"
+    },
+    "long-trieu": {
+      "playlist_id": "PLJ4HO57t3Z48"
+    },
+    "quan-lo-thuong-do": {
+      "playlist_id": "PLYiFDGVgaT_o"
     }
   }
 }
