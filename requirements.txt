@@ -1,5 +1,5 @@
 # Tellio. On a GPU PC install VieNeu with CUDA instead:  pip install "vieneu[cuda]"
-requests[socks]           # socks: vietnamthuquan_fetcher.py goes through the WARP proxy
+requests
 beautifulsoup4
 vieneu
 imageio-ffmpeg

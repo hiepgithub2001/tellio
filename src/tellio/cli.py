@@ -12,7 +12,6 @@ from tellio.jobs.repository import DEFAULT_DATABASE, Repository
 
 COMMANDS = {
     "fetch-truyenfull": "tellio.ingestion.truyenfull",
-    "fetch-vietnamthuquan": "tellio.ingestion.vietnamthuquan",
     "fetch-youtube-video": "tellio.ingestion.youtube_video",
     "fetch-youtube-playlist": "tellio.ingestion.youtube_playlist",
     "import-pdf": "tellio.ingestion.pdf",
