@@ -15,6 +15,8 @@ Usage:  python src/package.py <slug> [--chapters 1-2] [--video | --video-only]
 """
 
 import shutil
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from tellio.core.storage import chapter_dir, load_json, parse_chapters, set_status, story_dir
 from tellio.core.arguments import chapter_parser
@@ -85,7 +87,17 @@ def find_cover(slug, build=True):
         return None
     source = next(iter(sorted(folder.glob("cover-source.*"))), None)
     title = load_json(folder / "book.json")["title"]
-    return make_cover(title, source, folder / "cover.jpg")
+    target = folder / "cover.jpg"
+    # Multiple groups of the same story may package chapters concurrently.
+    # Publish the finished cover atomically so every packager sees a complete image.
+    with NamedTemporaryFile(dir=folder, suffix=".jpg", delete=False) as file:
+        temporary = Path(file.name)
+    try:
+        make_cover(title, source, temporary)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return target
 
 
 def run(slug, chapters, video=False, video_only=False, keep_wav=False):

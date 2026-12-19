@@ -43,10 +43,42 @@ has been disabled.
 | Render worker | Every 10 minutes | NAS scheduler, GPU PC (RTX 4080 SUPER) for rendering | `logs/render-worker.log` |
 | Upload worker | Every 10 minutes | NAS, YouTube Data API | `logs/upload-worker.log` |
 
-The workers have separate process locks, so rendering and uploading can
-run concurrently. If a previous invocation of the same worker is still running,
-the next invocation exits. The GPU PC reads the story files and writes chapter
-videos to the NAS over NFS. The database and task claims remain on the NAS.
+The render scheduler can start up to three concurrent video groups when GPU
+resources are available. The uploader runs independently, one video at a time.
+The GPU PC reads the story files and writes chapter videos to the NAS over NFS.
+The database and task claims remain on the NAS.
+
+### Worker configuration
+
+Edit `config/workers.json` on the NAS. Each cron invocation reads these settings.
+
+```json
+{
+  "render": {
+    "enabled": true,
+    "max_concurrent": 3,
+    "min_free_vram_gb": 4,
+    "min_available_ram_gb": 4
+  },
+  "upload": {
+    "enabled": true,
+    "max_concurrent": 1
+  }
+}
+```
+
+The render scheduler starts at most one task per invocation when there is an
+available slot, at least 4 GiB of free VRAM and 4 GiB of available system RAM on
+the GPU PC. Setting `enabled` to `false` pauses new tasks for that worker;
+already running tasks finish normally.
+
+The scheduler holds a short admission lock while checking resources and claiming
+a task. SQLite uses `BEGIN IMMEDIATE` to count active render tasks and select
+and update one eligible task in one transaction. A separate process lock for
+that task is held until rendering finishes. YouTube uploads use their own
+exclusive worker lock, and changes to a story's `book.json` use its file lock.
+Task locks on the GPU PC also protect against duplicate rendering if an SSH
+session or NAS process is interrupted.
 
 ### Schedule
 
@@ -92,7 +124,8 @@ duration, error and resumable upload information.
   while uploads wait. YouTube channel upload limits use the two-hour retry.
 - Higher priorities are processed first among otherwise eligible tasks. A
   story's videos are uploaded in chapter order, including metadata completion.
-- After a NAS restart, workers recover interrupted tasks from SQLite. An
+- After a NAS restart, workers recover interrupted tasks from SQLite. Rendering
+  recovers a task only when its NAS and GPU PC task locks are free. An
   interrupted resumable upload queries YouTube for its offset. If an expired
   session leaves the outcome uncertain, the task enters `UPLOAD_REVIEW`.
 
@@ -488,6 +521,7 @@ stories/<slug>/
 voice_test/<voice>.wav           from voice.py --voices-test (one folder for every story), text.txt = what they read
 config/
   youtube.json                   video metadata and dedicated playlist IDs by story slug
+  workers.json                   worker enable flags, render concurrency and resource thresholds
   gpu.json                       where txt_to_youtube.py renders: ssh user@host, folder, python
   voice.json                     narrator voice, candidates, temperature, batch size
   pauses.json                    silence after each kind of block (seconds), jitter

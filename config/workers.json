@@ -1,0 +1,12 @@
+{
+  "render": {
+    "enabled": true,
+    "max_concurrent": 3,
+    "min_free_vram_gb": 4,
+    "min_available_ram_gb": 4
+  },
+  "upload": {
+    "enabled": true,
+    "max_concurrent": 1
+  }
+}

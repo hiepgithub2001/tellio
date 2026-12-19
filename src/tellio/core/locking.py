@@ -1,4 +1,4 @@
-"""The NAS holds one process lock per worker; a crash releases it automatically."""
+"""The NAS uses nonblocking process locks, released automatically on exit."""
 
 from contextlib import contextmanager
 

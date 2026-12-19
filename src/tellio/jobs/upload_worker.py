@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from tellio.core.config import load_config
 from tellio.core.storage import load_json, save_chapters, story_dir
 from tellio.core.locking import worker_lock
 from tellio.jobs.models import Status
@@ -113,6 +114,12 @@ def _process(repo, task, client):
 
 
 def run_once(database=DEFAULT_DATABASE, client=login):
+    cfg = load_config("workers.json")["upload"]
+    if not cfg["enabled"]:
+        print("Upload worker is disabled.")
+        return
+    if cfg["max_concurrent"] != 1:
+        raise ValueError("The upload worker supports max_concurrent=1.")
     with Repository(database) as repo, worker_lock(repo.path, "upload") as locked:
         if not locked:
             print("Upload worker is already running.")

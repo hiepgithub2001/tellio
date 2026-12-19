@@ -4,6 +4,7 @@
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from tellio.core import storage
+from tellio.core.locking import worker_lock
 from tellio.jobs import planning, render_worker, upload_worker
 from tellio.jobs.models import PlannedTask, Status
 from tellio.jobs.repository import Repository
@@ -33,6 +35,15 @@ class QueueTests(unittest.TestCase):
         self.config_patch = patch.object(planning, "load_config", return_value=self.cfg)
         self.config_patch.start()
         self.addCleanup(self.config_patch.stop)
+        self.worker_cfg = {
+            "render": {"enabled": True, "max_concurrent": 3,
+                       "min_free_vram_gb": 4, "min_available_ram_gb": 4},
+            "upload": {"enabled": True, "max_concurrent": 1},
+        }
+        for worker in (render_worker, upload_worker):
+            worker_config = patch.object(worker, "load_config", return_value=self.worker_cfg)
+            worker_config.start()
+            self.addCleanup(worker_config.stop)
 
     def make_story(self, story, chapters, rendered=()):
         directory = storage.story_dir(story)
@@ -143,7 +154,7 @@ class QueueTests(unittest.TestCase):
         self.make_story("story", [{"n": 1}, {"n": 2}], rendered=(1,))
         with Repository(self.database) as repo:
             repo.enqueue(planning.plan_story("story", 2))
-        render_worker.run_once(self.database, available=lambda: False)
+        render_worker.run_once(self.database, resources=lambda: None)
         with Repository(self.database) as repo:
             self.assertEqual(repo.tasks()[0].status, Status.PENDING)
 
@@ -153,10 +164,87 @@ class QueueTests(unittest.TestCase):
             srt_path(story, 2).write_text("subtitle", encoding="utf-8")
 
         with patch.object(render_worker, "mp4_seconds", return_value=5):
-            render_worker.run_once(self.database, renderer=render, available=lambda: True)
+            render_worker.run_once(self.database, renderer=render, resources=lambda: (8, 8))
         with Repository(self.database) as repo:
             self.assertEqual(repo.tasks()[0].status, Status.RENDERED)
             self.assertEqual(repo.tasks()[0].duration_seconds, 10)
+
+    def test_three_render_workers_claim_distinct_tasks(self):
+        self.make_story("story", [{"n": n} for n in range(1, 5)])
+        with Repository(self.database) as repo:
+            repo.enqueue(planning.plan_story("story", 1))
+        started = [threading.Event() for _ in range(3)]
+        release = threading.Event()
+
+        def render(story, chapters):
+            n = chapters[0]
+            started[n - 1].set()
+            if not release.wait(5):
+                raise RuntimeError("Test worker timed out")
+            mp4_path(story, n).parent.mkdir()
+            mp4_path(story, n).write_bytes(b"video")
+            srt_path(story, n).write_text("subtitle", encoding="utf-8")
+
+        def work():
+            render_worker.run_once(self.database, renderer=render, resources=lambda: (8, 8))
+
+        with patch.object(render_worker, "mp4_seconds", return_value=5):
+            threads = []
+            try:
+                for event in started:
+                    thread = threading.Thread(target=work)
+                    thread.start()
+                    threads.append(thread)
+                    self.assertTrue(event.wait(5))
+                work()  # Fourth admission is rejected, without claiming another task.
+                with Repository(self.database) as repo:
+                    self.assertEqual([t.status for t in repo.tasks()], [Status.RENDERING] * 3 + [Status.PENDING])
+            finally:
+                release.set()
+                for thread in threads:
+                    thread.join(5)
+        with Repository(self.database) as repo:
+            self.assertEqual([t.status for t in repo.tasks()], [Status.RENDERED] * 3 + [Status.PENDING])
+
+    def test_render_recovery_preserves_live_local_and_remote_tasks(self):
+        self.make_story("story", [{"n": n} for n in range(1, 5)])
+        with Repository(self.database) as repo:
+            repo.enqueue(planning.plan_story("story", 1))
+            tasks = [repo.claim_render(max_concurrent=3) for _ in range(3)]
+        with worker_lock(self.database, f"render-task-{tasks[0].id}") as locked:
+            self.assertTrue(locked)
+            render_worker.run_once(self.database, resources=lambda: (2, 8),
+                                   task_idle=lambda story, chapters: chapters != (2,))
+        with Repository(self.database) as repo:
+            self.assertEqual([t.status for t in repo.tasks()], [
+                Status.RENDERING, Status.RENDERING, Status.RENDER_FAILED, Status.PENDING])
+
+    def test_render_disconnect_keeps_slot_until_gpu_task_stops(self):
+        self.make_story("story", [{"n": 1}])
+        with Repository(self.database) as repo:
+            repo.enqueue(planning.plan_story("story", 1))
+
+        def disconnected(story, chapters):
+            raise RuntimeError("SSH connection lost")
+
+        render_worker.run_once(self.database, renderer=disconnected, resources=lambda: (8, 8),
+                               task_idle=lambda *_: False)
+        with Repository(self.database) as repo:
+            self.assertEqual(repo.tasks()[0].status, Status.RENDERING)
+        render_worker.run_once(self.database, resources=lambda: None, task_idle=lambda *_: True)
+        with Repository(self.database) as repo:
+            self.assertEqual(repo.tasks()[0].status, Status.RENDER_FAILED)
+
+    def test_disabled_workers_do_not_claim_tasks(self):
+        with Repository(self.database) as repo:
+            repo.enqueue([PlannedTask("one", (1,), Status.PENDING),
+                          PlannedTask("two", (1,), Status.RENDERED)])
+        self.worker_cfg["render"]["enabled"] = False
+        self.worker_cfg["upload"]["enabled"] = False
+        render_worker.run_once(self.database, resources=lambda: self.fail("checked resources"))
+        upload_worker.run_once(self.database, client=lambda **kw: self.fail("called YouTube"))
+        with Repository(self.database) as repo:
+            self.assertEqual([t.status for t in repo.tasks()], [Status.PENDING, Status.RENDERED])
 
     def test_retry_deadline_and_independent_chapter_checkpoints(self):
         now = int(datetime(2026, 12, 19, 7, 29, tzinfo=timezone.utc).timestamp())

@@ -106,15 +106,17 @@ class Repository:
                 inserted += 1
         return inserted
 
-    def recover(self, worker, now=None):
-        """Called only while holding that worker's OS lock, after a crash or reboot."""
+    def recover(self, worker, now=None, task_id=None):
+        """Recover interrupted work while holding its corresponding process lock."""
         now = int(time.time()) if now is None else now
         with self.transaction():
             if worker == "render":
+                if task_id is None:
+                    raise ValueError("Rendering recovery requires a specific task ID.")
                 self.db.execute(
                     """UPDATE tasks SET status='RENDER_FAILED', next_retry_at=?, updated_at=?,
                        last_error='Rendering interrupted; continue from saved files'
-                       WHERE status='RENDERING'""", (now, now))
+                       WHERE id=? AND status='RENDERING'""", (now, now, task_id))
             else:
                 self.db.execute(
                     """UPDATE tasks SET status=CASE WHEN youtube_id IS NULL THEN 'UPLOAD_FAILED'
@@ -122,10 +124,15 @@ class Repository:
                        last_error='Upload interrupted; continue from saved progress'
                        WHERE status IN ('UPLOADING', 'UPLOADING_METADATA')""", (now, now))
 
-    def claim_render(self, now=None):
+    def rendering_tasks(self):
+        return [Task.from_row(row) for row in self.db.execute(
+            "SELECT * FROM tasks WHERE status='RENDERING' ORDER BY id")]
+
+    def claim_render(self, now=None, max_concurrent=1):
         now = int(time.time()) if now is None else now
         with self.transaction():
-            if self.db.execute("SELECT 1 FROM tasks WHERE status='RENDERING'").fetchone():
+            active = self.db.execute("SELECT COUNT(*) FROM tasks WHERE status='RENDERING'").fetchone()[0]
+            if active >= max_concurrent:
                 return None
             row = self.db.execute(
                 """SELECT * FROM tasks WHERE status IN ('PENDING','RENDER_FAILED')
