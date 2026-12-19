@@ -438,3 +438,68 @@ It plays at normal speed when it fits; otherwise it is sped up just enough (pitc
 A line that would need over 1.5× is voiced once more and the shorter take is kept.
 `films/<film>/report.json` counts the lines per speed. Settings: `config/dub.json`.
 Tests: `.venv/bin/python tests/test_dub.py`.
+
+## Persistent video queue (NAS)
+
+The Python implementation is organized under `src/tellio/`. Existing `src/*.py`
+commands remain compatibility entry points. To run the unified CLI from the
+repository root, install the package into the existing NAS virtual environment:
+
+```bash
+.venv/bin/pip install -e . --no-deps
+.venv/bin/python -m tellio --help
+```
+
+Alternatively, prefix commands with `PYTHONPATH=src` to use the shared source
+directly (including on the GPU PC).
+
+Each task is one video with an ordered list of chapters. SQLite state lives at
+`state/tasks.sqlite3` on the NAS. The enqueue operation preserves existing video
+IDs for the selected chapters, rejects overlapping groups, and is safe to rerun.
+A story with missing chapter numbers can be enqueued without specifying a range;
+the queue groups the actual available chapter numbers.
+
+```bash
+.venv/bin/python -m tellio queue enqueue quan-khi --chapters 721-1730 --group 80 --dry-run
+.venv/bin/python -m tellio queue enqueue quan-khi --chapters 721-1730 --group 80
+.venv/bin/python -m tellio queue status
+.venv/bin/python -m tellio queue list --story quan-khi
+```
+
+For new stories, choose the group size before enqueuing. Higher `--priority`
+values take precedence when a task is eligible. A video is uploaded only after
+earlier queued videos from the same story are complete.
+
+The NAS runs two independent workers every ten minutes. Both consume one task per
+invocation and skip if their worker is already active. Rendering is performed
+on the configured GPU PC. The render worker skips unavailable GPUs and retries
+failed renders after 30 minutes. The upload worker waits until the latest
+`next_retry_at` among upload and metadata failures, retries an eligible failure
+first, then consumes a rendered video. Standard upload retries wait two hours;
+API quota failures wait until the next midnight in America/Los_Angeles.
+
+```cron
+*/10 * * * * cd /mnt/ssd/tellio && PYTHONPATH=src .venv/bin/python -u -m tellio worker upload --once >> logs/upload-worker.log 2>&1
+*/10 * * * * cd /mnt/ssd/tellio && PYTHONPATH=src .venv/bin/python -u -m tellio worker render --once >> logs/render-worker.log 2>&1
+```
+
+Workers recover interrupted tasks from the database after NAS restarts. Completed
+chapter files and YouTube video IDs are reused. A resumable upload session is
+saved before sending media, so an interrupted transfer can query the server and
+continue. If the session has expired and its outcome cannot be established, the
+task enters `UPLOAD_REVIEW`. After checking YouTube, resolve it with the existing
+video ID or explicitly confirm that no video was published:
+
+```bash
+.venv/bin/python -m tellio queue resolve 42 --youtube-id EXISTING_ID
+.venv/bin/python -m tellio queue resolve 42 --retry-upload
+.venv/bin/python -m tellio queue retry 42
+```
+
+The uploader reuses the saved video ID to complete subtitles, thumbnail and
+playlist membership. It marks the task `UPLOADED` only after the required
+metadata is complete. Temporary merged video files are deleted once a video ID
+has been durably saved; chapter MP4s and subtitles remain available for retries.
+
+Queue tests run with `.venv/bin/python tests/test_queue.py` and simulate uploads,
+rendering and interruption without contacting YouTube or the GPU PC.

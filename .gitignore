@@ -17,6 +17,10 @@ secrets/
 # run logs (logs/<job>.txt)
 logs/
 
+# NAS task queue (contains resumable upload state)
+state/
+*.egg-info/
+
 # film voice-over work files (dub.py)
 films/
 retry-upload.sh

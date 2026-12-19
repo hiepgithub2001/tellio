@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tellio"
+version = "0.1.0"
+description = "Audiobook rendering and YouTube publishing"
+requires-python = ">=3.11"
+
+[project.scripts]
+tellio = "tellio.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

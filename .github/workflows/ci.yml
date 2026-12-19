@@ -14,10 +14,12 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install numpy soundfile imageio-ffmpeg yt-dlp
+      - run: pip install numpy soundfile imageio-ffmpeg yt-dlp requests beautifulsoup4 google-api-python-client
       - name: Compile every script
         run: python -m compileall -q src tests
       - name: Text, subtitle and upload tests
         run: python tests/test_text.py
       - name: Film voice-over tests
         run: python tests/test_dub.py
+      - name: Queue and worker tests
+        run: python tests/test_queue.py
