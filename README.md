@@ -124,7 +124,25 @@ Set `"enabled": false` in a kind to stop new starts; running jobs finish.
 
 ### Add and follow jobs
 
-Prepare the story's `cover.jpg` and dedicated playlist (steps 2 and 4 below) first.
+Add jobs only with `tellio jobs add` or `tellio jobs plan`, never with SQL into
+`state/jobs.sqlite3`: the command checks the payload is JSON, that every `depends_on`
+job exists, and that a `--key` is not taken. A job is picked up by the next tick
+(within 10 minutes). For audiobooks, prepare the story's `cover.jpg` and dedicated
+playlist (steps 2 and 4 below) first.
+
+| Kind | Payload (JSON; `?` = optional) | Same as by hand |
+| --- | --- | --- |
+| `fetch_truyenfull` | `url`, `slug`, `all?`, `max?`, `delay?`, `refetch?` | `truyen_full_live_fetcher.py <url> <slug> --all` |
+| `fetch_youtube` | `playlist` or `video` (a link), `slug?`, `title?`, `reverse?` (playlist only) | `ytb_playlist_fetcher.py` / `ytb_video_fetcher.py` |
+| `whisper_subtitles` | `slug`, `url` (the playlist), `videos?` (e.g. `"5,9"`), `model?` | `whisper_until_done.sh <slug> <url>` |
+| `audiobook_render` | `story`, `chapters` (a list) | `run.py <story> --chapters … --video-only` |
+| `youtube_upload` | `story`, `chapters` (a list: one video) | `upload.py <story> --chapters …` |
+| `film_dubbing` | `film` (folder name, or part of it, or the video's path), `audio?`, `srt?` | `src/dub.py "<film>"` |
+
+`audiobook_render` and `youtube_upload` are normally added by `jobs plan`, which also
+chains them. Options: `--priority N` (higher starts first), `--depends-on 12,13` (start
+only after those jobs are done), `--key NAME` (adding the same key again adds nothing).
+`jobs add` prints the new job's id, for the next job's `--depends-on`.
 
 ```bash
 cd /mnt/ssd/tellio
@@ -135,8 +153,10 @@ export PYTHONPATH=src
 .venv/bin/python -m tellio jobs plan quan-sach --group 50 [--chapters 1-500] [--priority 5]
 # any other job
 .venv/bin/python -m tellio jobs add fetch_truyenfull --payload '{"url": "https://truyenfull.vision/quan-sach/", "slug": "quan-sach", "all": true}'
-.venv/bin/python -m tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}'
-.venv/bin/python -m tellio jobs add whisper_subtitles --payload '{"slug": "x", "url": "<playlist url>"}' --depends-on 12
+# a chain: fetch the playlist, transcribe the videos it had no subtitles for, fetch again
+.venv/bin/python -m tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}'             # Added job 12.
+.venv/bin/python -m tellio jobs add whisper_subtitles --payload '{"slug": "x", "url": "<url>"}' --depends-on 12  # Added job 13.
+.venv/bin/python -m tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}' --depends-on 13
 .venv/bin/python -m tellio jobs add film_dubbing --payload '{"film": "Heat", "audio": 2}'
 .venv/bin/python -m tellio jobs status
 .venv/bin/python -m tellio jobs list --status pending     # with why each one waits
@@ -208,7 +228,8 @@ cd /mnt/ssd/tellio/src
 
 Writes `stories/quan-khi/chapters/NNNN/raw.txt`, `book.json` and the site's cover as
 `cover-source.jpg`. It waits 1.5 s between pages: about 45 min for 1,730 chapters.
-`--max 10` fetches only the first 10.
+`--max 10` fetches only the first 10. As a job (see "Add and follow jobs"):
+`tellio jobs add fetch_truyenfull --payload '{"url": "https://truyenfull.live/quan-khi/", "slug": "quan-khi", "all": true}'`.
 
 **From one YouTube video of a book being read.** Downloads its Vietnamese subtitles and
 thumbnail, finds the chapters, and makes every `script.json`. A `.vtt`/`.srt` file you
@@ -258,6 +279,10 @@ PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python whisper_subtitles.py <sl
 # then on the NAS
 ../.venv/bin/python ytb_playlist_fetcher.py "<playlist url>"
 ```
+
+As jobs, the same three steps are a chain of `fetch_youtube` → `whisper_subtitles` →
+`fetch_youtube` (example in "Add and follow jobs"). The `whisper_subtitles` job halves
+its batch when the GPU runs out of memory, as `whisper_until_done.sh` does.
 
 - **Model:** Whisper large-v3 (faster-whisper, batched, with a voice-activity filter). Tried
   against PhoWhisper-large on this narration: closer to YouTube's captions, and punctuated
@@ -527,6 +552,8 @@ the `basic` voice. The film's own files are never changed: the track is a separa
 ```bash
 .venv/bin/python src/dub.py "Infernal Affairs" --scene 10:00-13:00   # test: films/<film>/out/scene.mp4
 .venv/bin/python src/dub.py "Infernal Affairs"                       # whole film → Jellyfin
+# or as a job: the dispatcher starts it when the GPU PC has room, and retries it if it fails
+PYTHONPATH=src .venv/bin/python -m tellio jobs add film_dubbing --payload '{"film": "Infernal Affairs"}'
 ```
 
 Each line starts when its subtitle appears and must end before the next one appears.
