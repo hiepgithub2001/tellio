@@ -37,7 +37,7 @@ CONFIG = {
 }
 
 from tellio.adapters import web
-from tellio.core.config import ROOT
+from tellio.adapters.config import ROOT
 
 
 def clean_block(node):

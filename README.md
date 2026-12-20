@@ -44,6 +44,7 @@ other are added together, each with its `depends_on`.
 | --- | --- | --- |
 | `fetch_truyenfull` | downloads new chapters of a story | NAS |
 | `fetch_youtube` | a YouTube playlist or video of a reading becomes a story | NAS |
+| `import_pdf` | a text-based PDF becomes a story | NAS |
 | `whisper_subtitles` | transcribes playlist videos without Vietnamese subtitles | GPU PC |
 | `audiobook_render` | clean → split → voice → join → package for one chapter group | GPU PC + NAS |
 | `youtube_upload` | joins the group's videos, uploads, then subtitles, thumbnail, playlist | NAS + YouTube |
@@ -134,6 +135,7 @@ playlist (steps 2 and 4 below) first.
 | --- | --- | --- |
 | `fetch_truyenfull` | `url`, `slug`, `all?`, `max?`, `delay?`, `refetch?` | `tellio fetch-truyenfull <url> <slug> --all` |
 | `fetch_youtube` | `playlist` or `video` (a link), `slug?`, `title?`, `reverse?` (playlist only) | `tellio fetch-youtube-playlist` / `tellio fetch-youtube-video` |
+| `import_pdf` | `pdf` (a path), `slug`, `title?`, `bookmark_level?`, `deep_work_layout?` | `tellio import-pdf <pdf> --slug …` |
 | `whisper_subtitles` | `slug`, `url` (the playlist), `videos?` (e.g. `"5,9"`), `model?` | `tellio transcribe <slug> <url>` (on the GPU PC) |
 | `audiobook_render` | `story`, `chapters` (a list) | `tellio render <story> --chapters … --video-only` |
 | `youtube_upload` | `story`, `chapters` (a list: one video) | `tellio upload <story> --chapters …` |
@@ -180,22 +182,29 @@ upload session links). The old queue `state/tasks.sqlite3` was copied once with
 All code is in `src/tellio/`. Every command is `.venv/bin/tellio <command>` (or
 `PYTHONPATH=src python -m tellio <command>`, as on the GPU PC); `tellio --help` lists them.
 
+A microkernel: a kernel that knows no kind, one folder per kind (the plug-ins), code more
+than one kind uses, and adapters for everything outside Tellio.
+
 | Package | Responsibility |
 | --- | --- |
-| `ingestion/` | Web, YouTube and PDF import |
-| `text/` | Text cleaning and script splitting |
-| `rendering/` | TTS, joining audio and packaging chapters |
-| `media/` | Subtitles and chapter video merging |
-| `publishing/` | YouTube uploads and metadata |
-| `dubbing/` | Film voice-over |
 | `kernel/` | job store, dependency walk, admission, locks, dispatcher and executor; knows no kind |
-| `kinds/` | one folder per job kind: a `Handler` registered by name |
-| `adapters/` | everything outside Tellio: storage files, the GPU PC over SSH, ffmpeg, yt-dlp, the web, the YouTube upload API, Jellyfin |
-| `infrastructure/` | Wake-on-LAN |
-| `core/` | Configuration and command-line arguments |
+| `kinds/<kind>/` | one folder per job kind: `handler.py` (registered by name) and all the code only that kind uses |
+| `shared/` | code more than one kind uses: clean, split, voice, join, package, render, chapter videos, subtitles |
+| `adapters/` | everything outside Tellio: config and story files, the GPU PC over SSH and Wake-on-LAN, ffmpeg, yt-dlp, the web, the YouTube upload API, Jellyfin, child processes |
 
-The pipeline packages (`ingestion/` to `dubbing/`) call programs and services only through
-`adapters/`; `tests/test_kernel.py` checks this, and that the kernel never imports a kind.
+| Kind folder | Holds | Commands |
+| --- | --- | --- |
+| `fetch_truyenfull/` | the truyenfull fetcher | `fetch-truyenfull` |
+| `fetch_youtube/` | stories from a video's or playlist's subtitles | `fetch-youtube-video`, `fetch-youtube-playlist` |
+| `import_pdf/` | stories from a text-based PDF | `import-pdf` |
+| `whisper_subtitles/` | transcription on the GPU PC | `transcribe` |
+| `audiobook_render/` | only the handler: rendering is in `shared/`, which `publish` uses too | (`render` is in `shared/`) |
+| `youtube_upload/` | the uploader, metadata, job planning, publish, join-book | `upload`, `publish`, `join-book` |
+| `film_dubbing/` | the dub: script, voicing, placing, mixing | `dub`, `dub-script`, `dub-place`, `dub-mix` |
+
+Rules, checked by `tests/test_kernel.py`: the kernel imports no kind and no shared code; no kind
+imports another kind; `shared/` imports only `shared/` and `adapters/`; `adapters/` import only
+adapters; only `adapters/` call programs and services (subprocess, requests, yt-dlp, ffmpeg, sockets).
 
 Use `PYTHONPATH=src .venv/bin/python -m tellio --help` from the repo root, or
 install the package with `.venv/bin/pip install -e . --no-deps`.

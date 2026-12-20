@@ -22,12 +22,12 @@ import re
 import shutil
 from pathlib import Path
 
-from tellio.dubbing import mix
-from tellio.dubbing import place
-from tellio.dubbing import srt_to_script
+from tellio.kinds.film_dubbing import mix
+from tellio.kinds.film_dubbing import place
+from tellio.kinds.film_dubbing import script as film_script
 from tellio.adapters import ffmpeg, gpu, jellyfin
 from tellio.adapters.storage import film_dir, load_json, save_json
-from tellio.core.config import load_config
+from tellio.adapters.config import load_config
 
 MOVIES = Path("/mnt/hdd/film-data/media/movies")
 VIDEO = (".mkv", ".mp4", ".avi", ".m4v", ".mov")
@@ -92,8 +92,8 @@ def prepare(film_name, audio=None, srt=None):
 
 def voice_on_gpu(name):
     """Voice the lines of films/<name>/script.json where the TTS model is."""
-    code = ("import sys; from pathlib import Path; from tellio.adapters.storage import film_dir; from tellio.core.config import load_config; "
-            "from tellio.rendering.voice import load_tts, check_voice, voice_folder; "
+    code = ("import sys; from pathlib import Path; from tellio.adapters.storage import film_dir; from tellio.adapters.config import load_config; "
+            "from tellio.shared.voice import load_tts, check_voice, voice_folder; "
             "cfg = load_config('voice.json'); v = load_config('dub.json')['voice']; "
             "tts = load_tts(); check_voice(tts, v); "
             "voice_folder(tts, film_dir(sys.argv[1]), v, cfg)")
@@ -124,7 +124,7 @@ def main():
     if a.scene:
         lo, hi = a.scene.split("-")
         scene = (clock(lo), clock(hi))
-    srt_to_script.run(name, scene)
+    film_script.run(name, scene)
     if a.no_gpu:
         return
 

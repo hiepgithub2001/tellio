@@ -5,7 +5,7 @@ chapter files; chapters that already have their video and subtitle are not rende
 from tellio.adapters import gpu
 from tellio.kernel.job import Done, Fatal
 from tellio.kernel.registry import Handler, register
-from tellio.media.video import ready
+from tellio.shared.video import ready
 
 __all__ = ["AudiobookRender"]
 

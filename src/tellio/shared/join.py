@@ -16,9 +16,9 @@ import soundfile as sf
 
 from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, save_json, set_status
 
-from tellio.core.arguments import chapter_parser
+from tellio.shared.arguments import chapter_parser
 
-from tellio.core.config import load_config
+from tellio.adapters.config import load_config
 
 SILENCE = 10 ** (-45 / 20)   # quieter than -45 dBFS counts as silence
 KEEP = 0.03                  # keep 30 ms around speech so words are not clipped

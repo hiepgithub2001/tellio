@@ -3,7 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tellio.core.config import ROOT
+from tellio.adapters.config import ROOT
 
 
 def spawn(job_id: int, lock_fd: int, log_dir: Path, argv=None, database=None) -> int:

@@ -1,6 +1,6 @@
 """Where the kernel keeps its state on the NAS."""
 
-from tellio.core.config import ROOT
+from tellio.adapters.config import ROOT
 
 STATE = ROOT / "state"
 DATABASE = STATE / "jobs.sqlite3"

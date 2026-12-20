@@ -1,1 +1,1 @@
-from . import handler  # noqa: F401  importing it registers the kind
+"""Kind fetch_youtube: make a story from a YouTube video's or playlist's subtitles. The kernel loads handler.py."""

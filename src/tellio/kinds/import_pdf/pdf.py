@@ -15,10 +15,10 @@ import unicodedata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tellio.text.clean import FOOTNOTE_REFERENCE, FOOTNOTE_SECTION, clean_text
-from tellio.core.config import load_config
+from tellio.shared.clean import FOOTNOTE_REFERENCE, FOOTNOTE_SECTION, clean_text
+from tellio.adapters.config import load_config
 from tellio.adapters.storage import save_json, story_dir
-from tellio.text.split import make_blocks
+from tellio.shared.split import make_blocks
 
 
 BOOK_TITLE = "Deep Work - Làm Ra Làm Chơi Ra Chơi"

@@ -408,7 +408,7 @@ class LockHandoffTests(Base):
 
 
 class ImportRuleTests(unittest.TestCase):
-    """kinds -> kernel, adapters; kernel -> adapters; kernel never imports a kind; adapters import neither."""
+    """The microkernel's layers: kernel, kinds (plug-ins), shared (code more than one kind uses), adapters."""
 
     def imports(self, folder):
         found = {}
@@ -417,25 +417,45 @@ class ImportRuleTests(unittest.TestCase):
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node, ast.ImportFrom) and node.module:
                     names.add(node.module)
+                    if node.module == "tellio" or node.module.startswith("tellio."):
+                        names |= {f"{node.module}.{a.name}" for a in node.names}
                 elif isinstance(node, ast.Import):
                     names |= {a.name for a in node.names}
-            found[path.name] = names
+            found[str(path.relative_to(SRC / "tellio"))] = names
         return found
 
-    def test_rules(self):
+    def test_kernel_knows_no_kind(self):
         for name, mods in self.imports("kernel").items():
-            self.assertFalse([m for m in mods if m.startswith("tellio.kinds")], name)
+            self.assertFalse([m for m in mods if m.startswith(("tellio.kinds", "tellio.shared"))], name)
+
+    def test_adapters_import_only_adapters(self):
         for name, mods in self.imports("adapters").items():
-            self.assertFalse([m for m in mods if m.startswith(("tellio.kinds", "tellio.kernel"))], name)
+            self.assertFalse([m for m in mods if m.startswith("tellio.") and not m.startswith("tellio.adapters")], name)
+
+    def test_shared_imports_only_shared_and_adapters(self):
+        for name, mods in self.imports("shared").items():
+            self.assertFalse([m for m in mods if m.startswith("tellio.")
+                              and not m.startswith(("tellio.shared", "tellio.adapters"))], name)
+
+    def test_no_kind_imports_another_kind(self):
+        for name, mods in self.imports("kinds").items():
+            kind = name.split("/")[1]
+            if kind.endswith(".py"):  # kinds/_command.py, kinds/__init__.py
+                continue
+            others = [m for m in mods if m.startswith("tellio.kinds.")
+                      and m.split(".")[2] not in (kind, "_command")]
+            self.assertFalse(others, name)
 
     def test_only_adapters_reach_outside(self):
-        """Pipeline code (ingestion, dubbing, text, media) calls yt-dlp, the web, ffmpeg
-        and other programs only through adapters/."""
+        """Kinds and shared code call yt-dlp, the web, ffmpeg and other programs only through adapters/."""
         outside = ("subprocess", "requests", "urllib.request", "yt_dlp", "imageio_ffmpeg", "socket")
-        for folder in ("ingestion", "dubbing", "text", "media"):
+        for folder in ("kinds", "shared"):
             for name, mods in self.imports(folder).items():
                 self.assertFalse([m for m in mods if m.startswith(outside)], f"{folder}/{name}")
 
+    def test_only_these_packages(self):
+        folders = sorted(p.name for p in (SRC / "tellio").iterdir() if p.is_dir() and p.name != "__pycache__")
+        self.assertEqual(folders, ["adapters", "kernel", "kinds", "shared"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

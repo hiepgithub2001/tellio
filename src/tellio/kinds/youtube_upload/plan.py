@@ -6,8 +6,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from tellio.adapters.storage import load_json, story_dir
-from tellio.media.video import ready
-from tellio.publishing.metadata import metadata_complete, youtube_config
+from tellio.shared.video import ready
+from tellio.kinds.youtube_upload.metadata import metadata_complete, youtube_config
 
 
 @dataclass(frozen=True)

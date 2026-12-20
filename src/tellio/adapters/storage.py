@@ -4,7 +4,7 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
-from tellio.core.config import ROOT
+from tellio.adapters.config import ROOT
 
 
 def story_dir(slug):

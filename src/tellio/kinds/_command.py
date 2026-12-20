@@ -1,17 +1,6 @@
-"""Run an existing Tellio command as a child process, the way a person would."""
+"""Helpers for handlers that run an existing Tellio command as a child process, the way a person would."""
 
-import subprocess
-import sys
-
-from tellio.core.config import ROOT
-
-
-def run_module(module, args, env=None):
-    """`python -m module args` on the NAS; a non-zero exit raises CalledProcessError."""
-    import os
-    full_env = dict(os.environ, **(env or {}))
-    full_env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), full_env.get("PYTHONPATH")]))
-    subprocess.run([sys.executable, "-u", "-m", module, *map(str, args)], cwd=ROOT, env=full_env, check=True)
+from tellio.adapters.process import run_module  # noqa: F401  (handlers take it from here)
 
 
 def flags(payload, names):

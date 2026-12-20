@@ -22,10 +22,9 @@ Usage:
 """
 
 import argparse
-import subprocess
 
-from tellio.publishing import uploader as upload
-from tellio.core.config import ROOT, load_config
+from tellio.kinds.youtube_upload import uploader as upload
+from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.storage import parse_chapters
 from tellio.adapters import gpu as gpu_worker
 
@@ -56,7 +55,7 @@ def render(slug, chapters):
         print(f"Making {len(chapters)} chapter(s) on this machine", flush=True)
     try:
         gpu_worker.render(slug, chapters)
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, gpu_worker.Failed):
         done = [n for n in chapters if upload.mp4_path(slug, n).exists()]
         raise SystemExit(f"\nRendering stopped ({len(done)} of {len(chapters)} chapters made). Nothing was "
                          f"uploaded. If the GPU PC was switched off, start it (and WSL), then run the same "

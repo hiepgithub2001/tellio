@@ -27,8 +27,8 @@ def register(cls):
 
 
 def load_kinds(names) -> None:
-    """Importing tellio.kinds.<name> registers it."""
+    """Importing tellio.kinds.<name>.handler registers it."""
     for name in names:
-        importlib.import_module(f"tellio.kinds.{name}")
+        importlib.import_module(f"tellio.kinds.{name}.handler")
         if name not in HANDLERS:
-            raise ValueError(f"tellio.kinds.{name} registers no handler named {name!r}")
+            raise ValueError(f"tellio.kinds.{name}.handler registers no handler named {name!r}")

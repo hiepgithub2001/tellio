@@ -32,7 +32,7 @@ class WhisperSubtitles(Handler):
         batch = job.checkpoint.get("batch", self.config.get("batch", 8))
         while True:
             args = [p["slug"], p["url"], *flags(p, ["videos", "model"]), "--batch", batch]
-            code = remote("tellio.ingestion.whisper", args, self.lock(job), python=self.config.get("python"),
+            code = remote("tellio.kinds.whisper_subtitles.whisper", args, self.lock(job), python=self.config.get("python"),
                           path=self.config.get("path"), check=False)
             if code == 0:
                 return Done()

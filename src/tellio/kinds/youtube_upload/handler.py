@@ -9,9 +9,9 @@ from tellio.adapters.youtube import QuotaExceeded, UploadSession, UploadUncertai
 from tellio.kernel.clock import now
 from tellio.kernel.job import Cooldown, Done, Fatal, Retry
 from tellio.kernel.registry import Handler, register
-from tellio.media.video import mp4_path, mp4_seconds, ready, srt_path
-from tellio.publishing import uploader
-from tellio.publishing.metadata import metadata_complete, youtube_config
+from tellio.shared.video import mp4_path, mp4_seconds, ready, srt_path
+from tellio.kinds.youtube_upload import uploader
+from tellio.kinds.youtube_upload.metadata import metadata_complete, youtube_config
 
 __all__ = ["YoutubeUpload"]
 

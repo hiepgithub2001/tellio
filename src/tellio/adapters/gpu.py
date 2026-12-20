@@ -6,11 +6,12 @@ import shlex
 import subprocess
 import sys
 
-from tellio.core.config import ROOT, load_config
+from tellio.adapters.config import ROOT, load_config
 
 SSH_OPTIONS = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
                "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 RENDER_LOCK = "/tmp/tellio-render.lock"
+Failed = subprocess.CalledProcessError  # a command on the GPU PC exited non-zero
 
 
 def available(connect_timeout=15):
@@ -73,7 +74,7 @@ def task_idle(story, chapters):
 
 def render(story, chapters, concurrent=False):
     gpu = load_config("gpu.json")
-    args = ["-m", "tellio.rendering.group", story, "--chapters", ",".join(map(str, chapters))]
+    args = ["-m", "tellio.shared.render_missing", story, "--chapters", ",".join(map(str, chapters))]
     locks = render_locks(story, chapters) if concurrent else ["flock", "-n", RENDER_LOCK]
     if gpu.get("ssh"):
         python = gpu["python"]

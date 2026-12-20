@@ -1,6 +1,6 @@
 """config/jobs.json: "probes", then one entry per kind (its name is the kind)."""
 
-from tellio.core.config import load_config
+from tellio.adapters.config import load_config
 
 
 def load(name="jobs.json") -> tuple[list[str], dict[str, dict]]:

@@ -8,13 +8,13 @@ VieNeu will read the block (numbers and abbreviations as words), for review.
 Usage:  tellio split <slug> [--chapters 1-2]
 """
 
-from tellio.text import SCENE_MARK
+from tellio.shared import SCENE_MARK
 
 from tellio.adapters.storage import chapter_dir, parse_chapters, save_json, set_status
 
-from tellio.core.arguments import chapter_parser
+from tellio.shared.arguments import chapter_parser
 
-from tellio.core.config import load_config
+from tellio.adapters.config import load_config
 
 try:
     from sea_g2p import Normalizer  # installed with vieneu

@@ -3,7 +3,7 @@
 import os
 import shutil
 
-from tellio.core.config import ROOT
+from tellio.adapters.config import ROOT
 
 
 class Probe:

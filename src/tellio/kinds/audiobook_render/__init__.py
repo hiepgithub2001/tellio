@@ -1,1 +1,1 @@
-from . import handler  # noqa: F401  importing it registers the kind
+"""Kind audiobook_render: voice and package chapters on the GPU PC. The kernel loads handler.py."""

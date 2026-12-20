@@ -13,10 +13,10 @@ Each step can also be run alone (tellio clean, tellio split, …).
 
 import time
 
-from tellio.text import clean
-from tellio.rendering import join
-from tellio.text import split
-from tellio.core.arguments import chapter_parser
+from tellio.shared import clean
+from tellio.shared import join
+from tellio.shared import split
+from tellio.shared.arguments import chapter_parser
 from tellio.adapters.storage import parse_chapters
 
 STEPS = ["clean", "split", "voice", "join", "package"]
@@ -47,12 +47,12 @@ def main():
         t = time.time()
         print(f"\n== chapter {n}: {' → '.join(audio)} ==")
         if "voice" in audio:
-            from tellio.rendering import voice  # loads VieNeu only when needed, once for all chapters
+            from tellio.shared import voice  # loads VieNeu only when needed, once for all chapters
             tts = voice.run(args.slug, [n], args.voice, tts)
         if "join" in audio:
             join.run(args.slug, [n])
         if "package" in audio:
-            from tellio.rendering import package
+            from tellio.shared import package
             package.run(args.slug, [n], args.video, args.video_only, args.keep_wav)
         print(f"   ({time.time() - t:.0f} s)")
 

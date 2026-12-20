@@ -28,6 +28,6 @@ class FilmDubbing(Handler):
         except ValueError as e:
             return Fatal(str(e))
         p = job.payload
-        runner("tellio.dubbing.pipeline", [p["film"], *flags(p, ["audio", "srt"])],
+        runner("tellio.kinds.film_dubbing.pipeline", [p["film"], *flags(p, ["audio", "srt"])],
                env={"TELLIO_GPU_LOCK": self.lock(job)})
         return Done()

@@ -1,1 +1,1 @@
-from . import handler  # noqa: F401  importing it registers the kind
+"""Kind film_dubbing: a Vietnamese voice-over track for a film. The kernel loads handler.py."""

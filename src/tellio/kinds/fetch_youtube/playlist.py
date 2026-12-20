@@ -20,11 +20,11 @@ import argparse
 import re
 
 
-from tellio.text import clean
-from tellio.text import split
+from tellio.shared import clean
+from tellio.shared import split
 from tellio.adapters import ytdlp
 from tellio.adapters.storage import story_dir
-from tellio.ingestion.youtube_video import download_subtitles, save_cover, slugify, subtitle_text, without_loops, write_story
+from tellio.kinds.fetch_youtube.video import download_subtitles, save_cover, slugify, subtitle_text, without_loops, write_story
 
 SEPARATORS = re.compile(r"\s*(?:\||｜|\s-\s|\s–\s)\s*")
 

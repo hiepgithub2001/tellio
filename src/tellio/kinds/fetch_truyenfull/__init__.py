@@ -1,1 +1,1 @@
-from . import handler  # noqa: F401  importing it registers the kind
+"""Kind fetch_truyenfull: download a story's chapters from truyenfull. The kernel loads handler.py."""

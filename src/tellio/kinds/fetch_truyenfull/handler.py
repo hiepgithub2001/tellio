@@ -17,5 +17,5 @@ class FetchTruyenfull(Handler):
         except ValueError as e:
             return Fatal(str(e))
         p = job.payload
-        runner("tellio.ingestion.truyenfull", [p["url"], p["slug"], *flags(p, ["all", "max", "delay", "refetch"])])
+        runner("tellio.kinds.fetch_truyenfull.truyenfull", [p["url"], p["slug"], *flags(p, ["all", "max", "delay", "refetch"])])
         return Done()

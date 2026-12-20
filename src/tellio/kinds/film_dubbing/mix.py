@@ -18,7 +18,7 @@ Everything streams through pipes, so a two-hour film needs little memory.
 
 import numpy as np
 
-from tellio.core.config import load_config
+from tellio.adapters.config import load_config
 
 from tellio.adapters.storage import load_json
 from tellio.adapters import ffmpeg

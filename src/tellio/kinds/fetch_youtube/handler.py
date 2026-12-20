@@ -17,7 +17,7 @@ class FetchYoutube(Handler):
         if bool(p.get("playlist")) == bool(p.get("video")):
             return Fatal("payload needs one of playlist or video")
         if p.get("playlist"):
-            runner("tellio.ingestion.youtube_playlist", [p["playlist"], *flags(p, ["slug", "title", "reverse"])])
+            runner("tellio.kinds.fetch_youtube.playlist", [p["playlist"], *flags(p, ["slug", "title", "reverse"])])
         else:
-            runner("tellio.ingestion.youtube_video", [p["video"], *flags(p, ["slug", "title"])])
+            runner("tellio.kinds.fetch_youtube.video", [p["video"], *flags(p, ["slug", "title"])])
         return Done()

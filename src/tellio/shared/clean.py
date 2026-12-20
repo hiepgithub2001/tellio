@@ -17,13 +17,13 @@ Usage:  tellio clean <slug> [--chapters 1-2]
 import re
 import unicodedata
 
-from tellio.text import SCENE_MARK
+from tellio.shared import SCENE_MARK
 
 from tellio.adapters.storage import chapter_dir, parse_chapters, set_status
 
-from tellio.core.arguments import chapter_parser
+from tellio.shared.arguments import chapter_parser
 
-from tellio.core.config import load_config
+from tellio.adapters.config import load_config
 
 INVISIBLE = re.compile("[­​-‏  ⁠﻿]")
 DIALOGUE = re.compile(r"^[-–—]\s*")

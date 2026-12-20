@@ -25,9 +25,9 @@ from tellio.kernel.registry import HANDLERS, load_kinds
 from tellio.kernel.store import JobStore
 from tellio.kinds.youtube_upload import handler as upload_module
 from tellio.kinds.youtube_upload import plan
-from tellio.media.video import mp4_path, srt_path
+from tellio.shared.video import mp4_path, srt_path
 
-KINDS = ["fetch_truyenfull", "fetch_youtube", "whisper_subtitles", "audiobook_render", "youtube_upload", "film_dubbing"]
+KINDS = ["fetch_truyenfull", "fetch_youtube", "import_pdf", "whisper_subtitles", "audiobook_render", "youtube_upload", "film_dubbing"]
 load_kinds(KINDS)
 CFG = {"privacy": "private"}
 
@@ -300,9 +300,18 @@ class CommandKindTests(Base):
         calls, runner = self.runner()
         job, ctx = self.job("fetch_truyenfull", {"url": "u", "slug": "s", "all": True, "max": 5, "refetch": False})
         self.assertEqual(self.handler("fetch_truyenfull").run(job, ctx, runner=runner), Done())
-        self.assertEqual(calls, [("tellio.ingestion.truyenfull", ["u", "s", "--all", "--max", "5"], None)])
+        self.assertEqual(calls, [("tellio.kinds.fetch_truyenfull.truyenfull", ["u", "s", "--all", "--max", "5"], None)])
         job, ctx = self.job("fetch_truyenfull", {"url": "u"})
         self.assertIsInstance(self.handler("fetch_truyenfull").run(job, ctx, runner=runner), Fatal)
+
+    def test_import_pdf(self):
+        calls, runner = self.runner()
+        job, ctx = self.job("import_pdf", {"pdf": "book.pdf", "slug": "b", "title": "B", "deep_work_layout": True})
+        self.assertEqual(self.handler("import_pdf").run(job, ctx, runner=runner), Done())
+        self.assertEqual(calls, [("tellio.kinds.import_pdf.pdf",
+                                  ["book.pdf", "--slug", "b", "--title", "B", "--deep-work-layout"], None)])
+        job, ctx = self.job("import_pdf", {"pdf": "book.pdf"})
+        self.assertIsInstance(self.handler("import_pdf").run(job, ctx, runner=runner), Fatal)
 
     def test_fetch_youtube(self):
         calls, runner = self.runner()
@@ -311,8 +320,8 @@ class CommandKindTests(Base):
         h.run(job, ctx, runner=runner)
         job, ctx = self.job("fetch_youtube", {"video": "v", "title": "T"})
         h.run(job, ctx, runner=runner)
-        self.assertEqual(calls, [("tellio.ingestion.youtube_playlist", ["p", "--slug", "s", "--reverse"], None),
-                                 ("tellio.ingestion.youtube_video", ["v", "--title", "T"], None)])
+        self.assertEqual(calls, [("tellio.kinds.fetch_youtube.playlist", ["p", "--slug", "s", "--reverse"], None),
+                                 ("tellio.kinds.fetch_youtube.video", ["v", "--title", "T"], None)])
         for payload in ({}, {"playlist": "p", "video": "v"}):
             job, ctx = self.job("fetch_youtube", payload)
             self.assertIsInstance(h.run(job, ctx, runner=runner), Fatal)
@@ -322,7 +331,7 @@ class CommandKindTests(Base):
         job, ctx = self.job("film_dubbing", {"film": "Heat", "audio": 2})
         h = self.handler("film_dubbing")
         self.assertEqual(h.run(job, ctx, runner=runner), Done())
-        self.assertEqual(calls, [("tellio.dubbing.pipeline", ["Heat", "--audio", "2"],
+        self.assertEqual(calls, [("tellio.kinds.film_dubbing.pipeline", ["Heat", "--audio", "2"],
                                   {"TELLIO_GPU_LOCK": f"/tmp/tellio-film_dubbing-{job.id}.lock"})])
         with patch("tellio.adapters.gpu.lock_free", lambda lock: False):
             self.assertIn("GPU lock", h.can_start(job))

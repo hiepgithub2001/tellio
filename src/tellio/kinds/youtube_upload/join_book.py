@@ -12,7 +12,7 @@ import shutil
 import sys
 
 from tellio.adapters.storage import load_json, story_dir
-from tellio.media.video import build_group, clock, mp4_path, mp4_seconds
+from tellio.shared.video import build_group, clock, mp4_path, mp4_seconds
 
 
 def main():

@@ -23,11 +23,11 @@ import time
 
 import soundfile as sf
 
-from tellio.core.config import ROOT, load_config
+from tellio.adapters.config import ROOT, load_config
 
 from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, save_json, set_status
 
-from tellio.core.arguments import chapter_parser
+from tellio.shared.arguments import chapter_parser
 
 MODEL = "vieneu-v3turbo"
 

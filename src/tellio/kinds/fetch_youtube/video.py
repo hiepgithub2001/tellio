@@ -226,8 +226,8 @@ def main():
     if links:
         source = " ".join(links)
     write_story(args.slug, args.title, chapters, source, args.para)
-    from tellio.text import clean
-    from tellio.text import split
+    from tellio.shared import clean
+    from tellio.shared import split
     numbers = list(range(1, len(chapters) + 1))
     clean.run(args.slug, numbers)
     split.run(args.slug, numbers)

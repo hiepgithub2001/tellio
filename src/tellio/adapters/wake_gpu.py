@@ -12,7 +12,7 @@ import sys
 import time
 
 from tellio.adapters import gpu
-from tellio.core.config import load_config
+from tellio.adapters.config import load_config
 
 
 def ssh_ok():

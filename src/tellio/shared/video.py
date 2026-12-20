@@ -3,7 +3,7 @@
 
 from tellio.adapters.storage import chapter_dir, story_dir
 from tellio.adapters.ffmpeg import duration, ffmpeg, part
-from tellio.media.subtitles import shift_srt
+from tellio.shared.subtitles import shift_srt
 
 
 def clock(seconds):

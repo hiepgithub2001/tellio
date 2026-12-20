@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
-from tellio.core.config import CONFIG, ROOT
+from tellio.adapters.config import CONFIG, ROOT
 from tellio.adapters.storage import load_json, save_json
 
 SECRETS = ROOT / "secrets"

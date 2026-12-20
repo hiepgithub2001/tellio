@@ -1,7 +1,7 @@
 """Video titles, chapter markers and target playlists."""
 
-from tellio.core.config import load_config
-from tellio.media.video import clock
+from tellio.adapters.config import load_config
+from tellio.shared.video import clock
 
 MIN_CHAPTER_SECONDS = 10
 
