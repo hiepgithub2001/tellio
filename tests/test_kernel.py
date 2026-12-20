@@ -3,13 +3,16 @@
 No network, GPU or YouTube is used."""
 
 import ast
+import io
 import os
 import signal
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
@@ -60,7 +63,12 @@ class Base(unittest.TestCase):
         self.store.db.execute(sql, args)
 
     def walk(self, at=None):
-        return [(top.id, job.id) for top, job in candidates(self.store, at or time.time())]
+        return [job.id for job in candidates(self.store, at or time.time())]
+
+    def done(self, *ids):
+        for job in ids:
+            self.store.claim(job)
+            self.store.finish(job, Done())
 
 
 class StoreTests(Base):
@@ -129,31 +137,49 @@ class StoreTests(Base):
 class WalkTests(Base):
     def test_priority_then_id(self):
         a, b, c = self.add(), self.add(priority=5), self.add()
-        self.assertEqual(self.walk(), [(b, b), (a, a), (c, c)])
+        self.assertEqual(self.walk(), [b, a, c])
 
-    def test_walks_to_first_dependency_not_done(self):
+    def test_done_dependency_goes_before_a_new_job(self):
+        first = self.add()
+        new = self.add()
+        after_first = self.add(depends_on=[first])
+        self.assertEqual(self.walk(), [first, new])
+        self.done(first)
+        self.assertEqual(self.walk(), [after_first, new])  # the chain goes on before job `new` starts
+
+    def test_priority_beats_a_done_dependency(self):
+        first = self.add()
+        after_first = self.add(depends_on=[first])
+        urgent = self.add(priority=1)
+        self.done(first)
+        self.assertEqual(self.walk(), [urgent, after_first])
+
+    def test_a_job_takes_the_priority_of_jobs_waiting_on_it(self):
+        other = self.add()
         one = self.add()
         two = self.add(depends_on=[one])
-        three = self.add(depends_on=[two], priority=9)
-        self.assertEqual(self.walk()[0], (three, one))
-        self.store.claim(one)
-        self.store.finish(one, Done())
-        self.assertEqual(self.walk()[0], (three, two))
+        self.add(depends_on=[two], priority=9)
+        self.assertEqual(self.walk(), [one, other])
+        self.done(one)
+        self.assertEqual(self.walk(), [two, other])
 
-    def test_running_dependency_skips_chain(self):
+    def test_running_dependency_waits_without_a_reason(self):
         one = self.add()
         two = self.add(depends_on=[one])
+        self.raw("UPDATE jobs SET blocked_reason='old reason' WHERE id=?", two)
         self.store.claim(one)
         self.assertEqual(self.walk(), [])
-        self.assertIsNone(self.store.get(two).blocked_reason)
+        self.assertIsNone(self.store.get(two).blocked_reason)  # an old reason is cleared
 
     def test_failed_dependency_blocks_with_reason(self):
         one = self.add()
         two = self.add(depends_on=[one])
+        three = self.add(depends_on=[two])
         self.store.claim(one)
         self.store.finish(one, Fatal("x"))
         self.assertEqual(self.walk(), [])
         self.assertEqual(self.store.get(two).blocked_reason, f"waiting on job {one} (failed)")
+        self.assertEqual(self.store.get(three).blocked_reason, f"waiting on job {one} (failed)")
 
     def test_missing_dependency_and_cycle(self):
         a, b = self.add(), self.add()
@@ -169,23 +195,25 @@ class WalkTests(Base):
         self.raw("UPDATE jobs SET depends_on=? WHERE id=?", f"[{b}]", a)
         self.assertEqual(self.walk(), [])
         self.assertEqual(self.store.get(a).blocked_reason, "dependency cycle")
+        self.assertEqual(self.store.get(b).blocked_reason, "dependency cycle")
 
-    def test_waiting_dependency_is_reported_not_dropped(self):
+    def test_job_waiting_for_its_retry_time(self):
         one = self.add()
         two = self.add(depends_on=[one])
         self.store.claim(one)
         self.store.finish(one, Retry(time.time() + 3600, "net down"))
         self.assertEqual(self.walk(), [])
-        self.assertRegex(self.store.get(two).blocked_reason, rf"job {one} waits until .* UTC \(retry: net down\)")
-        self.assertEqual(self.walk(time.time() + 7200), [(one, one), (two, one)])
+        self.assertRegex(self.store.get(one).blocked_reason, r"waits until .* UTC \(retry: net down\)")
+        self.assertIsNone(self.store.get(two).blocked_reason)
+        self.assertEqual(self.walk(time.time() + 7200), [one])
 
     def test_all_dependencies_must_be_done(self):
         a, b = self.add(), self.add()
         c = self.add(depends_on=[a, b], priority=1)
-        for job in (a,):
-            self.store.claim(job)
-            self.store.finish(job, Done())
-        self.assertEqual(self.walk()[0], (c, b))
+        self.done(a)
+        self.assertEqual(self.walk(), [b])  # b has c's priority
+        self.done(b)
+        self.assertEqual(self.walk(), [c])
 
 
 class AdmitTests(Base):
@@ -367,6 +395,34 @@ class ExecutorTests(Base):
 
     def test_missing_job(self):
         self.assertIsNone(executor.execute(self.store, self.kinds, 999))
+
+    def test_a_tick_runs_right_after_done_only(self):
+        ticks = []
+        for result in (Done(), Retry(time.time() + 60, "net"), Fatal("bad"), RuntimeError("boom")):
+            job = self.add()
+            RESULTS[job] = result
+            self.store.claim(job)
+            executor.execute(self.store, self.kinds, job, after_done=lambda job=job: ticks.append(job))
+        self.assertEqual(len(ticks), 1)
+
+    def test_a_failing_tick_does_not_undo_done(self):
+        job = self.add()
+        RESULTS[job] = Done()
+        self.store.claim(job)
+
+        def broken():
+            raise RuntimeError("tick broke")
+        with redirect_stderr(io.StringIO()):
+            executor.execute(self.store, self.kinds, job, after_done=broken)
+        self.assertEqual(self.store.get(job).status, "done")
+
+    def test_cli_tick_after_done_writes_to_the_dispatch_log(self):
+        from tellio import cli
+        log = self.root / "logs" / "dispatch.log"
+        with patch.object(cli.paths, "DISPATCH_LOG", log), \
+                patch.object(cli, "_dispatch", lambda store: print("tick ran")):
+            cli._tick_now(self.store)
+        self.assertEqual(log.read_text(encoding="utf-8"), "after a job is done:\ntick ran\n")
 
 
 HOLD = """

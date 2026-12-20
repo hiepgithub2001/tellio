@@ -5,12 +5,13 @@ import traceback
 
 from .clock import now
 from .context import Context
-from .job import Fatal, Retry
+from .job import Done, Fatal, Retry
 from .registry import HANDLERS
 
 
-def execute(store, kinds: dict, job_id: int):
-    """Run one job. The job lock was inherited from the dispatcher and is held until exit."""
+def execute(store, kinds: dict, job_id: int, after_done=None):
+    """Run one job. The job lock was inherited from the dispatcher and is held until exit.
+    after_done(): called when the job ends Done (the CLI runs a tick, so jobs that need it start now)."""
     job = store.get(job_id)
     if job is None:
         print(f"No job {job_id}.", flush=True)
@@ -30,4 +31,9 @@ def execute(store, kinds: dict, job_id: int):
             outcome = Retry(now() + delay, f"{type(e).__name__}: {e}"[:1500])
     store.finish(job_id, outcome)
     ctx.log(f"end: {outcome}")
+    if isinstance(outcome, Done) and after_done:
+        try:
+            after_done()
+        except Exception:  # the job is done either way; cron's tick starts the next ones
+            traceback.print_exc()
     return outcome

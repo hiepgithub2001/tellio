@@ -50,11 +50,9 @@ def tick(store, kinds: dict, probes, *, lock_dir=paths.LOCKS, log_dir=paths.LOGS
         started_resources: set[str] = set()
         launched: list[int] = []
         at = now()
-        for top, job in candidates(store, at):
-            if job.id in launched:
-                continue
+        for job in candidates(store, at):
             if job.kind not in HANDLERS or job.kind not in kinds:
-                if store.block(top.id, f"kind {job.kind!r} is not configured"):
+                if store.block(job.id, f"kind {job.kind!r} is not configured"):
                     print(f"skip job {job.id}: kind {job.kind!r} is not configured", flush=True)
                 continue
             handler = HANDLERS[job.kind](kinds[job.kind])
@@ -62,9 +60,8 @@ def tick(store, kinds: dict, probes, *, lock_dir=paths.LOCKS, log_dir=paths.LOGS
                            running=store.count_running(job.kind),
                            cooldown_until=store.cooldown_until(job.kind), at=at)
             if reason:
-                if store.block(top.id, reason if top.id == job.id else f"job {job.id}: {reason}"):
-                    print(f"wait job {top.id}: {reason}" + ("" if top.id == job.id else f" (job {job.id})"),
-                          flush=True)
+                if store.block(job.id, reason):
+                    print(f"wait job {job.id}: {reason}", flush=True)
                 continue
             fd = try_lock(lock_dir / f"{job.id}.lock")
             if fd is None:
@@ -81,7 +78,7 @@ def tick(store, kinds: dict, probes, *, lock_dir=paths.LOCKS, log_dir=paths.LOGS
             store.set_pid(job.id, pid)
             launched.append(job.id)
             started_resources |= set(handler.peak)
-            print(f"start job {job.id} {job.kind}" + ("" if top.id == job.id else f" (for job {top.id})")
+            print(f"start job {job.id} {job.kind}" + (f" (needs {job.depends_on}: done)" if job.depends_on else "")
                   + f" pid {pid}", flush=True)
         return launched
     finally:

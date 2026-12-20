@@ -53,7 +53,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
       <g class="ve-n" data-s="0 1"><rect class="sh" x="40" y="30" width="480" height="56" rx="6"/><text x="280" y="54">1 · Lock</text><text class="sub" x="280" y="72">admission lock (flock) · busy → exit this tick</text></g>
       <g class="ve-n" data-s="0 2"><rect class="sh" x="40" y="106" width="480" height="56" rx="6"/><text x="280" y="130">2 · Recover</text><text class="sub" x="280" y="148">running jobs: job lock free → executor died → pending</text></g>
       <g class="ve-n" data-s="0 3"><rect class="sh" x="40" y="182" width="480" height="56" rx="6"/><text x="280" y="206">3 · Probe, once per resource</text><text class="sub" x="280" y="224">GPU VRAM + RAM over SSH · NAS CPU · disk · failed = unknown</text></g>
-      <g class="ve-n" data-s="0 4"><rect class="sh" x="40" y="258" width="480" height="56" rx="6"/><text x="280" y="282">4 · Next eligible job</text><text class="sub" x="280" y="300">top pending job → walk depends_on to one that can run</text></g>
+      <g class="ve-n" data-s="0 4"><rect class="sh" x="40" y="258" width="480" height="56" rx="6"/><text x="280" y="282">4 · Ready jobs, in order</text><text class="sub" x="280" y="300">needs done · priority → chain goes on → lowest id</text></g>
       <g class="ve-n" data-s="0 5"><rect class="sh" x="40" y="334" width="480" height="56" rx="6"/><text x="280" y="358">5 · Look up its kind</text><text class="sub" x="280" y="376">HANDLERS[kind] + config → cap, peak, can_start()</text></g>
       <g class="ve-n" data-s="0 6"><rect class="sh" x="40" y="410" width="480" height="56" rx="6"/><text x="280" y="434">6 · Admit? Every check must pass</text><text class="sub" x="280" y="452">cap · remaining ≥ peak · 1 per resource per tick · cooldown</text></g>
       <g class="ve-n is-key" data-s="0 7"><rect class="sh" x="40" y="486" width="480" height="56" rx="6"/><text x="280" y="510">7 · Claim, then spawn</text><text class="sub" x="280" y="528">BEGIN IMMEDIATE → running · setsid tellio exec &lt;id&gt;</text></g>
@@ -69,10 +69,10 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     </svg></div>
     <div class="ve-player">
       <ol class="ve-cap">
-        <li data-n="1/8">Cron starts the dispatcher. It takes the admission lock; if another tick still holds it, this one exits.</li>
+        <li data-n="1/8">Cron starts the dispatcher every 10 minutes, and an executor starts it right after its job is done. It takes the admission lock; if another tick still holds it, this one exits.</li>
         <li data-n="2/8">For each running job, the dispatcher tries the job's lock. If it can take it, the executor died, and the job goes back to pending.</li>
         <li data-n="3/8">Each resource is measured once: one SSH call reads the GPU PC's free VRAM and RAM. A failed probe counts as no capacity.</li>
-        <li data-n="4/8">The dispatcher takes the top pending job and walks its dependencies to the first job that can run now.</li>
+        <li data-n="4/8">The dispatcher lists the ready jobs (pending, due, every dependency done) and tries them in order: highest priority, then jobs whose dependencies are done, then the lowest id.</li>
         <li data-n="5/8">It looks up the job's kind. The handler and its config entry give the cap, the estimated peak use, and any extra check of the kind.</li>
         <li data-n="6/8">Every check must pass. If one fails, the job is skipped with a reason, and the next job is tried.</li>
         <li data-n="7/8">The job is claimed in one SQLite transaction, and a detached executor starts. The dispatcher does not wait.</li>
@@ -104,6 +104,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     <div class="ve-table"><table>
       <thead><tr><th>Choice</th><th>Why</th></tr></thead>
       <tbody>
+        <tr><td>Ready jobs replace the dependency walk (20 Dec, after review)</td><td>Order: priority, then depends_on done, then lowest id; a job takes the priority of jobs waiting on it; an executor runs a tick right after Done. A started chain, such as an upload that stopped halfway, goes on first</td></tr>
         <tr><td>The fake YouTube lives in the tests, not in <code>adapters/youtube.py</code></td><td>The real adapter carries no test code; the tests replace the one upload call</td></tr>
         <tr><td><code>jobs.sqlite3</code> uses SQLite's default journal, not WAL</td><td>The NAS backup copies the folder as files; WAL side files break its snapshots. A few writers a tick need no more</td></tr>
         <tr><td><code>whisper_subtitles</code> halves its batch and runs again when the GPU runs out of memory</td><td>That is what the old restart script did; it is one job, not a new one</td></tr>
@@ -162,42 +163,45 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
   </section>
 
   <section id="order">
-    <div class="sec-head"><p class="ve-label caps">Order</p><h2>The dispatcher walks a job's dependencies until it finds one that can run</h2></div>
+    <div class="sec-head"><p class="ve-label caps">Order</p><h2>Ready jobs go by priority, then a chain goes on, then the lowest id</h2></div>
     <figure class="ve-steps">
-      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 280" aria-label="The top pending job A needs B; B needs C; C needs nothing, so the dispatcher runs C first.">
-        <path class="ve-e" data-s="0 2" d="M280 115H360"/>
-        <path class="ve-e" data-s="0 3" d="M600 115H680"/>
-        <path class="ve-e is-hot" data-s="0 3" d="M800 150V196"/>
-        <text class="ve-el" x="320" y="105">needs</text>
-        <text class="ve-el" x="640" y="105">needs</text>
-        <text class="ve-el r" x="808" y="178">can run</text>
-        <circle class="ve-tok" data-s="2" r="5" style="offset-path: path('M280 115H360')"/>
-        <circle class="ve-tok" data-s="3" r="5" style="offset-path: path('M600 115H680V115')"/>
-        <g class="ve-n" data-s="0 1"><rect class="sh" x="40" y="80" width="240" height="70" rx="6"/><text x="160" y="108">Job A · 1203–1252</text><text class="sub" x="160" y="130">youtube_upload · priority 5</text></g>
-        <g class="ve-n" data-s="0 2"><rect class="sh" x="360" y="80" width="240" height="70" rx="6"/><text x="480" y="108">Job B · 1152–1202</text><text class="sub" x="480" y="130">youtube_upload · pending</text></g>
-        <g class="ve-n" data-s="0 3"><rect class="sh" x="680" y="80" width="240" height="70" rx="6"/><text x="800" y="108">Job C · 1102–1151</text><text class="sub" x="800" y="130">youtube_upload · no needs</text></g>
-        <g class="ve-n is-key" data-s="0 3"><rect class="sh" x="680" y="196" width="240" height="56" rx="6"/><text x="800" y="220">Admit and run C</text><text class="sub" x="800" y="238">A and B wait for later ticks</text></g>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 330" aria-label="Four pending upload jobs. Job 2 needs job 1, so it is not ready. Jobs 106, 1 and 55 are ready; 106 goes first because its dependency is done. When 106 is done, its executor runs a tick at once and job 107 goes before job 1.">
+        <path class="ve-e" data-s="0 1" d="M300 82H230"/><text class="ve-el" x="265" y="72">needs</text>
+        <path class="ve-e is-hot" data-s="0 2" d="M830 114V190"/>
+        <path class="ve-e" data-s="0 2" d="M130 114V190"/>
+        <path class="ve-e" data-s="0 2" d="M615 114V160H480V190"/>
+        <path class="ve-e is-hot" data-s="0 3" d="M830 254V290H570"/>
+        <g class="ve-n" data-s="0 1"><rect class="sh" x="30" y="50" width="200" height="64" rx="6"/><text x="130" y="76">Job 1 · long-trieu 1–50</text><text class="sub" x="130" y="98">p0 · needs nothing</text></g>
+        <g class="ve-n" data-s="0 1"><rect class="sh" x="300" y="50" width="210" height="64" rx="6"/><text x="405" y="76">Job 2 · 51–100</text><text class="sub" x="405" y="98">needs job 1 · not ready</text></g>
+        <g class="ve-n" data-s="0 1"><rect class="sh" x="530" y="50" width="170" height="64" rx="6"/><text x="615" y="76">Job 55 · quan-lo…</text><text class="sub" x="615" y="98">p0 · needs nothing</text></g>
+        <g class="ve-n" data-s="0 1"><rect class="sh" x="720" y="50" width="220" height="64" rx="6"/><text x="830" y="76">Job 106 · quan-sach</text><text class="sub" x="830" y="98">p0 · needs 105: done</text></g>
+        <g class="ve-n is-key" data-s="0 2"><rect class="sh" x="720" y="190" width="220" height="64" rx="6"/><text x="830" y="216">1st · job 106</text><text class="sub" x="830" y="238">its dependency is done</text></g>
+        <g class="ve-n" data-s="0 2"><rect class="sh" x="30" y="190" width="200" height="64" rx="6"/><text x="130" y="216">2nd · job 1</text><text class="sub" x="130" y="238">lowest id</text></g>
+        <g class="ve-n" data-s="0 2"><rect class="sh" x="400" y="190" width="160" height="64" rx="6"/><text x="480" y="216">3rd · job 55</text><text class="sub" x="480" y="238">next id</text></g>
+        <g class="ve-n is-new" data-s="0 3"><rect class="sh" x="270" y="262" width="300" height="56" rx="6"/><text x="420" y="286">106 done → tick at once</text><text class="sub" x="420" y="304">job 107 goes before job 1</text></g>
       </svg></div>
       <div class="ve-player">
         <ol class="ve-cap">
-          <li data-n="1/3">The dispatcher picks the top pending job, A.</li>
-          <li data-n="2/3">A needs B, and B is not done, so the dispatcher moves to B.</li>
-          <li data-n="3/3">B needs C. C needs nothing, so C is the job to admit now.</li>
+          <li data-n="1/3">A job is ready when it is pending, due, and every job it needs is done. Job 2 needs job 1, so it waits.</li>
+          <li data-n="2/3">All three are priority 0. Job 106's dependency is done, so it goes first; then the lowest id, job 1, then job 55.</li>
+          <li data-n="3/3">When job 106 ends Done, its executor runs one tick at once. Job 107 is ready and goes before job 1, if resources allow.</li>
         </ol>
         <button data-go="-1" aria-label="Previous step">‹</button><button data-play>Play</button><input type="range" aria-label="Step"><button data-go="1" aria-label="Next step">›</button>
       </div>
-      <figcaption><span class="fig-n"></span>The dependencies of the most important job run first, so one priority field decides which story goes first.</figcaption>
+      <figcaption><span class="fig-n"></span>A started chain runs to its end before a new one starts, so one story finishes before the next.</figcaption>
     </figure>
     <div class="ve-table"><table>
-      <thead><tr><th>Case in the walk</th><th>Rule</th></tr></thead>
+      <thead><tr><th>Case</th><th>Rule</th></tr></thead>
       <tbody>
-        <tr><td>A job needs several jobs</td><td>Walk to the first one that is not done. A job is ready only when all of them are done</td></tr>
-        <tr><td>The end of the chain is running, or waiting for a retry</td><td>Nothing in this chain can start; go to the next pending job by priority</td></tr>
-        <tr><td>A job in the chain failed for good</td><td>The top job gets a blocked reason, "waiting on job 42 (failed)"; go to the next pending job</td></tr>
-        <tr><td>A cycle: A needs B, B needs A</td><td>A visited set stops the walk; blocked reason "dependency cycle"</td></tr>
+        <tr><td>Order of ready jobs</td><td>1. highest priority · 2. depends_on done before no depends_on · 3. lowest id</td></tr>
+        <tr><td>Priority of a dependency</td><td>A job takes the highest priority of the pending jobs that wait on it, so a high priority on the last job of a chain pulls the whole chain forward</td></tr>
+        <tr><td>A job is done</td><td>Its executor runs one tick at once, so jobs that needed it start if resources allow; else the next cron tick starts them</td></tr>
+        <tr><td>A dependency is pending or running</td><td>The job waits with no reason of its own; <code>tellio jobs list</code> shows needs=</td></tr>
+        <tr><td>A job in the chain failed for good</td><td>Blocked reason "waiting on job 42 (failed)" until <code>tellio jobs retry 42</code></td></tr>
+        <tr><td>A missing job, or a cycle</td><td>Blocked reason "depends on job 77, which does not exist", or "dependency cycle"</td></tr>
       </tbody>
     </table></div>
-    <p>Within one story, upload N+1 needs upload N, so videos go up in chapter order. A new book goes first by giving its top job a higher priority.</p>
+    <p>Within one story, upload N+1 needs upload N, so videos go up in chapter order. A new book goes first by giving its jobs a higher priority.</p>
   </section>
 
   <section id="admit">
@@ -360,9 +364,9 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
             "Cooldown": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/store.py:150" },
             "error": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/executor.py:30" },
             "died": { when: s => s.status === "running", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/dispatcher.py:27" },
-            "spawn failed": { when: s => s.status === "running", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/dispatcher.py:78" },
+            "spawn failed": { when: s => s.status === "running", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/dispatcher.py:75" },
             "Fatal": { when: s => s.status === "running", then: s => ({ ...s, status: "failed" }), at: "src/tellio/kernel/store.py:152" },
-            "time passes": { when: s => s.status === "waiting", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/walk.py:30" },
+            "time passes": { when: s => s.status === "waiting", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/walk.py:65" },
             "retry": { when: s => s.status === "failed" || s.status === "waiting", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/store.py:166" },
             "resolve": { when: s => s.status === "failed", then: s => ({ ...s, status: "pending" }), at: "src/tellio/cli.py:120" },
           }
@@ -374,7 +378,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     <div class="ve-table"><table>
       <thead><tr><th>Arrow</th><th>Who</th><th>What changes besides status</th></tr></thead>
       <tbody>
-        <tr><td>claim</td><td>dispatcher tick, after the dependency walk and admission</td><td>attempts + 1, blocked_reason cleared</td></tr>
+        <tr><td>claim</td><td>dispatcher tick, in ready order, after admission</td><td>attempts + 1, blocked_reason cleared</td></tr>
         <tr><td>Retry · Cooldown · error</td><td>executor</td><td>run_after = now + retry_after_min (upload 120 min, others 30), or + 2 h for Cooldown; a cooldown makes every job of that kind wait</td></tr>
         <tr><td>died · spawn failed</td><td>next tick: the job lock is free, or the executor never started</td><td>run_after = 0, so it can start again at once</td></tr>
         <tr><td>Fatal</td><td>executor: bad payload, uncertain upload, rendered files missing</td><td>last_error = fatal: reason</td></tr>
@@ -394,7 +398,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
         <tr><td><code>payload</code></td><td>JSON input for the handler, e.g. <code>{"story": "quan-sach", "chapters": [701, 751]}</code>.</td></tr>
         <tr><td><code>status</code></td><td><code>pending</code> · <code>running</code> · <code>done</code> · <code>failed</code>. The same four for every kind.</td></tr>
         <tr><td><code>priority, run_after</code></td><td>Order, and the earliest start after a retry.</td></tr>
-        <tr><td><code>depends_on</code></td><td>A list of job ids that must be done first: an upload waits for its render, and upload N+1 waits for upload N. The dispatcher walks it (see Order).</td></tr>
+        <tr><td><code>depends_on</code></td><td>A list of job ids that must be done first: an upload waits for its render, and upload N+1 waits for upload N. A job is ready only when all are done (see Order).</td></tr>
         <tr><td><code>attempts</code></td><td>Counts tries, for the log. No limit in this phase.</td></tr>
         <tr><td><code>pid, started_at</code></td><td>The executor process, for logs. A new pid on every run. Liveness uses the job lock, not the pid.</td></tr>
         <tr><td><code>checkpoint</code></td><td>JSON the handler saves after each step, so a rerun continues without repeating work: upload session, video id, captions done, …</td></tr>
@@ -553,7 +557,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
         <g class="ve-n"><rect class="sh" x="800" y="22" width="140" height="44" rx="6"/><text x="870" y="49">YoutubeUpload</text></g>
         <path data-s="0 1" class="ve-e" d="M70 100H230"/><text class="ve-el" x="150" y="92">tellio dispatch</text>
         <path data-s="0 1" class="ve-e" d="M230 134H390"/><text class="ve-el" x="310" y="126">recover()</text>
-        <path data-s="0 2" class="ve-e" d="M230 168H550"/><text class="ve-el" x="390" y="160">candidates(): 3 → 2 → 1</text>
+        <path data-s="0 2" class="ve-e" d="M230 168H550"/><text class="ve-el" x="390" y="160">candidates(): ready, in order</text>
         <path data-s="0 2" class="ve-e" d="M230 196H262V222H230"/><text class="ve-el" x="270" y="214" text-anchor="start">admit()</text>
         <path data-s="0 3" class="ve-e" d="M230 256H390"/><text class="ve-el" x="310" y="248">try_lock(1)</text>
         <path data-s="0 3" class="ve-e" d="M230 290H550"/><text class="ve-el" x="470" y="282">claim(1)</text>
@@ -568,10 +572,10 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
       <div class="ve-player">
         <ol class="ve-cap">
           <li data-n="1/5">Cron runs <code>tellio dispatch</code>. <code>recover()</code> tries the lock of each running job; a free lock means a dead executor.</li>
-          <li data-n="2/5"><code>candidates()</code> walks from the top job to job 1. <code>admit()</code> checks the cap, the cooldown and the peaks.</li>
+          <li data-n="2/5"><code>candidates()</code> gives the ready jobs in order; job 1 is first. <code>admit()</code> checks the cap, the cooldown and the peaks.</li>
           <li data-n="3/5">The dispatcher locks job 1, claims it in SQLite, spawns the executor with the lock, and exits.</li>
           <li data-n="4/5">The executor calls <code>YoutubeUpload.run()</code>. After each step the handler saves its checkpoint.</li>
-          <li data-n="5/5">The handler returns an outcome; <code>finish()</code> stores it. The process exits and the kernel frees the lock.</li>
+          <li data-n="5/5">The handler returns an outcome; <code>finish()</code> stores it. On Done the executor runs one tick, then exits and the kernel frees the lock.</li>
         </ol>
         <button data-go="-1" aria-label="Previous step">‹</button><button data-play>Play</button><input type="range" aria-label="Step"><button data-go="1" aria-label="Next step">›</button>
       </div>
@@ -768,18 +772,15 @@ def tick(store, config, probes, state: Path) -&gt; None:
     for problem in unknown:
         print(f"probe unknown: {problem}")
     started: set[str] = set()                    # resources that already got a start this tick
-    launched: set[int] = set()                   # jobs started this tick (the walk's list is older)
     at = now()
-    for top, job in candidates(store, at):
-        if job.id in launched:
-            continue
+    for job in candidates(store, at):
         handler = HANDLERS[job.kind](config["kinds"][job.kind])
         reason = admit(handler, job, free=free, started=started,
                        running=store.count_running(job.kind),
                        cooldown_until=store.cooldown_until(job.kind), at=at)
         if reason:
-            store.block(top.id, reason if top.id == job.id else f"job {job.id}: {reason}")
-            print(f"skip job {job.id} (for {top.id}): {reason}")
+            store.block(job.id, reason)
+            print(f"wait job {job.id}: {reason}")
             continue
         fd = try_lock(lock_dir / f"{job.id}.lock")
         if fd is None or not store.claim(job.id):
@@ -788,50 +789,69 @@ def tick(store, config, probes, state: Path) -&gt; None:
             continue
         pid = spawn(job.id, fd, state.parent / "logs" / "jobs")
         store.set_pid(job.id, pid)
-        launched.add(job.id)
         started |= set(handler.peak)
-        print(f"start job {job.id} {job.kind} (walked from {top.id}) pid {pid}")</code></pre></details><details class="src"><summary><code>kernel/walk.py</code> · 42 lines · the dependency walk</summary><pre><code>import time
+        print(f"start job {job.id} {job.kind} pid {pid}")</code></pre></details><details class="src"><summary><code>kernel/walk.py</code> · 62 lines · ready jobs, in order</summary><pre><code>import time
 
 from .job import DONE, FAILED, PENDING
 
 
-def _stuck(store, top, reason):
-    store.block(top.id, reason)
-    print(f"wait job {top.id}: {reason}")
+def _note(store, job, reason):
+    """Save why a job cannot start; log it only when it changed."""
+    if store.block(job.id, reason) and reason:
+        print(f"wait job {job.id}: {reason}", flush=True)
+
+
+def _unfinished(jobs, job):
+    return [(d, jobs.get(d)) for d in job.depends_on if jobs.get(d) is None or jobs[d].status != DONE]
+
+
+def _why_stuck(jobs, job):
+    """Follow the first unfinished dependency down the chain: a reason when the chain can never
+    move (a missing or failed job, a cycle), None when it only has to wait for its turn."""
+    seen = {job.id}
+    while waiting := _unfinished(jobs, job):
+        first_id, first = waiting[0]
+        if first is None:
+            return f"depends on job {first_id}, which does not exist"
+        if first.status == FAILED:
+            return f"waiting on job {first.id} (failed)"
+        if first.id in seen:
+            return "dependency cycle"
+        seen.add(first.id)
+        job = first
+    return None
+
+
+def _priorities(jobs, pending):
+    """Each pending job's priority, raised to that of any pending job that waits on it, directly or not."""
+    rank = {j.id: j.priority for j in pending}
+    for top in sorted(pending, key=lambda j: -j.priority):
+        stack, seen = [top], set()
+        while stack:
+            for d, dep in _unfinished(jobs, stack.pop()):
+                if dep is not None and dep.status == PENDING and d not in seen:
+                    seen.add(d)
+                    rank[d] = max(rank[d], top.priority)
+                    stack.append(dep)
+    return rank
 
 
 def candidates(store, at: float):
-    """Yield (top, job): for each pending job by priority, walk depends_on to the job that
-    must run first. Chains that cannot move yet are skipped; stuck ones get a reason."""
+    """Yield the ready jobs in order. Every other pending job gets its reason, or none while it only
+    waits for a dependency to finish (`tellio jobs list` shows needs=)."""
     jobs = store.all()
-    tops = sorted((j for j in jobs.values() if j.status == PENDING),
-                  key=lambda j: (-j.priority, j.id))
-    for top in tops:
-        job, seen = top, set()
-        while True:
-            if job.id in seen:
-                _stuck(store, top, "dependency cycle")
-                break
-            seen.add(job.id)
-            waiting = [jobs.get(d) for d in job.depends_on]
-            waiting = [d for d in waiting if d is None or d.status != DONE]
-            if not waiting:                       # nothing left to wait for
-                if job.status != PENDING:
-                    break                         # running: this chain moves when it ends
-                if job.run_after &gt; at:
-                    when = time.strftime("%H:%M", time.gmtime(job.run_after))
-                    _stuck(store, top, f"job {job.id} waits until {when} UTC: {job.last_error}")
-                    break
-                yield top, job
-                break
-            first = waiting[0]
-            if first is None:
-                _stuck(store, top, "depends on a missing job")
-                break
-            if first.status == FAILED:
-                _stuck(store, top, f"waiting on job {first.id} (failed)")
-                break
-            job = first</code></pre></details><details class="src"><summary><code>kernel/admit.py</code> · 20 lines · best-effort admission</summary><pre><code>import time
+    pending = [j for j in jobs.values() if j.status == PENDING]
+    rank = _priorities(jobs, pending)
+    ready = []
+    for job in pending:
+        if _unfinished(jobs, job):
+            _note(store, job, _why_stuck(jobs, job))
+        elif job.run_after &gt; at:
+            when = time.strftime("%d %b %H:%M", time.gmtime(job.run_after))
+            _note(store, job, f"waits until {when} UTC ({job.last_error})")
+        else:
+            ready.append(job)
+    yield from sorted(ready, key=lambda j: (-rank[j.id], 0 if j.depends_on else 1, j.id))</code></pre></details><details class="src"><summary><code>kernel/admit.py</code> · 20 lines · best-effort admission</summary><pre><code>import time
 
 
 def admit(handler, job, *, free, started, running, cooldown_until, at) -&gt; str | None:
@@ -1335,7 +1355,7 @@ ok  test_admission
       <thead><tr><th>Decision</th><th>Answer</th></tr></thead>
       <tbody>
         <tr><td>When to move</td><td><span class="chip ok">now</span> convert the live upload tasks (option C)</td></tr>
-        <tr><td>Next job</td><td>walk depends_on from the top pending job</td></tr>
+        <tr><td>Next job</td><td>ready jobs by priority, then depends_on done, then lowest id; a tick right after each Done</td></tr>
         <tr><td>Executor died</td><td>job lock only; back to pending with attempts + 1; new pid next run</td></tr>
         <tr><td>Render after a NAS restart</td><td>wait for the GPU-side lock; never kill the earlier run</td></tr>
         <tr><td>Rerun</td><td>local files are redone; work sent outside (YouTube) continues, never repeats</td></tr>

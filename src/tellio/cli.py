@@ -64,7 +64,16 @@ def _exec(store, args):
     from tellio.kernel.executor import execute
     _, kinds = _kinds()
     # args.lock_fd is the job lock inherited from the dispatcher: it stays open until we exit.
-    execute(store, kinds, args.id)
+    execute(store, kinds, args.id, after_done=lambda: _tick_now(store))
+
+
+def _tick_now(store):
+    """A tick right after a job is done, logged with cron's ticks. Busy lock: cron's next tick does it."""
+    from contextlib import redirect_stdout
+    paths.DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with open(paths.DISPATCH_LOG, "a", encoding="utf-8") as log, redirect_stdout(log):
+        print("after a job is done:", flush=True)
+        _dispatch(store)
 
 
 def _jobs(store, args):

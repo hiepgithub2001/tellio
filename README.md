@@ -57,15 +57,22 @@ other are added together, each with its `depends_on`.
    executor (a crash, `kill -9` or a NAS restart). It goes back to `pending` and runs again.
 3. Read the probes once (`gpu_ssh`, `cpu`, `disk:/mnt/ssd`). A probe that fails means
    unknown, and unknown means wait.
-4. For each pending job, by priority then id, walk `depends_on` to the first job not
-   done. A failed, missing or cyclic dependency, or one waiting for its retry time,
-   is recorded as the job's `blocked_reason` (shown by `jobs list`).
+4. List the ready jobs: `pending`, due, and every job in `depends_on` done. Try them in
+   this order: highest priority (a job takes the highest priority of the pending jobs
+   waiting on it); then jobs whose `depends_on` is done before jobs with none, so a
+   started chain goes on before a new one; then the lowest id. A failed, missing or
+   cyclic dependency, or a retry time not reached yet, is recorded as the job's
+   `blocked_reason` (shown by `jobs list`).
 5. Admit: kind enabled, fewer running than `max_concurrent`, no kind cooldown, every
    resource in the kind's `peak` known and free enough, one start per resource per
    tick, and the kind's own check (GPU kinds: no earlier run still holds its GPU lock).
    Nothing is reserved.
 6. Take the job lock, claim the job in SQLite (`pending → running`, attempts + 1) and
    start the executor, which inherits the lock and holds it until it exits.
+
+Cron runs a tick every 10 minutes. When a job ends `Done`, its executor also runs one
+tick at once, so the jobs that needed it start without waiting for cron if resources
+allow. Both write to `logs/dispatch.log`.
 
 A handler ends with `Done`, `Retry` (after `retry_after_min`), `Cooldown` (the whole
 kind waits; `youtube_upload` after a quota 403, for `cooldown_after_quota_h`) or
@@ -188,7 +195,7 @@ than one kind uses, and adapters for everything outside Tellio.
 
 | Package | Responsibility |
 | --- | --- |
-| `kernel/` | job store, dependency walk, admission, locks, dispatcher and executor; knows no kind |
+| `kernel/` | job store, ready-job order, admission, locks, dispatcher and executor; knows no kind |
 | `kinds/<kind>/` | one folder per job kind: `handler.py` (registered by name) and all the code only that kind uses |
 | `shared/` | code more than one kind uses: clean, split, voice, join, package, render, chapter videos, subtitles |
 | `adapters/` | everything outside Tellio: config and story files, the GPU PC over SSH and Wake-on-LAN, ffmpeg, yt-dlp, the web, the YouTube upload API, Jellyfin, child processes |
