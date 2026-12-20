@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 
 from tellio.text.clean import FOOTNOTE_REFERENCE, FOOTNOTE_SECTION, clean_text
 from tellio.core.config import load_config
-from tellio.core.storage import save_json, story_dir
+from tellio.adapters.storage import save_json, story_dir
 from tellio.text.split import make_blocks
 
 

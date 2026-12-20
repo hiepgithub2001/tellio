@@ -23,7 +23,7 @@ import numpy as np
 
 from tellio.core.config import load_config
 
-from tellio.core.storage import load_json
+from tellio.adapters.storage import load_json
 from tellio.dubbing.place import ffmpeg_exe
 
 RATE = 48000
@@ -164,7 +164,7 @@ def scene_video(video, track, origin, length, out_path):
 
 if __name__ == "__main__":
     import sys
-    from tellio.core.storage import film_dir
+    from tellio.adapters.storage import film_dir
     folder = film_dir(sys.argv[1])
     info = load_json(folder / "film.json")
     print(audio_tracks(info["video"]))

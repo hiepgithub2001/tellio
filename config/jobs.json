@@ -1,0 +1,11 @@
+{
+  "_comment": "Read by `tellio dispatch` every 10 minutes. peak = estimated free amount a job needs to start (GB; first estimates until measured). Nothing is reserved.",
+  "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd"],
+  "fetch_truyenfull":  { "max_concurrent": 1, "retry_after_min": 30 },
+  "fetch_youtube":     { "max_concurrent": 1, "retry_after_min": 30, "peak": { "disk_gb": 1 } },
+  "whisper_subtitles": { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "gpu_ram_gb": 4 },
+                         "python": "~/whisper-venv/bin/python", "path": "~/whisper-venv/bin", "batch": 8 },
+  "audiobook_render":  { "max_concurrent": 3, "retry_after_min": 30, "peak": { "vram_gb": 4, "gpu_ram_gb": 3, "disk_gb": 5 } },
+  "youtube_upload":    { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 },
+  "film_dubbing":      { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "disk_gb": 10 } }
+}

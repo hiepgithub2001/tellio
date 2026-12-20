@@ -1,4 +1,4 @@
-"""Execute audiobook renders on the configured GPU worker."""
+"""The GPU PC: run work there over SSH under a lock, probe its free memory, check its locks."""
 
 import hashlib
 import os
@@ -13,12 +13,14 @@ SSH_OPTIONS = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
 RENDER_LOCK = "/tmp/tellio-render.lock"
 
 
-def available():
+def available(connect_timeout=15):
+    """The GPU PC answers SSH (always True when gpu.json names no host)."""
     gpu = load_config("gpu.json")
     if not gpu.get("ssh"):
         return True
     try:
-        return subprocess.run([*SSH_OPTIONS, gpu["ssh"], "true"], timeout=20,
+        return subprocess.run([*SSH_OPTIONS, "-o", f"ConnectTimeout={connect_timeout}", gpu["ssh"], "true"],
+                              timeout=connect_timeout + 5,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -88,3 +90,51 @@ def render(story, chapters, concurrent=False):
 
 def render_task(story, chapters):
     render(story, chapters, concurrent=True)
+
+
+def job_lock(kind, job_id):
+    """The lock a GPU job holds on the GPU PC while it runs; free means no earlier run is alive."""
+    return f"/tmp/tellio-{kind}-{job_id}.lock"
+
+
+def _remote(command):
+    """argv that runs a shell command on the GPU PC, or here when gpu.json names no ssh host."""
+    gpu = load_config("gpu.json")
+    if gpu.get("ssh"):
+        return [*SSH_OPTIONS, gpu["ssh"], command]
+    return ["sh", "-c", command]
+
+
+def _python(path):
+    return '"$HOME"/' + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+
+
+def run_module(module, args, lock, python=None, path=None, check=True):
+    """Run `python -u -m module args` in the project's src folder on the GPU PC, holding `lock`.
+    The lock is taken without waiting: a second run of the same job fails at once.
+    `path` is put in front of PATH (whisper's venv brings its own ffmpeg and yt-dlp)."""
+    gpu = load_config("gpu.json")
+    root = gpu.get("root") or str(ROOT)
+    prefix = f"PATH={_python(path)}:\"$PATH\" " if path else ""
+    command = (f"cd {shlex.quote(root + '/src')} && {prefix}flock -n {shlex.quote(lock)} "
+               f"{_python(python or gpu.get('python') or sys.executable)} -u -m {shlex.join([module, *map(str, args)])}")
+    return subprocess.run(_remote(command), check=check).returncode
+
+
+def lock_free(lock):
+    """True when nothing on the GPU PC holds `lock`; False when held or unreachable."""
+    try:
+        return subprocess.run(_remote(f"flock -n {shlex.quote(lock)} true"), timeout=20,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def run_python(code, args, lock=None):
+    """Run `python -c code args` in the project's src folder on the GPU PC, holding `lock` if given."""
+    gpu = load_config("gpu.json")
+    root = gpu.get("root") or str(ROOT)
+    held = f"flock -n {shlex.quote(lock)} " if lock else ""
+    command = (f"cd {shlex.quote(root + '/src')} && {held}"
+               f"{_python(gpu.get('python') or sys.executable)} -c {shlex.quote(code)} {shlex.join(map(str, args))}")
+    subprocess.run(_remote(command), check=True)

@@ -3,8 +3,8 @@
 import re
 import subprocess
 
-from tellio.core.storage import chapter_dir, story_dir
-from tellio.media.ffmpeg import FFMPEG, ffmpeg, part
+from tellio.adapters.storage import chapter_dir, story_dir
+from tellio.adapters.ffmpeg import FFMPEG, ffmpeg, part
 from tellio.media.subtitles import shift_srt
 
 
@@ -19,6 +19,12 @@ def mp4_path(slug, n):
 
 def srt_path(slug, n):
     return mp4_path(slug, n).with_suffix(".srt")
+
+
+def ready(slug, numbers):
+    """Every chapter has a non-empty video and subtitle."""
+    return all(path.is_file() and path.stat().st_size > 0
+               for n in numbers for path in (mp4_path(slug, n), srt_path(slug, n)))
 
 
 def mp4_seconds(path):

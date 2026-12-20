@@ -21,5 +21,7 @@ jobs:
         run: python tests/test_text.py
       - name: Film voice-over tests
         run: python tests/test_dub.py
-      - name: Queue and worker tests
-        run: python tests/test_queue.py
+      - name: Job kernel tests
+        run: python tests/test_kernel.py
+      - name: Job kind, planning and migration tests
+        run: python tests/test_kinds.py

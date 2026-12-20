@@ -16,7 +16,7 @@ Usage:  python src/srt_to_script.py <film>      (after dub.py has written film.j
 import re
 import sys
 
-from tellio.core.storage import film_dir, load_json, save_json
+from tellio.adapters.storage import film_dir, load_json, save_json
 
 TIME = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)")
 TAGS = re.compile(r"<[^>]*>|\{[^}]*\}")

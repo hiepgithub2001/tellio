@@ -17,16 +17,17 @@ Work files go to films/<film>/. The film's own files are never changed.
 """
 
 import argparse
+import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 from tellio.dubbing import mix
 from tellio.dubbing import place
 from tellio.dubbing import srt_to_script
-from tellio.core.storage import film_dir, load_json, save_json
-from tellio.core.config import ROOT, load_config
+from tellio.adapters import gpu
+from tellio.adapters.storage import film_dir, load_json, save_json
+from tellio.core.config import load_config
 
 MOVIES = Path("/mnt/hdd/film-data/media/movies")
 VIDEO = (".mkv", ".mp4", ".avi", ".m4v", ".mov")
@@ -91,20 +92,13 @@ def prepare(film_name, audio=None, srt=None):
 
 def voice_on_gpu(name):
     """Voice the lines of films/<name>/script.json where the TTS model is."""
-    gpu = load_config("gpu.json")
-    code = ("import sys; from pathlib import Path; from tellio.core.storage import film_dir; from tellio.core.config import load_config; "
+    code = ("import sys; from pathlib import Path; from tellio.adapters.storage import film_dir; from tellio.core.config import load_config; "
             "from tellio.rendering.voice import load_tts, check_voice, voice_folder; "
             "cfg = load_config('voice.json'); v = load_config('dub.json')['voice']; "
             "tts = load_tts(); check_voice(tts, v); "
             "voice_folder(tts, film_dir(sys.argv[1]), v, cfg)")
-    if gpu.get("ssh"):
-        import shlex
-        cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
-               "-o", "ServerAliveCountMax=4", gpu["ssh"],
-               f"cd {gpu['root']}/src && {gpu['python']} -c {shlex.quote(code)} {shlex.quote(name)}"]
-    else:
-        cmd = [sys.executable, "-c", code, name]
-    subprocess.run(cmd, check=True, cwd=ROOT / "src")
+    # A film_dubbing job sets TELLIO_GPU_LOCK: the lock it holds on the GPU PC while voicing.
+    gpu.run_python(code, [name], lock=os.environ.get("TELLIO_GPU_LOCK"))
 
 
 def jellyfin_rescan():

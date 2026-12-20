@@ -19,7 +19,7 @@ import unicodedata
 
 from tellio.text import SCENE_MARK
 
-from tellio.core.storage import chapter_dir, parse_chapters, set_status
+from tellio.adapters.storage import chapter_dir, parse_chapters, set_status
 
 from tellio.core.arguments import chapter_parser
 

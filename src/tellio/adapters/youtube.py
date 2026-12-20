@@ -2,11 +2,12 @@
 
 import os
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
 from tellio.core.config import CONFIG, ROOT
-from tellio.core.storage import load_json, save_json
+from tellio.adapters.storage import load_json, save_json
 
 SECRETS = ROOT / "secrets"
 CLIENT = SECRETS / "youtube_client.json"
@@ -14,6 +15,24 @@ TOKEN = SECRETS / "youtube_token.json"
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
           "https://www.googleapis.com/auth/youtube.force-ssl"]  # force-ssl: captions, playlists
 REDIRECT = "http://localhost:8765/"
+
+
+UPLOAD_LOCK = ROOT / "state" / "youtube-upload.lock"
+
+
+@contextmanager
+def upload_lock():
+    """One upload at a time: youtube_upload jobs and the manual upload commands share it.
+    Yields False when another upload holds it."""
+    import fcntl
+    UPLOAD_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with UPLOAD_LOCK.open("a+b") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
 
 
 class QuotaExceeded(Exception):

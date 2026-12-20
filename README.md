@@ -32,163 +32,99 @@ python3 -m venv .venv
 On Windows use `.venv\Scripts\python` and `.venv\Scripts\pip`. The first voice run
 downloads the model from Hugging Face. ffmpeg comes with `imageio-ffmpeg`.
 
-## NAS services and video queue
+## NAS job dispatcher
 
-The NAS schedules two independent services through the user's crontab. Each
-invocation consumes at most one video task. The old two-hour Quan Khí uploader
-has been disabled.
+One cron line runs `tellio dispatch` every 10 minutes. Each tick starts every job
+that fits now, then exits; it never waits for work. Each job runs in its own
+detached process (`tellio exec <id>`), logged to `logs/jobs/<id>.log`.
+A person adds every job. No job ever creates another job: jobs that depend on each
+other are added together, each with its `depends_on`.
 
-| Service | Schedule | Execution | Log |
-| --- | --- | --- | --- |
-| Render worker | Every 10 minutes | NAS scheduler, GPU PC (RTX 4080 SUPER) for rendering | `logs/render-worker.log` |
-| Upload worker | Every 10 minutes | NAS, YouTube Data API | `logs/upload-worker.log` |
+| Kind | What it does | Runs on |
+| --- | --- | --- |
+| `fetch_truyenfull` | downloads new chapters of a story | NAS |
+| `fetch_youtube` | a YouTube playlist or video of a reading becomes a story | NAS |
+| `whisper_subtitles` | transcribes playlist videos without Vietnamese subtitles | GPU PC |
+| `audiobook_render` | clean → split → voice → join → package for one chapter group | GPU PC + NAS |
+| `youtube_upload` | joins the group's videos, uploads, then subtitles, thumbnail, playlist | NAS + YouTube |
+| `film_dubbing` | a Vietnamese voice-over track for a film in Jellyfin | GPU PC + NAS |
 
-The render scheduler can start up to three concurrent video groups when GPU
-resources are available. The uploader runs independently, one video at a time.
-The GPU PC reads the story files and writes chapter videos to the NAS over NFS.
-The database and task claims remain on the NAS.
+### One tick
 
-### Worker configuration
+1. Take `state/dispatch.lock`; a second tick at the same time exits.
+2. Recover: a `running` job whose lock (`state/jobs/<id>.lock`) can be taken has no
+   executor (a crash, `kill -9` or a NAS restart). It goes back to `pending` and runs again.
+3. Read the probes once (`gpu_ssh`, `cpu`, `disk:/mnt/ssd`). A probe that fails means
+   unknown, and unknown means wait.
+4. For each pending job, by priority then id, walk `depends_on` to the first job not
+   done. A failed, missing or cyclic dependency, or one waiting for its retry time,
+   is recorded as the job's `blocked_reason` (shown by `jobs list`).
+5. Admit: kind enabled, fewer running than `max_concurrent`, no kind cooldown, every
+   resource in the kind's `peak` known and free enough, one start per resource per
+   tick, and the kind's own check (GPU kinds: no earlier run still holds its GPU lock).
+   Nothing is reserved.
+6. Take the job lock, claim the job in SQLite (`pending → running`, attempts + 1) and
+   start the executor, which inherits the lock and holds it until it exits.
 
-Edit `config/workers.json` on the NAS. Each cron invocation reads these settings.
+A handler ends with `Done`, `Retry` (after `retry_after_min`), `Cooldown` (the whole
+kind waits; `youtube_upload` after a quota 403, for `cooldown_after_quota_h`) or
+`Fatal` (waits for `tellio jobs retry`). An unexpected error is a `Retry`. Work is
+saved in the job's checkpoint after each step, so a rerun continues: a render keeps
+finished voice clips; an upload resumes its session or, once the video exists, adds
+only the missing subtitles, thumbnail and playlist. A group whose rendered files are
+missing and that has no video fails: add an `audiobook_render` job, then retry.
+`youtube_upload` jobs and the manual `upload`/`publish` commands share one upload lock.
+
+### Configuration
+
+`config/jobs.json`: the probes, then one entry per kind. `peak` is the estimated free
+amount a job needs to start (GB), first estimates until measured.
 
 ```json
-{
-  "render": {
-    "enabled": true,
-    "max_concurrent": 3,
-    "min_free_vram_gb": 4,
-    "min_available_ram_gb": 4
-  },
-  "upload": {
-    "enabled": true,
-    "max_concurrent": 1
-  }
-}
+"audiobook_render": { "max_concurrent": 3, "retry_after_min": 30, "peak": { "vram_gb": 4, "gpu_ram_gb": 3, "disk_gb": 5 } },
+"youtube_upload":   { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 }
 ```
 
-The render scheduler starts at most one task per invocation when there is an
-available slot, at least 4 GiB of free VRAM and 4 GiB of available system RAM on
-the GPU PC. Setting `enabled` to `false` pauses new tasks for that worker;
-already running tasks finish normally.
-
-The scheduler holds a short admission lock while checking resources and claiming
-a task. SQLite uses `BEGIN IMMEDIATE` to count active render tasks and select
-and update one eligible task in one transaction. A separate process lock for
-that task is held until rendering finishes. YouTube uploads use their own
-exclusive worker lock, and changes to a story's `book.json` use its file lock.
-Task locks on the GPU PC also protect against duplicate rendering if an SSH
-session or NAS process is interrupted.
+Set `"enabled": false` in a kind to stop new starts; running jobs finish.
 
 ### Schedule
 
-These are the active crontab entries on the NAS:
-
 ```cron
-*/10 * * * * cd /mnt/ssd/tellio && PYTHONPATH=src .venv/bin/python -u -m tellio worker upload --once >> logs/upload-worker.log 2>&1 # tellio-upload-worker
-*/10 * * * * cd /mnt/ssd/tellio && PYTHONPATH=src .venv/bin/python -u -m tellio worker render --once >> logs/render-worker.log 2>&1 # tellio-render-worker
+*/10 * * * * cd /mnt/ssd/tellio && PYTHONPATH=src .venv/bin/python -u -m tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
 ```
 
-### Queue storage and lifecycle
+### Add and follow jobs
 
-SQLite is stored locally on the NAS at `/mnt/ssd/tellio/state/tasks.sqlite3`
-(gitignored). Each row represents one video and its ordered chapter numbers,
-with a priority, status, retry count, next retry time, YouTube video ID,
-duration, error and resumable upload information.
-
-| Status | Meaning |
-| --- | --- |
-| `PENDING` | Waiting for rendering |
-| `RENDERING` | Generating the chapter videos and Vietnamese subtitles |
-| `RENDER_FAILED` | Rendering failed and will be retried after 30 minutes |
-| `RENDERED` | All chapter videos and subtitles are ready for upload |
-| `UPLOADING` | Merging and uploading the video |
-| `UPLOAD_FAILED` | Video upload failed and is eligible for retry at `next_retry_at` |
-| `VIDEO_UPLOADED` | YouTube video ID saved durably |
-| `UPLOADING_METADATA` | Completing subtitles, thumbnail and playlist membership |
-| `METADATA_FAILED` | Metadata will be retried using the existing video ID |
-| `UPLOADED` | Video and required metadata complete |
-| `UPLOAD_REVIEW` | Upload outcome is uncertain and needs manual verification |
-
-### Retry and ordering
-
-- The render worker skips an unavailable GPU and checks again on the next cron
-  tick. It reuses completed chapter files and retries eligible failed renders
-  before pending tasks.
-- The upload worker processes an eligible upload or metadata failure first,
-  then an existing video with incomplete metadata, then a rendered video.
-  Uploading is gated until the current time reaches the maximum
-  `next_retry_at` among all upload and metadata failures.
-- Ordinary upload and metadata failures wait two hours. API quota exhaustion
-  waits until the next midnight in America/Los_Angeles. Rendering can continue
-  while uploads wait. YouTube channel upload limits use the two-hour retry.
-- Higher priorities are processed first among otherwise eligible tasks. A
-  story's videos are uploaded in chapter order, including metadata completion.
-- After a NAS restart, workers recover interrupted tasks from SQLite. Rendering
-  recovers a task only when its NAS and GPU PC task locks are free. An
-  interrupted resumable upload queries YouTube for its offset. If an expired
-  session leaves the outcome uncertain, the task enters `UPLOAD_REVIEW`.
-
-### Enqueue a story
-
-Prepare the story's `cover.jpg` and create its dedicated playlist (steps 2 and 4
-below) before enqueuing. The default narrator is `cdwhy`.
+Prepare the story's `cover.jpg` and dedicated playlist (steps 2 and 4 below) first.
 
 ```bash
 cd /mnt/ssd/tellio
 export PYTHONPATH=src
-.venv/bin/python -m tellio queue enqueue quan-sach --group 50 --dry-run
-.venv/bin/python -m tellio queue enqueue quan-sach --group 50
-.venv/bin/python -m tellio queue status
-.venv/bin/python -m tellio queue list --story quan-sach
+# a story's chapter groups: an audiobook_render job (if not rendered) and a youtube_upload job each;
+# each upload waits for the story's previous upload. Adding the same groups again adds nothing.
+.venv/bin/python -m tellio jobs plan quan-sach --group 50 --dry-run
+.venv/bin/python -m tellio jobs plan quan-sach --group 50 [--chapters 1-500] [--priority 5]
+# any other job
+.venv/bin/python -m tellio jobs add fetch_truyenfull --payload '{"url": "https://truyenfull.vision/quan-sach/", "slug": "quan-sach", "all": true}'
+.venv/bin/python -m tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}'
+.venv/bin/python -m tellio jobs add whisper_subtitles --payload '{"slug": "x", "url": "<playlist url>"}' --depends-on 12
+.venv/bin/python -m tellio jobs add film_dubbing --payload '{"film": "Heat", "audio": 2}'
+.venv/bin/python -m tellio jobs status
+.venv/bin/python -m tellio jobs list --status pending     # with why each one waits
+tail -f logs/dispatch.log logs/jobs/<id>.log
+.venv/bin/python -m tellio jobs retry 42                  # a failed job, or one waiting for its retry time
 ```
 
-The queue groups the chapter numbers actually present on disk, including stories
-with gaps. `--chapters` limits the selected chapters, and `--priority` gives a
-story higher scheduling priority. Re-enqueuing the same groups is safe. The
-queue preserves existing video IDs and rejects overlapping groups.
-
-Initial batches enqueued on 2026-12-19:
-
-| Story | Chapters | Max chapters/video | Video tasks |
-| --- | ---: | ---: | ---: |
-| Quan Khí (backlog, chapters 721–1730) | 1,010 | 80 | 13 |
-| Quan Sách | 1,315 | 50 | 27 |
-| Quan Thương | 449 | 50 | 9 |
-| Lộng Triều | 2,016 | 50 | 41 |
-| Quan Lộ Thương Đồ | 1,423 | 50 | 29 |
-| **Total** | **6,213** | | **119** |
-
-### Operate the services
+After checking YouTube, settle a failed upload whose outcome was uncertain:
 
 ```bash
-cd /mnt/ssd/tellio
-systemctl is-active cron
-crontab -l
-tail -f logs/render-worker.log
-tail -f logs/upload-worker.log
-PYTHONPATH=src .venv/bin/python -m tellio queue status
-PYTHONPATH=src .venv/bin/python -m tellio queue list --status METADATA_FAILED
-# Optional immediate invocation, using the same locks as cron
-PYTHONPATH=src .venv/bin/python -m tellio worker render --once
-PYTHONPATH=src .venv/bin/python -m tellio worker upload --once
+.venv/bin/python -m tellio jobs resolve 42 --youtube-id EXISTING_ID   # the video exists: finish its metadata
+.venv/bin/python -m tellio jobs resolve 42 --retry-upload             # no video was published: upload again
 ```
 
-Workers use the saved YouTube OAuth token without prompting. If authentication
-needs attention, sign in manually with `src/upload.py --login` for a story.
-
-After checking YouTube, resolve an uncertain upload with its existing video
-ID, or explicitly confirm that no video was published:
-
-```bash
-PYTHONPATH=src .venv/bin/python -m tellio queue resolve 42 --youtube-id EXISTING_ID
-PYTHONPATH=src .venv/bin/python -m tellio queue resolve 42 --retry-upload
-PYTHONPATH=src .venv/bin/python -m tellio queue retry 42
-```
-
-The uploader retains the merged video while a resumable upload is in progress.
-Once the YouTube ID is saved, temporary merged media can be removed and the
-original chapter MP4s and SRTs remain available for metadata retries.
+Jobs live in `state/jobs.sqlite3` (gitignored, readable only by its owner: it holds
+upload session links). The old queue `state/tasks.sqlite3` was copied once with
+`tellio jobs migrate` and is kept unchanged as a backup.
 
 ### Source layout
 
@@ -201,7 +137,9 @@ compatibility entry points.
 | `text/` | Text cleaning and script splitting |
 | `rendering/` | TTS, joining audio and packaging chapters |
 | `publishing/` | YouTube uploads and metadata |
-| `jobs/` | SQLite repository, task planning and the two workers |
+| `kernel/` | job store, dependency walk, admission, locks, dispatcher and executor; knows no kind |
+| `kinds/` | one folder per job kind: a `Handler` registered by name |
+| `adapters/` | storage files, the GPU PC over SSH, ffmpeg, YouTube |
 | `infrastructure/` | Remote GPU execution and Wake-on-LAN |
 | `media/` | FFmpeg, subtitles and chapter video merging |
 | `core/` | Configuration, shared files and process locks |
@@ -223,7 +161,7 @@ Every step skips finished work (tracked per chapter in `book.json`), so any comm
 can simply be run again after a crash, a dropped connection or a full quota.
 
 For long stories, fetch the chapters, prepare the thumbnail and dedicated playlist,
-then enqueue the story. The NAS services above render and upload the groups automatically.
+then add its jobs with `tellio jobs plan`. The NAS dispatcher above renders and uploads them.
 For manual processing, steps 3 and 5 can be run individually or combined through
 `src/txt_to_youtube.py`.
 
@@ -402,18 +340,18 @@ cd /mnt/ssd/tellio/src
 ../.venv/bin/python upload.py quan-khi --chapters 4-23             # one video
 ```
 
-For unattended publishing, use the NAS queue described above. The upload command
+For unattended publishing, use the NAS dispatcher described above. The upload command
 merges the selected chapters into one video titled like "Quan Khí - Chương 4-23",
 uploads Vietnamese subtitles and adds chapter markers to the description.
-The worker completes the thumbnail and dedicated playlist, and retries
-failed uploads automatically.
+A `youtube_upload` job also completes the thumbnail and dedicated playlist, and
+retries failed uploads.
 
 ### Check progress (NAS)
 
 ```bash
 cd /mnt/ssd/tellio
-PYTHONPATH=src .venv/bin/python -m tellio queue status
-PYTHONPATH=src .venv/bin/python -m tellio queue list --story quan-khi
+PYTHONPATH=src .venv/bin/python -m tellio jobs status --story quan-khi
+PYTHONPATH=src .venv/bin/python -m tellio jobs list --story quan-khi
 ```
 
 ### Other commands
@@ -482,14 +420,14 @@ One-time setup (about 10 minutes):
 
 - Each video id is saved in `book.json` (`youtube_id`, status `uploaded`), so a rerun
   skips what is already up and finishes half-done chapters (subtitles, playlist).
-- **Quota and daily upload cap:** the queue handles API `quotaExceeded` by waiting
-  until the next midnight Pacific time. Channel `uploadLimitExceeded` and other
-  upload failures are retried after two hours. Render work can continue.
+- **Quota and daily upload cap:** after API `quotaExceeded` or channel `uploadLimitExceeded`,
+  every `youtube_upload` job waits two hours, then tries again. Other upload failures
+  retry after two hours. Render work continues.
 - **Several chapters per video:** the chapter MP4s are joined without re-encoding,
   their subtitles are merged, and the description lists the chapter start times.
   Videos over 15 min need a phone-verified channel. The manual commands accept
-  `--group N` to split a range into groups of N chapters. The queue uses the group
-  size supplied when the tasks are enqueued.
+  `--group N` to split a range into groups of N chapters. `tellio jobs plan` uses the
+  group size it is given.
 - **Private until audited**: Google locks videos uploaded from an unverified API project to
   private. Change them to public in YouTube Studio, or pass Google's API audit
   (free form, takes weeks) to upload as unlisted or public directly.
@@ -497,8 +435,8 @@ One-time setup (about 10 minutes):
   voice is. Custom thumbnails need a phone-verified channel (youtube.com/verify).
 
 Tests: `.venv/bin/python tests/test_text.py`, `.venv/bin/python tests/test_dub.py` and
-`.venv/bin/python tests/test_queue.py`. GitHub Actions (`.github/workflows/ci.yml`)
-runs all three and a compile check on each push. Tests do not require the TTS model.
+`.venv/bin/python tests/test_kernel.py` and `tests/test_kinds.py` (the dispatcher, every kind,
+planning and migration). GitHub Actions (`.github/workflows/ci.yml`) runs them all and a compile check on each push. Tests do not require the TTS model.
 
 ## Files
 
@@ -521,15 +459,17 @@ stories/<slug>/
 voice_test/<voice>.wav           from voice.py --voices-test (one folder for every story), text.txt = what they read
 config/
   youtube.json                   video metadata and dedicated playlist IDs by story slug
-  workers.json                   worker enable flags, render concurrency and resource thresholds
+  jobs.json                      dispatcher probes; per kind: enabled, max_concurrent, retry_after_min, peak
   gpu.json                       where txt_to_youtube.py renders: ssh user@host, folder, python
   voice.json                     narrator voice, candidates, temperature, batch size
   pauses.json                    silence after each kind of block (seconds), jitter
   abbreviations.json             words to rewrite before speaking
 src/                             compatibility commands
 src/tellio/                      pipeline, services and CLI
-state/tasks.sqlite3              local NAS video task database (gitignored)
-logs/                            render/upload worker logs (gitignored)
+state/jobs.sqlite3               the NAS job database (gitignored)
+state/jobs/<id>.lock             held by each running job's executor
+state/tasks.sqlite3              the old task queue, kept as a backup
+logs/dispatch.log, logs/jobs/    dispatcher ticks and one log per job (gitignored)
 secrets/                         YouTube OAuth client and token (gitignored)
 tests/test_text.py
 ```

@@ -14,7 +14,7 @@ import random
 import numpy as np
 import soundfile as sf
 
-from tellio.core.storage import chapter_dir, load_json, parse_chapters, save_json, set_status
+from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, save_json, set_status
 
 from tellio.core.arguments import chapter_parser
 

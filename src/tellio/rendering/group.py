@@ -5,7 +5,7 @@ import sys
 
 from tellio.core.arguments import chapter_parser
 from tellio.core.config import ROOT
-from tellio.core.storage import chapter_dir, load_json, parse_chapters
+from tellio.adapters.storage import chapter_dir, load_json, parse_chapters
 from tellio.media.video import mp4_path, srt_path
 from tellio.media.subtitles import make_srt
 

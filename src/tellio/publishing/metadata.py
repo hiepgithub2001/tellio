@@ -1,5 +1,6 @@
 """Video titles, chapter markers and target playlists."""
 
+from tellio.core.config import load_config
 from tellio.media.video import clock
 
 MIN_CHAPTER_SECONDS = 10
@@ -58,3 +59,18 @@ def has_books_and_dedicated_target(chs, cfg):
     return bool(books_id and dedicated_id and books_id != dedicated_id and any(
         books_id in ch.get("youtube_playlist_ids", []) for ch in chs
     ))
+
+
+def youtube_config(story):
+    """config/youtube.json with this story's own settings on top."""
+    cfg = load_config("youtube.json")
+    cfg.update(cfg.get("stories", {}).get(story, {}))
+    return cfg
+
+
+def metadata_complete(chapters, cfg):
+    """The video has its subtitles, thumbnail and every playlist it belongs in."""
+    return (all(c.get("youtube_id") and c.get("youtube_captions") and c.get("youtube_thumbnail")
+                for c in chapters)
+            and not pending_playlists(chapters, cfg)
+            and not has_books_and_dedicated_target(chapters, cfg))

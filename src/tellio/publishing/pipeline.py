@@ -26,8 +26,8 @@ import subprocess
 
 from tellio.publishing import uploader as upload
 from tellio.core.config import ROOT, load_config
-from tellio.core.storage import parse_chapters
-from tellio.infrastructure import gpu as gpu_worker
+from tellio.adapters.storage import parse_chapters
+from tellio.adapters import gpu as gpu_worker
 
 
 def only_story():

@@ -25,7 +25,7 @@ import sys
 import numpy as np
 import soundfile as sf
 
-from tellio.core.storage import film_dir, load_json, save_json
+from tellio.adapters.storage import film_dir, load_json, save_json
 
 from tellio.core.config import load_config
 from tellio.rendering.join import trim

@@ -27,7 +27,7 @@ import time
 
 import numpy as np
 
-from tellio.core.storage import story_dir
+from tellio.adapters.storage import story_dir
 
 
 def load_cuda_libs():

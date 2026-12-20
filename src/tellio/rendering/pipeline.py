@@ -17,7 +17,7 @@ from tellio.text import clean
 from tellio.rendering import join
 from tellio.text import split
 from tellio.core.arguments import chapter_parser
-from tellio.core.storage import parse_chapters
+from tellio.adapters.storage import parse_chapters
 
 STEPS = ["clean", "split", "voice", "join", "package"]
 

@@ -8,16 +8,15 @@ Only a machine on the same network can send it (the NAS), not one over Tailscale
 """
 import argparse
 import socket
-import subprocess
 import sys
 import time
 
+from tellio.adapters import gpu
 from tellio.core.config import load_config
 
 
-def ssh_ok(host):
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "true"],
-                          capture_output=True).returncode == 0
+def ssh_ok():
+    return gpu.available(connect_timeout=5)
 
 
 def magic_packet(mac):
@@ -34,7 +33,7 @@ def main():
     p.add_argument("--timeout", type=int, default=300, help="seconds to wait for SSH")
     args = p.parse_args()
     cfg = load_config("gpu.json")
-    if ssh_ok(cfg["ssh"]):
+    if ssh_ok():
         print("GPU PC is already on")
         return
     magic_packet(cfg["mac"])
@@ -44,7 +43,7 @@ def main():
     start = time.time()
     while time.time() - start < args.timeout:
         time.sleep(10)
-        if ssh_ok(cfg["ssh"]):
+        if ssh_ok():
             print(f"GPU PC is up after {time.time() - start:.0f} s")
             return
     sys.exit(f"GPU PC did not answer SSH within {args.timeout} s: check its BIOS wake setting, or press the power button")

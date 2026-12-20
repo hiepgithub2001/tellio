@@ -24,7 +24,7 @@ import yt_dlp
 
 from tellio.text import clean
 from tellio.text import split
-from tellio.core.storage import story_dir
+from tellio.adapters.storage import story_dir
 from tellio.ingestion.youtube_video import download_subtitles, save_cover, slugify, subtitle_text, without_loops, write_story
 
 SEPARATORS = re.compile(r"\s*(?:\||｜|\s-\s|\s–\s)\s*")

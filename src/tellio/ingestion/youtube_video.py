@@ -27,7 +27,7 @@ import unicodedata
 import urllib.request
 from pathlib import Path
 
-from tellio.core.storage import save_json, story_dir
+from tellio.adapters.storage import save_json, story_dir
 
 NUMBER_WORDS = {"một": 1, "hai": 2, "ba": 3, "bả": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7,
                 "tám": 8, "chín": 9, "ín": 9, "mười": 10}

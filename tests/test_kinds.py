@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""The six kinds, story planning, the old-queue migration and the jobs CLI.
+No network, GPU or YouTube is used: those calls are replaced."""
+
+import contextlib
+import io
+import json
+import sqlite3
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tellio import cli, migrate
+from tellio.adapters import storage, youtube
+from tellio.adapters.youtube import QuotaExceeded, UploadSession, UploadUncertain, prepare_resumable
+from tellio.kernel.context import Context
+from tellio.kernel.job import Cooldown, Done, Fatal, Retry
+from tellio.kernel.registry import HANDLERS, load_kinds
+from tellio.kernel.store import JobStore
+from tellio.kinds.youtube_upload import handler as upload_module
+from tellio.kinds.youtube_upload import plan
+from tellio.media.video import mp4_path, srt_path
+
+KINDS = ["fetch_truyenfull", "fetch_youtube", "whisper_subtitles", "audiobook_render", "youtube_upload", "film_dubbing"]
+load_kinds(KINDS)
+CFG = {"privacy": "private"}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for obj, name, value in ((storage, "ROOT", self.root), (youtube, "UPLOAD_LOCK", self.root / "upload.lock"),
+                                 (upload_module, "youtube_config", lambda story: dict(CFG)),
+                                 (plan, "youtube_config", lambda story: dict(CFG)),
+                                 (upload_module, "mp4_seconds", lambda path: 100.0)):
+            p = patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.store = JobStore(self.root / "jobs.sqlite3")
+        self.addCleanup(self.store.close)
+
+    def handler(self, kind, **cfg):
+        return HANDLERS[kind](cfg)
+
+    def job(self, kind, payload, checkpoint=None, **kw):
+        job_id, _ = self.store.add(kind, payload, checkpoint=checkpoint, **kw)
+        self.store.claim(job_id)
+        job = self.store.get(job_id)
+        return job, Context(self.store, job)
+
+    def make_story(self, story, chapters, rendered=()):
+        directory = storage.story_dir(story)
+        directory.mkdir(parents=True)
+        storage.save_json(directory / "book.json", {"title": story, "chapters": chapters})
+        for n in rendered:
+            mp4_path(story, n).parent.mkdir(parents=True, exist_ok=True)
+            mp4_path(story, n).write_bytes(b"video")
+            srt_path(story, n).write_text("subtitle", encoding="utf-8")
+
+    def book(self, story):
+        return {c["n"]: c for c in storage.load_json(storage.story_dir(story) / "book.json")["chapters"]}
+
+
+def finished(chapter_ids, video="vid"):
+    return [{"n": n, "youtube_id": video, "youtube_captions": True, "youtube_thumbnail": True} for n in chapter_ids]
+
+
+class FakeYouTube:
+    """Stands in for uploader.upload_video: records calls, can fail at a step."""
+
+    def __init__(self, fail_at=None, error=None, video="new-video"):
+        self.fail_at, self.error, self.video, self.calls = fail_at, error, video, []
+
+    def __call__(self, yt, story, book, chapters, starts, cfg, privacy, session=None, strict_metadata=False):
+        self.calls.append(SimpleNamespace(story=story, chapters=[c["n"] for c in chapters], starts=starts,
+                                          resume_uri=session.uri))
+        if self.fail_at == "before_id":
+            session.remember("https://upload.example/session-secret", 5, 7)
+            raise self.error
+        if not any(c.get("youtube_id") for c in chapters):
+            session.remember("https://upload.example/session-secret", 5, 7)
+            session.completed(self.video)
+            for c in chapters:
+                c["youtube_id"] = self.video
+        if self.fail_at == "captions":
+            raise self.error
+        for c in chapters:
+            c.update(youtube_captions=True, youtube_thumbnail=True)
+        storage.save_chapters(story, chapters)
+
+
+def quota():
+    error = QuotaExceeded()
+    error.__cause__ = RuntimeError("quotaExceeded https://upload.example/session-secret")
+    return error
+
+
+class YoutubeUploadTests(Base):
+    def run_upload(self, fake, payload=None, checkpoint=None, client=None, **cfg):
+        job, ctx = self.job("youtube_upload", payload or {"story": "s", "chapters": [1, 2]}, checkpoint)
+        h = self.handler("youtube_upload", retry_after_min=120, cooldown_after_quota_h=2, **cfg)
+        calls = []
+        with patch.object(upload_module.uploader, "upload_video", fake):
+            outcome = h.run(job, ctx, client=client or (lambda **kw: calls.append(kw) or "yt"))
+        return outcome, self.store.get(job.id), calls
+
+    def test_fresh_upload_checkpoints_each_step(self):
+        self.make_story("s", [{"n": 1}, {"n": 2}], rendered=(1, 2))
+        fake = FakeYouTube()
+        outcome, job, calls = self.run_upload(fake)
+        self.assertEqual(outcome, Done())
+        self.assertEqual(job.checkpoint, {"youtube_id": "new-video", "duration": 200.0})
+        self.assertEqual(fake.calls[0].starts, [0.0, 100.0])
+        self.assertEqual(calls, [{"interactive": False}])
+
+    def test_quota_cools_down_and_hides_session(self):
+        self.make_story("s", [{"n": 1}, {"n": 2}], rendered=(1, 2))
+        before = time.time()
+        outcome, job, _ = self.run_upload(FakeYouTube("captions", quota()))
+        self.assertIsInstance(outcome, Cooldown)
+        self.assertAlmostEqual(outcome.after - before, 7200, delta=5)
+        self.assertEqual(job.checkpoint["youtube_id"], "new-video", "the video id survives the quota stop")
+
+    def test_rerun_after_quota_adds_only_metadata(self):
+        self.make_story("s", [{"n": 1}, {"n": 2}], rendered=(1, 2))
+        self.run_upload(FakeYouTube("captions", quota()))
+        job_id = max(self.store.all())
+        self.store.finish(job_id, Cooldown(0, "q"))
+        self.store.claim(job_id)
+        job = self.store.get(job_id)
+        fake = FakeYouTube()
+        with patch.object(upload_module.uploader, "upload_video", fake):
+            outcome = self.handler("youtube_upload").run(job, Context(self.store, job), client=lambda **kw: "yt")
+        self.assertEqual(outcome, Done())
+        self.assertIsNone(fake.calls[0].resume_uri, "a video exists: no new upload session")
+        self.assertEqual(self.book("s")[1]["youtube_id"], "new-video")
+
+    def test_session_is_resumed_and_redacted_in_errors(self):
+        self.make_story("s", [{"n": 1}], rendered=(1,))
+        before = time.time()
+        outcome, job, _ = self.run_upload(FakeYouTube("before_id", RuntimeError("reset at https://upload.example/session-secret")),
+                                          {"story": "s", "chapters": [1]})
+        self.assertIsInstance(outcome, Retry)
+        self.assertAlmostEqual(outcome.after - before, 120 * 60, delta=5)
+        self.assertNotIn("session-secret", outcome.reason)
+        self.assertEqual(job.checkpoint["upload_uri"], "https://upload.example/session-secret")
+        fake = FakeYouTube()
+        self.run_upload(fake, {"story": "s", "chapters": [1]}, checkpoint=job.checkpoint)
+        self.assertEqual(fake.calls[0].resume_uri, "https://upload.example/session-secret")
+
+    def test_uncertain_upload_is_fatal(self):
+        self.make_story("s", [{"n": 1}], rendered=(1,))
+        outcome, _, _ = self.run_upload(FakeYouTube("before_id", UploadUncertain("session expired")),
+                                        {"story": "s", "chapters": [1]})
+        self.assertIsInstance(outcome, Fatal)
+        self.assertIn("jobs resolve", outcome.reason)
+
+    def test_missing_render_without_video_is_fatal(self):
+        self.make_story("s", [{"n": 1}, {"n": 2}], rendered=(1,))
+        fake = FakeYouTube()
+        outcome, _, calls = self.run_upload(fake)
+        self.assertIsInstance(outcome, Fatal)
+        self.assertIn("audiobook_render", outcome.reason)
+        self.assertEqual((fake.calls, calls), ([], []))
+
+    def test_missing_render_with_open_session_is_fatal_uncertain(self):
+        self.make_story("s", [{"n": 1}], rendered=())
+        outcome, _, _ = self.run_upload(FakeYouTube(), {"story": "s", "chapters": [1]},
+                                        checkpoint={"upload_uri": "https://upload.example/x", "upload_size": 1, "upload_mtime_ns": 1})
+        self.assertIsInstance(outcome, Fatal)
+        self.assertIn("resumable", outcome.reason)
+
+    def test_finished_video_is_done_without_youtube(self):
+        self.make_story("s", finished([1, 2]))
+        outcome, _, calls = self.run_upload(FakeYouTube(), client=lambda **kw: self.fail("called YouTube"))
+        self.assertEqual(outcome, Done())
+        self.assertEqual(self.book("s")[1]["status"], "uploaded")
+
+    def test_saved_video_id_reaches_book_after_crash(self):
+        self.make_story("s", [{"n": 1}], rendered=(1,))
+        fake = FakeYouTube()
+        outcome, _, _ = self.run_upload(fake, {"story": "s", "chapters": [1]}, checkpoint={"youtube_id": "known"})
+        self.assertEqual(outcome, Done())
+        self.assertEqual(self.book("s")[1]["youtube_id"], "known")
+        self.assertIsNone(fake.calls[0].resume_uri)
+
+    def test_mixed_videos_are_fatal(self):
+        self.make_story("s", [{"n": 1, "youtube_id": "a"}, {"n": 2, "youtube_id": "b"}])
+        outcome, _, _ = self.run_upload(FakeYouTube())
+        self.assertIsInstance(outcome, Fatal)
+        self.make_story("t", [{"n": 1, "youtube_id": "a"}, {"n": 2}], rendered=(1, 2))
+        outcome, _, _ = self.run_upload(FakeYouTube(), {"story": "t", "chapters": [1, 2]})
+        self.assertIsInstance(outcome, Fatal)
+
+    def test_shared_upload_lock(self):
+        self.make_story("s", [{"n": 1}], rendered=(1,))
+        with youtube.upload_lock() as held:      # a manual `tellio upload` is running
+            self.assertTrue(held)
+            outcome, _, _ = self.run_upload(FakeYouTube(), {"story": "s", "chapters": [1]})
+            with youtube.upload_lock() as second:
+                self.assertFalse(second)
+        self.assertIsInstance(outcome, Retry)
+        self.assertIn("another upload", outcome.reason)
+
+    def test_bad_payload(self):
+        outcome, _, _ = self.run_upload(FakeYouTube(), {"story": "s"})
+        self.assertIsInstance(outcome, Fatal)
+
+    def test_long_video_needs_permission(self):
+        self.make_story("s", [{"n": 1}], rendered=(1,))
+        with patch.object(upload_module, "mp4_seconds", lambda p: 10 ** 6), \
+                patch.object(youtube, "long_uploads_allowed", lambda yt: False):
+            outcome, _, _ = self.run_upload(FakeYouTube(), {"story": "s", "chapters": [1]})
+        self.assertIsInstance(outcome, Retry)
+        self.assertIn("long uploads", outcome.reason)
+
+class ResumableTests(Base):
+    def test_resumable_upload_checkpoints_before_media_transfer(self):
+        video = self.root / "video.mp4"
+        video.write_bytes(b"0123456789")
+        remembered = []
+
+        class Response(dict):
+            def __init__(self, status, **headers):
+                super().__init__(headers)
+                self.status = status
+
+        def make_request(response, body=b""):
+            return SimpleNamespace(
+                http=SimpleNamespace(request=lambda *args, **kw: (response, body)),
+                headers={}, body_size=2, body="{}", uri="init", method="POST",
+                resumable=SimpleNamespace(mimetype=lambda: "video/mp4"),
+                resumable_uri=None, resumable_progress=0)
+
+        req = make_request(Response(200, location="private-session"))
+        session = UploadSession(None, None, None, lambda *args: remembered.append(args), lambda _: None)
+        self.assertIsNone(prepare_resumable(req, video, session))
+        self.assertEqual(remembered[0][0:2], ("private-session", 10))
+
+        session = UploadSession("private-session", 10, video.stat().st_mtime_ns, lambda *_: None, lambda _: None)
+        req = make_request(Response(308, range="bytes=0-4"))
+        self.assertIsNone(prepare_resumable(req, video, session))
+        self.assertEqual(req.resumable_progress, 5)
+        req = make_request(Response(201), json.dumps({"id": "video123"}).encode())
+        self.assertEqual(prepare_resumable(req, video, session), {"id": "video123"})
+        with self.assertRaises(UploadUncertain):
+            prepare_resumable(make_request(Response(404)), video, session)
+
+
+class AudiobookRenderTests(Base):
+    def test_renders_only_when_files_missing(self):
+        self.make_story("s", [{"n": 1}, {"n": 2}], rendered=(1, 2))
+        job, ctx = self.job("audiobook_render", {"story": "s", "chapters": [1, 2]})
+        h = self.handler("audiobook_render")
+        self.assertEqual(h.run(job, ctx, render=lambda *a: self.fail("rendered again")), Done())
+
+    def test_render_then_check(self):
+        self.make_story("s", [{"n": 1}])
+        job, ctx = self.job("audiobook_render", {"story": "s", "chapters": [1]})
+        h = self.handler("audiobook_render")
+        with self.assertRaisesRegex(RuntimeError, "missing after rendering"):
+            h.run(job, ctx, render=lambda story, chapters: None)
+        made = []
+
+        def render(story, chapters):
+            made.append(chapters)
+            mp4_path(story, 1).parent.mkdir(parents=True, exist_ok=True)
+            mp4_path(story, 1).write_bytes(b"v")
+            srt_path(story, 1).write_text("s")
+        self.assertEqual(h.run(job, ctx, render=render), Done())
+        self.assertEqual(made, [[1]])
+
+    def test_can_start_waits_for_orphan_gpu_lock(self):
+        job, _ = self.job("audiobook_render", {"story": "s", "chapters": [1]})
+        h = self.handler("audiobook_render")
+        with patch("tellio.adapters.gpu.task_idle", lambda story, chapters: False):
+            self.assertIn("GPU lock", h.can_start(job))
+        with patch("tellio.adapters.gpu.task_idle", lambda story, chapters: True):
+            self.assertIsNone(h.can_start(job))
+
+    def test_bad_payload(self):
+        job, ctx = self.job("audiobook_render", {"story": "s"})
+        self.assertIsInstance(self.handler("audiobook_render").run(job, ctx), Fatal)
+
+
+class CommandKindTests(Base):
+    def runner(self):
+        calls = []
+        return calls, lambda module, args, env=None: calls.append((module, args, env))
+
+    def test_fetch_truyenfull(self):
+        calls, runner = self.runner()
+        job, ctx = self.job("fetch_truyenfull", {"url": "u", "slug": "s", "all": True, "max": 5, "refetch": False})
+        self.assertEqual(self.handler("fetch_truyenfull").run(job, ctx, runner=runner), Done())
+        self.assertEqual(calls, [("tellio.ingestion.truyenfull", ["u", "s", "--all", "--max", "5"], None)])
+        job, ctx = self.job("fetch_truyenfull", {"url": "u"})
+        self.assertIsInstance(self.handler("fetch_truyenfull").run(job, ctx, runner=runner), Fatal)
+
+    def test_fetch_youtube(self):
+        calls, runner = self.runner()
+        h = self.handler("fetch_youtube")
+        job, ctx = self.job("fetch_youtube", {"playlist": "p", "slug": "s", "reverse": True})
+        h.run(job, ctx, runner=runner)
+        job, ctx = self.job("fetch_youtube", {"video": "v", "title": "T"})
+        h.run(job, ctx, runner=runner)
+        self.assertEqual(calls, [("tellio.ingestion.youtube_playlist", ["p", "--slug", "s", "--reverse"], None),
+                                 ("tellio.ingestion.youtube_video", ["v", "--title", "T"], None)])
+        for payload in ({}, {"playlist": "p", "video": "v"}):
+            job, ctx = self.job("fetch_youtube", payload)
+            self.assertIsInstance(h.run(job, ctx, runner=runner), Fatal)
+
+    def test_film_dubbing_holds_its_gpu_lock(self):
+        calls, runner = self.runner()
+        job, ctx = self.job("film_dubbing", {"film": "Heat", "audio": 2})
+        h = self.handler("film_dubbing")
+        self.assertEqual(h.run(job, ctx, runner=runner), Done())
+        self.assertEqual(calls, [("tellio.dubbing.pipeline", ["Heat", "--audio", "2"],
+                                  {"TELLIO_GPU_LOCK": f"/tmp/tellio-film_dubbing-{job.id}.lock"})])
+        with patch("tellio.adapters.gpu.lock_free", lambda lock: False):
+            self.assertIn("GPU lock", h.can_start(job))
+        job, ctx = self.job("film_dubbing", {})
+        self.assertIsInstance(h.run(job, ctx, runner=runner), Fatal)
+
+    def test_whisper_halves_batch_on_out_of_memory(self):
+        codes, calls = [3, 3, 0], []
+
+        def remote(module, args, lock, python=None, path=None, check=True):
+            calls.append((args[-1], lock, python, path, check))
+            return codes.pop(0)
+        job, ctx = self.job("whisper_subtitles", {"slug": "s", "url": "u", "videos": "5,9"})
+        h = self.handler("whisper_subtitles", batch=8, python="~/w/python", path="~/w")
+        self.assertEqual(h.run(job, ctx, remote=remote), Done())
+        lock = f"/tmp/tellio-whisper_subtitles-{job.id}.lock"
+        self.assertEqual(calls, [(8, lock, "~/w/python", "~/w", False), (4, lock, "~/w/python", "~/w", False),
+                                 (2, lock, "~/w/python", "~/w", False)])
+        self.assertEqual(self.store.get(job.id).checkpoint, {"batch": 2})
+
+    def test_whisper_gives_up(self):
+        job, ctx = self.job("whisper_subtitles", {"slug": "s", "url": "u"}, checkpoint={"batch": 1})
+        h = self.handler("whisper_subtitles")
+        with self.assertRaisesRegex(RuntimeError, "exited with 3"):
+            h.run(job, ctx, remote=lambda *a, **k: 3)
+        with self.assertRaisesRegex(RuntimeError, "exited with 1"):
+            h.run(job, ctx, remote=lambda *a, **k: 1)
+        job, ctx = self.job("whisper_subtitles", {"slug": "s"})
+        self.assertIsInstance(h.run(job, ctx), Fatal)
+
+
+class PlanTests(Base):
+    def test_groups_states_and_chain(self):
+        self.make_story("s", finished([1]) + [{"n": 2}, {"n": 3}, {"n": 4}, {"n": 5}], rendered=(2, 3))
+        groups = plan.plan_story("s", 2)
+        self.assertEqual([(g.chapters, g.state) for g in groups],
+                         [((1,), "uploaded"), ((2, 3), "rendered"), ((4, 5), "render")])
+        added = plan.add_groups(self.store, groups)
+        jobs = self.store.all()
+        self.assertEqual([(jobs[i].kind, jobs[i].status, jobs[i].depends_on) for i in added], [
+            ("youtube_upload", "done", []),
+            ("youtube_upload", "pending", [added[0]]),
+            ("audiobook_render", "pending", []),
+            ("youtube_upload", "pending", [added[1], added[2]]),
+        ])
+        again = plan.plan_story("s", 2, taken=plan.taken_chapters(self.store, "s"))
+        self.assertEqual(again, [])
+        self.assertEqual(plan.add_groups(self.store, groups), [], "the same groups are not added twice")
+
+    def test_existing_video_with_missing_metadata(self):
+        self.make_story("s", [{"n": 1, "youtube_id": "v"}, {"n": 2, "youtube_id": "v"}])
+        groups = plan.plan_story("s", 5)
+        self.assertEqual([(g.chapters, g.state, g.youtube_id) for g in groups], [((1, 2), "video", "v")])
+        job = self.store.get(plan.add_groups(self.store, groups)[0])
+        self.assertEqual(job.checkpoint, {"youtube_id": "v"})
+
+    def test_partial_video_selection_is_refused(self):
+        self.make_story("s", [{"n": 1, "youtube_id": "v"}, {"n": 2, "youtube_id": "v"}, {"n": 3}])
+        with self.assertRaisesRegex(ValueError, "only part"):
+            plan.plan_story("s", 5, numbers=[2, 3])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            plan.plan_story("s", 5, numbers=[9])
+        with self.assertRaises(ValueError):
+            plan.plan_story("s", 0)
+
+    def test_new_groups_wait_for_earlier_uploads(self):
+        self.make_story("s", [{"n": n} for n in range(1, 5)], rendered=range(1, 5))
+        first = plan.add_groups(self.store, plan.plan_story("s", 2, numbers=[1, 2]))
+        later = plan.add_groups(self.store, plan.plan_story("s", 2, taken=plan.taken_chapters(self.store, "s")))
+        self.assertEqual(self.store.get(later[0]).depends_on, first)
+
+
+class GpuAdapterTests(Base):
+    """The GPU commands run here when gpu.json names no host: real shell, real flock."""
+
+    def setUp(self):
+        super().setUp()
+        p = patch("tellio.adapters.gpu.load_config", lambda name: {})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_run_python_and_module_hold_their_lock(self):
+        from tellio.adapters import gpu
+        from tellio.kernel.locks import try_lock
+        out, lock = self.root / "out.txt", str(self.root / "gpu.lock")
+        gpu.run_python("import sys; open(sys.argv[1], 'w').write('voiced')", [out], lock=lock)
+        self.assertEqual(out.read_text(), "voiced")
+        self.assertTrue(gpu.lock_free(lock))
+        self.assertEqual(gpu.run_module("platform", [], lock, check=False), 0)
+        held = try_lock(lock)                            # an orphan run still holds it
+        try:
+            self.assertFalse(gpu.lock_free(lock))
+            self.assertNotEqual(gpu.run_module("platform", [], lock, check=False), 0, "a second run must not start")
+            import subprocess
+            with self.assertRaises(subprocess.CalledProcessError):
+                gpu.run_python("pass", [], lock=lock)
+        finally:
+            import os
+            os.close(held)
+
+
+OLD_SCHEMA = """CREATE TABLE tasks (id INTEGER PRIMARY KEY, story TEXT, chapters TEXT, status TEXT, priority INTEGER,
+retry_count INTEGER, next_retry_at INTEGER, youtube_id TEXT, duration_seconds REAL, last_error TEXT,
+created_at INTEGER, updated_at INTEGER, upload_uri TEXT, upload_size INTEGER, upload_mtime_ns INTEGER)"""
+
+
+class MigrateTests(Base):
+    def old_db(self, rows):
+        path = self.root / "tasks.sqlite3"
+        db = sqlite3.connect(path)
+        db.execute(OLD_SCHEMA)
+        for i, (story, chapters, status, extra) in enumerate(rows, 1):
+            row = dict(id=i, story=story, chapters=json.dumps(chapters), status=status, priority=0, retry_count=0,
+                       next_retry_at=None, youtube_id=None, duration_seconds=None, last_error=None,
+                       created_at=0, updated_at=0, upload_uri=None, upload_size=None, upload_mtime_ns=None) | extra
+            db.execute(f"INSERT INTO tasks ({','.join(row)}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+        db.commit()
+        db.close()
+        return path
+
+    def test_mapping(self):
+        path = self.old_db([
+            ("b", [3], "RENDERED", {"priority": 4, "duration_seconds": 9.5}),
+            ("a", [1, 2], "UPLOADED", {"youtube_id": "v1"}),
+            ("a", [3], "METADATA_FAILED", {"youtube_id": "v2", "next_retry_at": 5000, "retry_count": 2,
+                                           "last_error": "HttpError 403 quotaExceeded"}),
+            ("a", [4], "RENDERED", {}),
+            ("a", [5], "RENDER_FAILED", {"next_retry_at": 6000, "last_error": "ssh"}),
+            ("a", [6], "UPLOAD_REVIEW", {"upload_uri": "s", "upload_size": 1, "upload_mtime_ns": 2}),
+            ("b", [1, 2], "UPLOAD_FAILED", {"next_retry_at": 7000, "last_error": "timeout"}),
+        ])
+        counts = migrate.migrate(migrate.read_tasks(path), self.store)
+        self.assertEqual(counts, {("youtube_upload", "done"): 1, ("youtube_upload", "pending"): 5,
+                                  ("youtube_upload", "failed"): 1, ("audiobook_render", "pending"): 1})
+        jobs = {(j.kind, j.payload["story"], j.payload["chapters"][0]): j for j in self.store.all().values()}
+        up = lambda story, n: jobs["youtube_upload", story, n]
+        self.assertEqual(up("a", 3).status, "pending")
+        self.assertEqual((up("a", 3).run_after, up("a", 3).attempts), (5000, 2))
+        self.assertTrue(up("a", 3).last_error.startswith("cooldown: "))
+        self.assertEqual(up("a", 3).checkpoint, {"youtube_id": "v2"})
+        self.assertEqual(up("a", 3).depends_on, [up("a", 1).id])
+        self.assertEqual(up("a", 4).depends_on, [up("a", 3).id])
+        render = jobs["audiobook_render", "a", 5]
+        self.assertEqual((render.run_after, render.last_error), (6000, "retry: ssh"))
+        self.assertEqual(up("a", 5).depends_on, [up("a", 4).id, render.id])
+        self.assertEqual(up("a", 5).run_after, 0)
+        self.assertEqual(up("a", 6).status, "failed")
+        self.assertEqual(up("a", 6).checkpoint["upload_uri"], "s")
+        self.assertEqual(up("b", 1).last_error, "retry: timeout")
+        self.assertEqual(up("b", 3).priority, 4)
+        self.assertEqual(up("b", 3).depends_on, [up("b", 1).id], "story order is by chapter, not old id")
+        self.assertEqual(up("b", 3).checkpoint, {"duration": 9.5})
+        self.assertEqual(self.store.cooldown_until("youtube_upload"), 5000)
+        before = len(self.store.all())
+        migrate.migrate(migrate.read_tasks(path), self.store)
+        self.assertEqual(len(self.store.all()), before, "running it twice adds nothing")
+
+    def test_unknown_status_stops_everything(self):
+        path = self.old_db([("a", [1], "RENDERED", {}), ("a", [2], "STRANGE", {})])
+        with self.assertRaisesRegex(ValueError, "STRANGE"):
+            migrate.migrate(migrate.read_tasks(path), self.store)
+        self.assertEqual(self.store.all(), {})
+
+    def test_old_file_is_not_written(self):
+        path = self.old_db([("a", [1], "RENDERED", {})])
+        before = path.read_bytes()
+        migrate.migrate(migrate.read_tasks(path), self.store)
+        self.assertEqual(path.read_bytes(), before)
+
+
+class CliTests(Base):
+    def cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.main(["--database", str(self.root / "jobs.sqlite3"), *argv])
+        return out.getvalue()
+
+    def test_add_list_status_retry(self):
+        self.assertIn("Added job 1", self.cli("jobs", "add", "film_dubbing", "--payload", '{"film": "Heat"}', "--priority", "2"))
+        self.assertIn("Added job 2", self.cli("jobs", "add", "film_dubbing", "--payload", '{"film": "Ran"}', "--depends-on", "1"))
+        self.assertIn("key k already", self.cli("jobs", "add", "x", "--payload", "{}", "--key", "k")
+                      and self.cli("jobs", "add", "x", "--payload", "{}", "--key", "k"))
+        listing = self.cli("jobs", "list", "--kind", "film_dubbing")
+        self.assertIn("needs=1", listing)
+        self.assertIn("film_dubbing", self.cli("jobs", "status"))
+        self.store.claim(1)
+        self.store.finish(1, Fatal("no subtitle"))
+        self.assertIn("next tick", self.cli("jobs", "retry", "1"))
+        self.assertEqual(self.store.get(1).status, "pending")
+
+    def test_resolve(self):
+        job_id, _ = self.store.add("youtube_upload", {"story": "s", "chapters": [1]},
+                                   checkpoint={"upload_uri": "u", "upload_size": 1, "upload_mtime_ns": 1, "duration": 3})
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.cli("jobs", "resolve", str(job_id), "--youtube-id", "v")   # not failed yet
+        self.store.claim(job_id)
+        self.store.finish(job_id, Fatal("uncertain"))
+        self.cli("jobs", "resolve", str(job_id), "--youtube-id", "v")
+        self.assertEqual(self.store.get(job_id).checkpoint, {"duration": 3, "youtube_id": "v"})
+        self.store.claim(job_id)
+        self.store.finish(job_id, Fatal("uncertain"))
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.cli("jobs", "resolve", str(job_id), "--retry-upload")       # a video is known
+        self.store.save_checkpoint(job_id, {"upload_uri": "u"})
+        self.cli("jobs", "resolve", str(job_id), "--retry-upload")
+        self.assertEqual(self.store.get(job_id).checkpoint, {})
+
+    def test_plan_dry_run_adds_nothing(self):
+        self.make_story("s", [{"n": 1}, {"n": 2}])
+        self.assertIn("render: 1", self.cli("jobs", "plan", "s", "--group", "2", "--dry-run"))
+        self.assertEqual(self.store.all(), {})
+        self.assertIn("Added 2 job(s)", self.cli("jobs", "plan", "s", "--group", "2"))
+
+    def test_config_loads_every_kind(self):
+        from tellio.kernel import config
+        probes, kinds = config.load()
+        self.assertEqual(sorted(kinds), sorted(KINDS))
+        self.assertEqual(probes, ["gpu_ssh", "cpu", "disk:/mnt/ssd"])
+        self.assertEqual(kinds["youtube_upload"]["retry_after_min"], 120)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

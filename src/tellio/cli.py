@@ -1,13 +1,14 @@
-"""Unified command line for the pipeline and NAS task queue."""
+"""Unified command line for the pipeline and the NAS job dispatcher."""
 
 import argparse
 import runpy
 import sys
+import json
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tellio.jobs.repository import DEFAULT_DATABASE, Repository
+from tellio.kernel import paths
 
 
 COMMANDS = {
@@ -31,50 +32,107 @@ COMMANDS = {
 
 
 def _utc(timestamp):
-    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if timestamp is not None else "-"
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if timestamp else "-"
 
 
-def _queue(args):
-    from tellio.core.storage import parse_chapters
-    from tellio.jobs.planning import plan_story
+def _label(job):
+    p = job.payload
+    if "story" in p and p.get("chapters"):
+        first, last = p["chapters"][0], p["chapters"][-1]
+        return f"{p['story']} {first}" + (f"-{last}" if last != first else "")
+    return json.dumps(p, ensure_ascii=False)[:60]
 
-    with Repository(args.database) as repo:
-        if args.action == "enqueue":
-            numbers = parse_chapters(args.chapters, args.story) if args.chapters else None
-            groups = plan_story(args.story, args.group, numbers, args.priority, repo.tasks(args.story))
-            counts = Counter(group.status for group in groups)
-            for status, count in sorted(counts.items()):
-                print(f"{status}: {count}")
-            if args.dry_run:
-                print(f"Would enqueue {len(groups)} video(s) ({sum(len(g.chapters) for g in groups)} chapters).")
-                return
-            added = repo.enqueue(groups)
-            print(f"Enqueued {added} video(s) for {args.story}.")
-        elif args.action == "list":
-            for task in repo.tasks(args.story):
-                if args.status and task.status != args.status:
-                    continue
-                print(f"{task.id:5} {task.status:20} {task.label:48} "
-                      f"failures={task.retry_count} retry={_utc(task.next_retry_at)} video={task.youtube_id or '-'}")
-                if task.last_error:
-                    print(f"      {task.last_error}")
-        elif args.action == "status":
-            tasks = repo.tasks(args.story)
-            counts = Counter((task.story, task.status) for task in tasks)
-            chapters = Counter()
-            for task in tasks:
-                chapters[task.story, task.status] += len(task.chapters)
-            for (story, status), count in sorted(counts.items()):
-                print(f"{story:36} {status:20} {count:5} videos  {chapters[story, status]:5} chapters")
-        elif args.action == "retry":
-            repo.retry(args.id)
-            print(f"Task {args.id} is now eligible for retry.")
-        elif args.action == "resolve":
-            repo.resolve(args.id, args.youtube_id)
-            if args.youtube_id:
-                print(f"Task {args.id} will resume metadata for {args.youtube_id}.")
-            else:
-                print(f"Task {args.id} will start a new upload session.")
+
+def _kinds():
+    from tellio.kernel import config
+    from tellio.kernel.registry import load_kinds
+    probes, kinds = config.load()
+    load_kinds(kinds)
+    return probes, kinds
+
+
+def _dispatch(store):
+    from tellio.kernel import resources
+    from tellio.kernel.dispatcher import tick
+    probes, kinds = _kinds()
+    tick(store, kinds, resources.from_config(probes))
+
+
+def _exec(store, args):
+    from tellio.kernel.executor import execute
+    _, kinds = _kinds()
+    # args.lock_fd is the job lock inherited from the dispatcher: it stays open until we exit.
+    execute(store, kinds, args.id)
+
+
+def _jobs(store, args):
+    action = args.action
+    if action == "list":
+        for job in store.all().values():
+            if (args.kind and job.kind != args.kind) or (args.status and job.status != args.status) or \
+                    (args.story and job.payload.get("story") != args.story):
+                continue
+            wait = f" after={_utc(job.run_after)}" if job.run_after else ""
+            deps = f" needs={','.join(map(str, job.depends_on))}" if job.depends_on else ""
+            print(f"{job.id:5} {job.kind:18} {job.status:8} p{job.priority:<3} {_label(job):40} "
+                  f"tries={job.attempts}{wait}{deps}")
+            for line in (job.blocked_reason and f"waits: {job.blocked_reason}", job.last_error):
+                if line:
+                    print(f"      {line[:300]}")
+    elif action == "status":
+        counts = Counter((j.kind, j.payload.get("story", "-"), j.status) for j in store.all().values()
+                         if not args.story or j.payload.get("story") == args.story)
+        for (kind, story, status), count in sorted(counts.items()):
+            print(f"{kind:18} {story:30} {status:8} {count:5}")
+    elif action == "add":
+        payload = json.loads(args.payload)
+        depends = [int(d) for d in args.depends_on.split(",") if d] if args.depends_on else []
+        job_id, new = store.add(args.kind, payload, priority=args.priority, depends_on=depends, key=args.key)
+        print(f"Added job {job_id}." if new else f"Job {job_id} has key {args.key} already.")
+    elif action == "plan":
+        from tellio.adapters.storage import parse_chapters
+        from tellio.kinds.youtube_upload.plan import add_groups, plan_story, taken_chapters
+        numbers = parse_chapters(args.chapters, args.story) if args.chapters else None
+        groups = plan_story(args.story, args.group, numbers, taken_chapters(store, args.story))
+        for state, count in sorted(Counter(g.state for g in groups).items()):
+            print(f"{state}: {count} video(s)")
+        if args.dry_run:
+            print(f"Would add jobs for {len(groups)} video(s) ({sum(len(g.chapters) for g in groups)} chapters).")
+            return
+        added = add_groups(store, groups, args.priority)
+        print(f"Added {len(added)} job(s) for {args.story}.")
+    elif action == "retry":
+        store.retry(args.id)
+        print(f"Job {args.id} can start at the next tick.")
+    elif action == "resolve":
+        job = store.get(args.id)
+        if job is None or job.kind != "youtube_upload" or job.status != "failed":
+            raise ValueError("Only a failed youtube_upload job can be resolved.")
+        checkpoint = {k: v for k, v in job.checkpoint.items()
+                      if k not in ("upload_uri", "upload_size", "upload_mtime_ns", "youtube_id")}
+        known = job.checkpoint.get("youtube_id")
+        if args.youtube_id:
+            if known and known != args.youtube_id:
+                raise ValueError(f"This job already has video {known}.")
+            checkpoint["youtube_id"] = args.youtube_id
+        elif known:
+            raise ValueError(f"This job already has video {known}: use --youtube-id {known}.")
+        store.retry(args.id, checkpoint)
+        print(f"Job {args.id} will " + (f"finish video {args.youtube_id}." if args.youtube_id
+                                        else "start a new upload session."))
+    elif action == "migrate":
+        from tellio.migrate import migrate, read_tasks
+        tasks = read_tasks(args.source)
+        if args.dry_run:
+            import tempfile
+            from tellio.kernel.store import JobStore
+            with tempfile.TemporaryDirectory() as tmp, JobStore(Path(tmp) / "dry.sqlite3") as scratch:
+                counts = migrate(tasks, scratch)
+        else:
+            counts = migrate(tasks, store)
+        print(f"{len(tasks)} old task(s) -> " + ("would add:" if args.dry_run else "jobs:"))
+        for (kind, status), count in sorted(counts.items()):
+            print(f"  {kind:18} {status:8} {count}")
 
 
 def main(argv=None):
@@ -85,42 +143,51 @@ def main(argv=None):
         runpy.run_module(COMMANDS[argv[0]], run_name="__main__")
         return
     parser = argparse.ArgumentParser(description=__doc__, epilog="Pipeline commands: " + ", ".join(COMMANDS))
-    parser.add_argument("--database", type=Path, default=DEFAULT_DATABASE, help="local SQLite database path")
+    parser.add_argument("--database", type=Path, default=paths.DATABASE, help="the jobs SQLite file")
     commands = parser.add_subparsers(dest="command", required=True)
-    queue = commands.add_parser("queue", help="inspect or manage video tasks")
-    actions = queue.add_subparsers(dest="action", required=True)
-    enqueue = actions.add_parser("enqueue", help="plan groups from an existing story")
-    enqueue.add_argument("story")
-    enqueue.add_argument("--chapters", default="", help="chapter range or comma-separated numbers; default all")
-    enqueue.add_argument("--group", type=int, required=True, help="maximum chapters per new video")
-    enqueue.add_argument("--priority", type=int, default=0, help="higher numbers are processed first")
-    enqueue.add_argument("--dry-run", action="store_true")
-    listing = actions.add_parser("list", help="list individual tasks")
+    commands.add_parser("dispatch", help="one tick: start every job that fits now, then exit (cron)")
+    run = commands.add_parser("exec", help="run one job (started by dispatch)")
+    run.add_argument("id", type=int)
+    run.add_argument("--lock-fd", type=int, required=True, help="the inherited job lock")
+    jobs = commands.add_parser("jobs", help="list, add and fix jobs")
+    actions = jobs.add_subparsers(dest="action", required=True)
+    listing = actions.add_parser("list", help="every job, with why it waits")
+    listing.add_argument("--kind")
+    listing.add_argument("--status", choices=["pending", "running", "done", "failed"])
     listing.add_argument("--story")
-    listing.add_argument("--status")
-    status = actions.add_parser("status", help="summarize task states")
+    status = actions.add_parser("status", help="counts by kind, story and status")
     status.add_argument("--story")
-    retry = actions.add_parser("retry", help="make a failed task eligible")
+    add = actions.add_parser("add", help="add one job")
+    add.add_argument("kind")
+    add.add_argument("--payload", required=True, help='JSON, e.g. \'{"film": "Heat"}\'')
+    add.add_argument("--depends-on", help="job ids that must be done first, e.g. 12,13")
+    add.add_argument("--priority", type=int, default=0, help="higher starts first")
+    add.add_argument("--key", help="a unique name; adding the same key again adds nothing")
+    plan = actions.add_parser("plan", help="add render and upload jobs for a story's chapter groups")
+    plan.add_argument("story")
+    plan.add_argument("--chapters", default="", help="chapter range or comma-separated numbers; default all")
+    plan.add_argument("--group", type=int, required=True, help="maximum chapters per new video")
+    plan.add_argument("--priority", type=int, default=0)
+    plan.add_argument("--dry-run", action="store_true")
+    retry = actions.add_parser("retry", help="make a failed or waiting job start at the next tick")
     retry.add_argument("id", type=int)
-    resolve = actions.add_parser("resolve", help="resolve an uncertain upload after checking YouTube")
+    resolve = actions.add_parser("resolve", help="after checking YouTube, settle a failed upload")
     resolve.add_argument("id", type=int)
     resolution = resolve.add_mutually_exclusive_group(required=True)
-    resolution.add_argument("--youtube-id", help="attach the confirmed existing video")
-    resolution.add_argument("--retry-upload", action="store_true", help="confirm that no video was uploaded")
-    worker = commands.add_parser("worker", help="consume one task")
-    worker.add_argument("kind", choices=["render", "upload"])
-    worker.add_argument("--once", action="store_true", help="process at most one video (the default)")
+    resolution.add_argument("--youtube-id", help="the video exists: finish its metadata")
+    resolution.add_argument("--retry-upload", action="store_true", help="no video exists: upload again")
+    migrate = actions.add_parser("migrate", help="copy the old task queue into jobs (one-off)")
+    migrate.add_argument("--source", type=Path, default=paths.STATE / "tasks.sqlite3")
+    migrate.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    from tellio.kernel.store import JobStore
     try:
-        if args.command == "queue":
-            _queue(args)
-        elif args.kind == "render":
-            from tellio.jobs.render_worker import run_once
-            print(f"{datetime.now(timezone.utc).isoformat()} render worker", flush=True)
-            run_once(args.database)
-        else:
-            from tellio.jobs.upload_worker import run_once
-            print(f"{datetime.now(timezone.utc).isoformat()} upload worker", flush=True)
-            run_once(args.database)
+        with JobStore(args.database) as store:
+            if args.command == "dispatch":
+                _dispatch(store)
+            elif args.command == "exec":
+                _exec(store, args)
+            else:
+                _jobs(store, args)
     except ValueError as error:
         parser.error(str(error))

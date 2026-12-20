@@ -26,14 +26,13 @@ Usage:
 """
 
 from tellio.core.arguments import chapter_parser
-from tellio.core.config import CONFIG, QUEUE_DATABASE, ROOT, load_config
-from tellio.core.locking import worker_lock
-from tellio.core.storage import chapter_dir, load_json, parse_chapters, save_chapters, save_json, story_dir
-from tellio.media.ffmpeg import FFMPEG, ffmpeg
+from tellio.core.config import CONFIG, ROOT, load_config
+from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, save_chapters, save_json, story_dir
+from tellio.adapters.ffmpeg import FFMPEG, ffmpeg
 from tellio.media.video import build_group, clock, mp4_path, mp4_seconds
 from tellio.media.subtitles import shift_srt, stamp
 from tellio.publishing.metadata import group_metadata, has_books_and_dedicated_target, metadata, pending_playlists
-from tellio.publishing.youtube_client import (CLIENT, REDIRECT, SCOPES, SECRETS, TOKEN, QuotaExceeded, call, create_playlist, daily_limit,
+from tellio.adapters.youtube import (upload_lock, CLIENT, REDIRECT, SCOPES, SECRETS, TOKEN, QuotaExceeded, call, create_playlist, daily_limit,
                                               login, long_uploads_allowed, other_channel_playlist,
                                               playlist_pages, prepare_resumable, remove_from_playlist, upload_subtitles, UploadUncertain)
 from tellio.rendering.package import find_cover
@@ -150,7 +149,7 @@ def run(slug, chapters, privacy=None, dry_run=False, group=None):
     """Upload the chapters as one video, or as videos of `group` chapters each."""
     if dry_run:
         return _run(slug, chapters, privacy, dry_run, group)
-    with worker_lock(QUEUE_DATABASE, "upload") as locked:
+    with upload_lock() as locked:
         if not locked:
             raise SystemExit("Another upload is running. Try again after it finishes.")
         return _run(slug, chapters, privacy, dry_run, group)
