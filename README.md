@@ -34,7 +34,7 @@ downloads the model from Hugging Face. ffmpeg comes with `imageio-ffmpeg`.
 
 ## NAS job dispatcher
 
-One cron line runs `tellio dispatch` every 10 minutes. Each tick starts every job
+One cron line runs `tellio dispatch` every hour, on the hour. Each tick starts every job
 that fits now, then exits; it never waits for work. Each job runs in its own
 detached process (`tellio exec <id>`), logged to `logs/jobs/<id>.log`.
 A person adds every job. No job ever creates another job: jobs that depend on each
@@ -70,7 +70,8 @@ other are added together, each with its `depends_on`.
 6. Take the job lock, claim the job in SQLite (`pending → running`, attempts + 1) and
    start the executor, which inherits the lock and holds it until it exits.
 
-Cron runs a tick every 10 minutes. When a job ends `Done`, its executor also runs one
+Cron runs a tick every hour; it wakes the queue for retries, cooldowns, crash recovery
+and new jobs. When a job ends `Done`, its executor also runs one
 tick at once, so the jobs that needed it start without waiting for cron if resources
 allow. Both take the same `state/dispatch.lock`: when it is busy, a cron tick exits, and
 the tick after a Done waits up to 60 s for it. Both write to `logs/dispatch.log`.
@@ -130,7 +131,7 @@ Set `"enabled": false` in a kind to stop new starts; running jobs finish.
 ### Schedule
 
 ```cron
-*/10 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
+0 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
 ```
 
 The deploy line next to it is in "Tests, CI and deploy".
@@ -140,7 +141,7 @@ The deploy line next to it is in "Tests, CI and deploy".
 Add jobs only with `tellio jobs add` or `tellio jobs plan`, never with SQL into
 `state/jobs.sqlite3`: the command checks the payload is JSON, that every `depends_on`
 job exists, and that a `--key` is not taken. A job is picked up by the next tick
-(within 10 minutes). For audiobooks, prepare the story's `cover.jpg` and dedicated
+(within an hour; run `tellio dispatch` to start it now). For audiobooks, prepare the story's `cover.jpg` and dedicated
 playlist (steps 2 and 4 below) first.
 
 | Kind | Payload (JSON; `?` = optional) | Same as by hand |
@@ -646,7 +647,7 @@ Production runs the loopback ComfyUI process as a user systemd service using
 it over an SSH tunnel that holds the existing exclusive GPU render lock. `config/film.json`
 controls dimensions, frame rate, model API port, default narrator and retention.
 `config/jobs.json` sets provisional peak memory requirements and concurrency for each kind.
-The existing 10-minute dispatch schedule applies. The engineering smoke test on the
+The hourly dispatch schedule applies; review actions also run a tick at once. The engineering smoke test on the
 RTX 4080 SUPER on 20 December 2026 produced a 1280×704 reference in 35 s, a
 reference-conditioned 1280×704 keyframe in 31 s, and a 640×352, 25-frame video in 55 s.
 The video test sampled 15,637 MiB total GPU memory use and 2.04 GiB minimum available

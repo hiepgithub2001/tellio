@@ -69,7 +69,7 @@ def _exec(store, args):
 
 def _tick_now(store):
     """A tick right after a job is done, logged with cron's ticks. It shares cron's lock and waits
-    up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for 10 min."""
+    up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for an hour."""
     from contextlib import redirect_stdout
     paths.DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(paths.DISPATCH_LOG, "a", encoding="utf-8") as log, redirect_stdout(log):
