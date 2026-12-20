@@ -54,6 +54,7 @@ class AssetBatch(BaseModel):
 
 class StillDecision(Decision):
     shot: str
+    reference_assets: list[str] | None = None
 
 
 class Batch(BaseModel):
@@ -122,10 +123,16 @@ def create_app(root=None, database=None, owner=None):
                         "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"]}
                 item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
                                  for m in review.job_media(p, job)]
+                if job.kind == "film_keyframe":
+                    item["references"] = [{**binding, "id": object_hash(binding["artifact"]["path"])}
+                                          for binding in review.reference_bindings(p, job.payload["references"])]
+                    item["generation_prompt"] = job.checkpoint.get("prompt")
                 if job.status == "done" and job.checkpoint.get("manifest"):
                     manifest = read(p.path(job.checkpoint["manifest"]))
                     item["duration"] = manifest.get("duration")
                     item["warnings"] = manifest.get("warnings", [])
+                    if job.kind == "film_keyframe":
+                        item["generation_prompt"] = manifest.get("generation", {}).get("prompt")
                 jobs.append(item)
             return {"plan": plan, "state": state, "shots": shots, "jobs": jobs, "voice_options": review.voice_options()}
 

@@ -242,7 +242,7 @@ class FilmTests(unittest.TestCase):
         narrator = next(a for a in review_assets(p.plan()) if a["id"] == "narrator")
         sample = self.jobs("film_voice")[0]
         self.assertEqual(sample.payload["asset"], "narrator")
-        self.assertFalse(self.jobs("film_keyframe"))
+        self.assertEqual({j.payload["shot"] for j in self.jobs("film_keyframe")}, {"003", "004"})
         legacy = review.enqueue(self.store, "film_voice", review.shot_payload(p, "001", "001", p.selection("001", "001")))
         target = p.asset_dir(narrator, sample.payload["version"]) / "voice.wav"
 
@@ -264,6 +264,41 @@ class FilmTests(unittest.TestCase):
         new_voice = next(j for j in self.jobs("film_voice") if j.payload.get("shot") == "002")
         self.assertEqual(new_voice.payload["voice"], sample.payload["voice"])
         self.assertEqual(new_voice.depends_on, [sample.id])
+
+    def test_still_rejection_adds_missing_reference_with_identified_prompt(self):
+        p = self.project
+        changed = draft()
+        changed["assets"].append({"id": "boss", "name": "Director", "category": "characters",
+                                  "prompt": "Older man in a gray jacket."})
+        plan_job = planning.submit(self.store, "story", "0001", changed, p.root, revision="v002")
+        with patch.object(planning, "ROOT", self.root):
+            planning.build(p, "v002")
+        self.store.claim(plan_job)
+        self.store.finish(plan_job, Done())
+        review.approve_plan(p, self.store, 1)
+        for job in self.jobs("film_reference"):
+            asset = next(a for a in p.plan()["assets"] if a["id"] == job.payload["asset"])
+            self.complete_reference(job, asset)
+        review.approve_assets(p, self.store, 2, ["actor", "boss"])
+        original = self.jobs("film_keyframe")[0]
+        self.complete(original, p.keyframe(original.payload))
+        correction = {"shot": "001", "expected_revision": 0, "verdict": "reject", "feedback": "Keep the director in gray.",
+                      "reference_assets": ["actor", "boss"]}
+        review.review_stills(p, self.store, "001", [correction])
+        review.review_stills(p, self.store, "001", [correction])
+        revised = self.jobs("film_keyframe")[-1]
+        self.assertEqual(revised.payload["keyframe"], "k002")
+        self.assertEqual(len(revised.payload["references"]), 2)
+        self.assertIn(self.jobs("film_reference")[1].id, revised.depends_on)
+        self.assertEqual(len(self.jobs("film_voice")), 4)
+        self.assertEqual(p.selection("001", "001")["reference_assets"], ["actor", "boss"])
+        prompt = generation.storyboard_prompt(p, p.spec("001", "001", "v002"), revised.payload["references"], correction["feedback"])
+        self.assertIn("Image 1 — actor", prompt)
+        self.assertIn("Image 2 — Director", prompt)
+        self.assertIn("gray jacket", prompt)
+        self.assertIn(correction["feedback"], prompt)
+        with self.assertRaises(ValueError):
+            review.review_stills(p, self.store, "001", [{**correction, "reference_assets": ["actor"]}])
 
     def test_reference_checkpoint_resume(self):
         review.approve_plan(self.project, self.store, 0)

@@ -664,7 +664,8 @@ other GPU job kinds in `config/jobs.json` after active jobs finish.
 ```
 
 The draft is a Codex-authored JSON document (`title`, `style`, `summary`, `assets`, `scenes`).
-Each scene has an ID, title and shot list. Shots include `id`, `seconds`, `still`, `motion`,
+Each scene has an ID, title and shot list. Include every recurring character visible in the shot
+and its location in the shot’s `assets` list, even for characters described only by role in the prompt. Shots include `id`, `seconds`, `still`, `motion`,
 `assets`, `dialogue`, `voice` and `pilot`. Exactly three representative shots have `pilot: true`.
 Visual prompts and the review interface use English; dialogue, narration and subtitles use Vietnamese.
 The planning job freezes the source text hash and shot specifications. Before screenplay
@@ -684,6 +685,8 @@ register with the existing kernel.
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
 in each scene. Three approved representative video takes unlock the remaining videos. Review
 individual generated takes before the merge. An approved final export is recorded separately.
+The storyboard review exposes the exact linked reference images and model prompt. Changing the reference selection
+when requesting another still preserves the shot’s voice job and records a new keyframe candidate.
 Storyboard revisions create new specification versions. Retakes preserve earlier candidates
 and use a new take ID. If a local clip needs an alternative provider, import the manually
 obtained video into the current approved waiting/failed take, then the normal check and

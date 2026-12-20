@@ -10,7 +10,7 @@ from tellio.adapters import comfyui, gpu
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import part
 from tellio.film.project import digest, object_hash, read, review_assets, save
-from tellio.film.review import reference_images
+from tellio.film.review import reference_bindings, reference_images
 
 
 def replace(value, values):
@@ -181,17 +181,39 @@ def reference(project, job, ctx):
     ctx.save(stage="copied", manifest=project.relative(path), output=project.relative(front), input_hash=manifest["input_hash"])
 
 
+def storyboard_prompt(project, spec, references, feedback=""):
+    lines = [project.plan()["style"], "Use the attached reference images as follows:"]
+    for binding in reference_bindings(project, references):
+        role = ("Preserve this character's facial identity, hair, age and clothing."
+                if binding["category"] == "characters" else "Preserve this location's period, layout and furnishings.")
+        lines.append(f"Image {binding['index']} — {binding['name']} ({binding['view']}): {binding['description']} {role}")
+    lines.extend(["Keep every character visually distinct and match the correct reference to each person.",
+                  "Follow the shot's framing, pose, action and expression. Show supernatural effects only if the shot calls for them.",
+                  f"Shot: {spec['still']}."])
+    if feedback:
+        lines.append(f"Review correction: {feedback}")
+    return "\n".join(lines)
+
+
 def keyframe(project, job, ctx):
     p = job.payload
     spec = project.spec(p["scene"], p["shot"], p["version"])
     selected = project.selection(p["scene"], p["shot"])
     assets = project.state()["assets"]
-    approved = reference_images(spec, assets)
+    approved = reference_images(spec, assets, selected.get("reference_assets"))
     if (not all(approved) or approved != p["references"] or selected["version"] != p["version"] or
             selected["keyframe"] != p["keyframe"]):
         raise ValueError("Reference approval or storyboard candidate is missing or superseded")
     refs = [project.verify(item) for item in p["references"]]
-    prompt = f"{project.plan()['style']}. Match the people and location in the reference images. {spec['still']}. {p.get('feedback', '')}"
+    prompt = job.checkpoint.get("prompt")
+    if prompt is None:
+        # A render started before the new wrapper must resume with its original input hash.
+        if job.checkpoint.get("input_hash"):
+            prompt = (f"{project.plan()['style']}. Match the people and location in the reference images. "
+                      f"{spec['still']}. {p.get('feedback', '')}")
+        else:
+            prompt = storyboard_prompt(project, spec, p["references"], p.get("feedback", ""))
+        ctx.save(prompt=prompt)
     target = project.keyframe(p)
     render(project, job, ctx, target, target.with_suffix(".json"), prompt, refs)
 

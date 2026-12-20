@@ -62,13 +62,26 @@ def asset_media(project, asset, manifest):
     return items
 
 
-def reference_images(spec, assets):
-    refs = [assets[aid]["approved"] for aid in spec["assets"]]
+def reference_images(spec, assets, reference_ids=None):
+    ids = reference_ids if reference_ids is not None else spec["assets"]
+    refs = [assets[aid]["approved"] for aid in ids]
     if any(word in spec["still"].lower() for word in ("wide", "full-body", "full body", "full-length")):
-        bodies = [item for aid in spec["assets"] for item in assets[aid].get("approved_media", [])
+        bodies = [item for aid in ids for item in assets[aid].get("approved_media", [])
                   if Path(item["path"]).name == "body.png"]
         refs.extend(bodies[:max(0, 4 - len(refs))])
     return refs
+
+
+def reference_bindings(project, references):
+    definitions = {asset["id"]: asset for asset in project.plan()["assets"]}
+    bindings = []
+    for index, item in enumerate(references, 1):
+        path = Path(item["path"])
+        asset = definitions[path.parts[-3]]
+        bindings.append({"index": index, "asset": asset["id"], "name": asset.get("name", asset["id"]),
+                         "category": asset["category"], "description": asset["prompt"], "view": path.stem,
+                         "artifact": item})
+    return bindings
 
 
 def candidate(project, scene, shot, sel):
@@ -134,10 +147,11 @@ def sync(project, store):
         selected = assets[asset["id"]]
         payload = asset_payload(project, asset, selected)
         asset_jobs[asset["id"]] = enqueue(store, asset_kind(asset), payload, priority=int(asset["category"] == "narration"))
-    if not state["approved"] or not all(a["approved"] for a in assets.values()):
+    if not state["approved"] or not all(a["approved"] for aid, a in assets.items() if aid != "narrator"):
         return
     existing = {j.key: j for j in store.all().values()}
-    if "narrator" in assets:
+    narrator_ready = assets.get("narrator", {}).get("approved")
+    if narrator_ready:
         narrator = assets["narrator"]["voice"]
         for scene, shot in project.shots():
             sid = shot["id"]
@@ -164,14 +178,17 @@ def sync(project, store):
         voice_payload = {**payload, "voice": assets[speaker]["voice"]} if speaker else payload
         voice_deps = []
         if is_narration(spec) and "narrator" in assets:
+            if not narrator_ready:
+                continue
             narrator = assets["narrator"]["voice"]
             previous = existing.get(key("film_voice", payload))
             voice_payload = previous.payload if previous else {**payload, "voice": narrator}
             voice_deps = [asset_jobs["narrator"]]
         voice = enqueue(store, "film_voice", voice_payload, voice_deps)
-        refs = reference_images(spec, assets)
+        reference_ids = sel.get("reference_assets", spec["assets"])
+        refs = reference_images(spec, assets, reference_ids)
         frame = {**candidate(project, scene, sid, sel), "references": refs, "feedback": sel.get("still_feedback", "")}
-        still = enqueue(store, "film_keyframe", frame, [voice, *[asset_jobs[aid] for aid in spec["assets"]]])
+        still = enqueue(store, "film_keyframe", frame, [voice, *[asset_jobs[aid] for aid in reference_ids]])
         if sel["still_approved"] and (pilot_done or shot.get("pilot")):
             take = {**take_payload(project, scene, sid, sel), "approval": sel["still_approved"], "feedback": sel["feedback"]}
             clip = enqueue(store, "film_clip", take, [still, voice])
@@ -294,25 +311,39 @@ def approve_assets(project, store, expected, asset_ids):
         sync(project, store)
 
 
-def prepare_still(project, store, scene, shot, expected, verdict, feedback):
+def prepare_still(project, store, scene, shot, expected, verdict, feedback, reference_ids=None):
     sel = project.selection(scene, shot)
     action = f"still:{verdict}"
     if replay(sel, expected, action, feedback):
+        previous = next(r for r in sel["reviews"] if r["expected_revision"] == expected)
+        if previous["target"].get("reference_assets") != reference_ids:
+            raise ValueError("Review revision already used with different references")
         return None
     if sel["still_approved"]:
         raise ValueError("Use storyboard revision to change an approved shot")
     payload = candidate(project, scene, shot, sel)
     item, _ = result(store, "film_keyframe", payload, project)
     if verdict == "approve":
+        if reference_ids is not None:
+            raise ValueError("Regenerate with the updated references before approving")
         audio, _ = result(store, "film_voice", shot_payload(project, scene, shot, sel), project)
         if audio["duration"] > project.spec(scene, shot, sel["version"])["seconds"] + 0.1:
             raise ValueError("Voice exceeds shot duration. Revise timing or dialogue before approving the storyboard.")
         sel["still_approved"] = {"artifact": item["artifact"], "input_hash": item["input_hash"], "revision": expected + 1}
-    elif verdict == "reject" and feedback.strip():
+    elif verdict == "reject" and (feedback.strip() or reference_ids is not None):
+        if reference_ids is not None:
+            assets = project.state()["assets"]
+            allowed = {a["id"] for a in project.plan()["assets"] if assets[a["id"]]["approved"]}
+            if not reference_ids or len(set(reference_ids)) != len(reference_ids) or set(reference_ids) - allowed:
+                raise ValueError("Select unique approved character and location references")
+            sel["reference_assets"] = reference_ids
         sel.update(keyframe=next_id(sel["keyframe"]), still_feedback=feedback)
     else:
         raise ValueError("Choose approve or reject with feedback")
-    return sel, {**payload, "artifact": item["artifact"]}
+    target = {**payload, "artifact": item["artifact"]}
+    if reference_ids is not None and verdict == "reject":
+        target["reference_assets"] = reference_ids
+    return sel, target
 
 
 def review_stills(project, store, scene, reviews):
@@ -320,7 +351,7 @@ def review_stills(project, store, scene, reviews):
         pending = []
         for item in reviews:
             shot, expected, verdict, feedback = item["shot"], item["expected_revision"], item["verdict"], item.get("feedback", "")
-            prepared = prepare_still(project, store, scene, shot, expected, verdict, feedback)
+            prepared = prepare_still(project, store, scene, shot, expected, verdict, feedback, item.get("reference_assets"))
             if prepared is not None:
                 sel, target = prepared
                 pending.append((shot, sel, verdict, feedback, target))
