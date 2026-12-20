@@ -405,8 +405,14 @@
           return `<a href="${url}" download>Vietnamese subtitles</a>`;
         return `<img class="media zoom" src="${url}" alt="Generated reference or storyboard candidate" loading="lazy">`;
       }
+      function dependencyMessage(j) {
+        return j?.status === "pending" && j.waiting_on?.length
+          ? "Waiting for " + j.waiting_on.map((id) => "#" + id).join(", ")
+          : "";
+      }
       function waiting(j) {
-        return `<div class="media-placeholder">${esc(labels[j?.status] || "Waiting for approval")}</div>${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+        const dependencies = dependencyMessage(j);
+        return `<div class="media-placeholder">${esc(labels[j?.status] || "Waiting for approval")}</div>${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
       }
       function reviewIds(scene, shot, sel) {
         return `data-scene="${scene}" data-shot="${shot}" data-revision="${sel.revision}"`;
@@ -520,7 +526,7 @@
           body += `<p class="muted">Approve stills as a scene batch. Approve the first three pilot clips before the remaining video queue opens.</p>${plan.scenes.map((s) => `<section class="scene"><div class="scene-head"><h2>${esc(s.id)} · ${esc(s.title)}</h2>${btn("Approve selected stills", "batch", `data-scene="${s.id}"`, true)}</div><div class="grid">${s.shots.map((x) => shotCard(s, x)).join("")}</div></section>`).join("")}`;
         }
         if (tab === "jobs") {
-          body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile approvals", "sync")}${jobs.map((j) => `<div class="job"><b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br><small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}${["failed", "pending"].includes(j.status) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}</div>`).join("")}</section>`;
+          body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile and dispatch", "sync")}${jobs.map((j) => `<div class="job"><b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br><small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}${j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}</div>`).join("")}</section>`;
         }
         if (tab === "final") {
           body += `<section class="panel"><h2>Final episode</h2>${exportVideo || waiting(exportJob)}${media(exportJob, ".srt")} ${exportVideo ? (state.export.approved ? '<p class="good">Final episode approved</p>' : btn("Approve full episode", "final", "", true)) : ""}<p class="muted">The export contains only individually approved video takes. Return to the scene to revise a shot.</p></section>`;

@@ -74,6 +74,8 @@ Cron runs a tick every 10 minutes. When a job ends `Done`, its executor also run
 tick at once, so the jobs that needed it start without waiting for cron if resources
 allow. Both take the same `state/dispatch.lock`: when it is busy, a cron tick exits, and
 the tick after a Done waits up to 60 s for it. Both write to `logs/dispatch.log`.
+The film review API also requests a tick after a successful review that may queue work,
+a reconciliation or a manual retry, using the same lock and log.
 
 A handler ends with `Done`, `Retry` (after `retry_after_min`), `Cooldown` (the whole
 kind waits; `youtube_upload` after a quota 403, for `cooldown_after_quota_h`) or

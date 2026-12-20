@@ -1,17 +1,36 @@
 """FastAPI review API. Bind to loopback behind Tailscale Serve."""
 
+import logging
 import os
+import subprocess
+import sys
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from tellio.adapters.config import ROOT
 from tellio.film import review
 from tellio.film.project import Project, object_hash, read
-from tellio.kernel.paths import DATABASE
+from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
+
+
+def request_dispatch(database):
+    """Run the shared dispatcher after a review response, independently of the web server."""
+    try:
+        DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with DISPATCH_LOG.open("a", encoding="utf-8") as log:
+            print("after a film review:", file=log, flush=True)
+            command = [sys.executable, "-u", "-m", "tellio", "--database", str(database), "dispatch", "--wait", "60"]
+            # The NAS dashboard is a user service. Keep its detached workers out of
+            # the dashboard's cgroup so restarting the UI cannot kill a render.
+            if os.environ.get("INVOCATION_ID"):
+                command = ["systemd-run", "--user", "--scope", "--quiet", *command]
+            subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True)
+    except (OSError, subprocess.SubprocessError):
+        logging.getLogger(__name__).exception("Film review dispatch failed; the scheduled tick will retry")
 
 
 class Decision(BaseModel):
@@ -64,12 +83,14 @@ def create_app(root=None, database=None, owner=None):
         except (ValueError, FileNotFoundError):
             raise HTTPException(404, "Episode not found") from None
 
-    def execute(operation, *args):
+    def execute(operation, *args, background_tasks=None):
         try:
             with JobStore(database) as store:
                 operation(args[0], store, *args[1:])
         except (ValueError, KeyError, StopIteration, FileNotFoundError) as error:
             raise HTTPException(409, str(error)) from None
+        if background_tasks is not None:
+            background_tasks.add_task(request_dispatch, database)
         return {"ok": True}
 
     @app.get("/", dependencies=auth)
@@ -91,11 +112,13 @@ def create_app(root=None, database=None, owner=None):
                 scene["shots"] = [p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"])
                                   for shot in scene["shots"]]
             jobs = []
-            for job in store.all().values():
+            all_jobs = store.all()
+            for job in all_jobs.values():
                 if not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
                     continue
                 item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
-                        "error": job.last_error, "blocked": job.blocked_reason}
+                        "error": job.last_error, "blocked": job.blocked_reason, "depends_on": job.depends_on,
+                        "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"]}
                 item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
                                  for m in review.job_media(p, job)]
                 if job.status == "done" and job.checkpoint.get("manifest"):
@@ -118,39 +141,41 @@ def create_app(root=None, database=None, owner=None):
             return FileResponse(path, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/episodes/{story}/{episode}/plan", dependencies=auth)
-    def approve_plan(story: str, episode: str, action: Decision):
-        return execute(review.approve_plan, project(story, episode), action.expected_revision)
+    def approve_plan(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
+        return execute(review.approve_plan, project(story, episode), action.expected_revision, background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/assets", dependencies=auth)
-    def asset_review(story: str, episode: str, action: Decision):
+    def asset_review(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
         return execute(review.review_asset, project(story, episode), action.asset, action.expected_revision,
-                       action.verdict, action.feedback, action.voice)
+                       action.verdict, action.feedback, action.voice, background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/assets/approve", dependencies=auth)
-    def asset_batch(story: str, episode: str, action: AssetBatch):
-        return execute(review.approve_assets, project(story, episode), action.expected_revision, action.assets)
+    def asset_batch(story: str, episode: str, action: AssetBatch, background_tasks: BackgroundTasks):
+        return execute(review.approve_assets, project(story, episode), action.expected_revision, action.assets,
+                       background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/scenes/{scene}/approve-stills", dependencies=auth)
-    def stills(story: str, episode: str, scene: str, batch: Batch):
-        return execute(review.review_stills, project(story, episode), scene, [item.model_dump() for item in batch.reviews])
+    def stills(story: str, episode: str, scene: str, batch: Batch, background_tasks: BackgroundTasks):
+        return execute(review.review_stills, project(story, episode), scene, [item.model_dump() for item in batch.reviews],
+                       background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/takes", dependencies=auth)
-    def take(story: str, episode: str, action: Decision):
+    def take(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
         return execute(review.review_take, project(story, episode), action.scene, action.shot, action.expected_revision,
-                       action.verdict, action.feedback)
+                       action.verdict, action.feedback, background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/revise", dependencies=auth)
-    def revise(story: str, episode: str, action: Decision):
+    def revise(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
         changes = {field: getattr(action, field) for field in ("seconds", "dialogue", "motion") if getattr(action, field) is not None}
         return execute(review.revise_still, project(story, episode), action.scene, action.shot, action.expected_revision,
-                       action.feedback, changes)
+                       action.feedback, changes, background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/export", dependencies=auth)
     def export(story: str, episode: str, action: Decision):
         return execute(review.approve_export, project(story, episode), action.expected_revision, action.version)
 
     @app.post("/api/episodes/{story}/{episode}/jobs/{job_id}/retry", dependencies=auth)
-    def retry(story: str, episode: str, job_id: int):
+    def retry(story: str, episode: str, job_id: int, background_tasks: BackgroundTasks):
         p = project(story, episode)
         with JobStore(database) as store:
             job = store.get(job_id)
@@ -160,13 +185,15 @@ def create_app(root=None, database=None, owner=None):
                 store.retry(job_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
+        background_tasks.add_task(request_dispatch, database)
         return {"ok": True}
 
     @app.post("/api/episodes/{story}/{episode}/sync", dependencies=auth)
-    def reconcile(story: str, episode: str):
+    def reconcile(story: str, episode: str, background_tasks: BackgroundTasks):
         p = project(story, episode)
         with JobStore(database) as store, p.lock():
             review.sync(p, store)
+        background_tasks.add_task(request_dispatch, database)
         return {"ok": True}
 
     return app

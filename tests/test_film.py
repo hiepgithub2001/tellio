@@ -162,10 +162,42 @@ class FilmTests(unittest.TestCase):
         ref = next(j for j in overview["jobs"] if j["kind"] == "film_reference")
         self.assertEqual(client.get(url + "/artifacts/" + ref["media"][0]["id"], headers=headers).content, b"media")
         self.assertEqual(client.get(url + "/artifacts/unknown", headers=headers).status_code, 404)
-        self.assertEqual(client.post(url + "/sync", headers=headers).status_code, 403)
-        self.assertEqual(client.post(url + "/sync", headers={**headers, "X-Tellio-Review": "1"}).status_code, 200)
+        with patch("tellio.film.web.app.request_dispatch") as dispatch:
+            self.assertEqual(client.post(url + "/sync", headers=headers).status_code, 403)
+            dispatch.assert_not_called()
+            self.assertEqual(client.post(url + "/sync", headers={**headers, "X-Tellio-Review": "1"}).status_code, 200)
+            dispatch.assert_called_once_with(self.store.path)
         self.assertEqual(client.get("/", headers=headers).status_code, 200)
         self.assertRaises(ValueError, self.project.path, "../secrets/token")
+
+    def test_review_dispatch_after_dependency_jobs_are_saved(self):
+        self.prepare()
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test", "X-Tellio-Review": "1"}
+        url = "/api/episodes/story/0001"
+
+        def verify_jobs(database):
+            self.assertEqual(database, self.store.path)
+            with JobStore(database) as store:
+                clips = [j for j in store.all().values() if j.kind == "film_clip"]
+                checks = [j for j in store.all().values() if j.kind == "film_check"]
+                self.assertEqual(len(clips), 1)
+                self.assertEqual(checks[0].depends_on, [clips[0].id])
+
+        with patch("tellio.film.web.app.request_dispatch", side_effect=verify_jobs) as dispatch:
+            response = client.post(url + "/scenes/001/approve-stills", headers=headers,
+                                   json={"reviews": [{"shot": "001", "expected_revision": 0, "verdict": "approve"}]})
+            self.assertEqual(response.status_code, 200)
+            dispatch.assert_called_once_with(self.store.path)
+            clip = self.jobs("film_clip")[0]
+            overview = client.get(url, headers=headers).json()
+            check = next(j for j in overview["jobs"] if j["kind"] == "film_check")
+            self.assertEqual(check["depends_on"], [clip.id])
+            self.assertEqual(check["waiting_on"], [clip.id])
+            self.assertEqual(client.post(url + "/jobs/9999/retry", headers=headers).status_code, 404)
+            self.assertEqual(dispatch.call_count, 1)
+            self.assertEqual(client.post(url + f"/jobs/{clip.id}/retry", headers=headers).status_code, 200)
+            self.assertEqual(dispatch.call_count, 2)
 
     def test_workflow_templates_and_registry(self):
         kinds = ["film_plan", "film_reference", "film_voice", "film_keyframe", "film_clip", "film_check", "film_merge"]

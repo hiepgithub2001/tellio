@@ -199,7 +199,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog="Pipeline commands: " + ", ".join([*COMMANDS, *NATIVE]))
     parser.add_argument("--database", type=Path, default=paths.DATABASE, help="the jobs SQLite file")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("dispatch", help="one tick: start every job that fits now, then exit (cron)")
+    dispatch = commands.add_parser("dispatch", help="one tick: start every job that fits now, then exit (cron)")
+    dispatch.add_argument("--wait", type=int, default=0, help="seconds to wait for a busy dispatcher lock")
     run = commands.add_parser("exec", help="run one job (started by dispatch)")
     run.add_argument("id", type=int)
     run.add_argument("--lock-fd", type=int, required=True, help="the inherited job lock")
@@ -238,7 +239,7 @@ def main(argv=None):
     try:
         with JobStore(args.database) as store:
             if args.command == "dispatch":
-                _dispatch(store)
+                _dispatch(store, wait=args.wait)
             elif args.command == "exec":
                 _exec(store, args)
             else:
