@@ -99,6 +99,11 @@ class DeployTests(unittest.TestCase):
         self.assertIn("requirements.txt changed", self.deploy())
         self.assertEqual(self.tested, [])
 
+    def test_development_dependency_change_needs_a_hand(self):
+        self.push("requirements-dev.txt", "flake8==7.3.0\n")
+        self.assertIn("requirements-dev.txt changed", self.deploy())
+        self.assertEqual(self.tested, [])
+
     def test_waits_for_a_running_tick(self):
         self.push()
         self.state.mkdir()
@@ -112,7 +117,9 @@ class DeployTests(unittest.TestCase):
 
     def test_real_test_run_in_a_temporary_checkout(self):
         (self.other / "tests").mkdir()
-        (self.other / "tests" / "run.py").write_text("import sys; print('all tests passed'); sys.exit(0)\n")
+        (self.other / "tests" / "run.py").write_text(
+            "import sys\nassert '--lint' in sys.argv\nprint('all tests passed')\n"
+        )
         new = self.push()
         git.fetch(self.here)
         passed, output = deploying.run_tests(self.here, new)

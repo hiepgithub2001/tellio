@@ -14,14 +14,14 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
 
-from tellio.kernel import clock, dispatcher, executor, resources
-from tellio.kernel.admit import admit
-from tellio.kernel.job import Cooldown, Done, Fatal, Retry
-from tellio.kernel.locks import try_lock
-from tellio.kernel.registry import HANDLERS, Handler, register
-from tellio.kernel.spawn import spawn
-from tellio.kernel.store import JobStore
-from tellio.kernel.walk import candidates
+from tellio.kernel import clock, dispatcher, executor, resources  # noqa: E402
+from tellio.kernel.admit import admit  # noqa: E402
+from tellio.kernel.job import Cooldown, Done, Fatal, Retry  # noqa: E402
+from tellio.kernel.locks import try_lock  # noqa: E402
+from tellio.kernel.registry import HANDLERS, Handler, register  # noqa: E402
+from tellio.kernel.spawn import spawn  # noqa: E402
+from tellio.kernel.store import JobStore  # noqa: E402
+from tellio.kernel.walk import candidates  # noqa: E402
 
 RESULTS = {}
 
@@ -464,6 +464,7 @@ class ImportRuleTests(unittest.TestCase):
     def test_only_these_packages(self):
         folders = sorted(p.name for p in (SRC / "tellio").iterdir() if p.is_dir() and p.name != "__pycache__")
         self.assertEqual(folders, ["adapters", "kernel", "kinds", "shared"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

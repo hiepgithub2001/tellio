@@ -9,8 +9,8 @@
      is uploaded as soon as it is made, before the next group is rendered. If YouTube
      refuses (daily quota), the remaining groups are still rendered.
 
-Chapters must be fetched first (tellio fetch-truyenfull, tellio fetch-youtube-video or tellio fetch-youtube-playlist). Every step skips finished work,
-so after a crash, a dropped connection or a full quota just run it again.
+Chapters must be fetched first (tellio fetch-truyenfull, tellio fetch-youtube-video or tellio fetch-youtube-playlist).
+Every step skips finished work, so after a crash, a dropped connection or a full quota just run it again.
 
 Usage:
   tellio publish --chapters 21-40 --dry-run   # what would be made and uploaded

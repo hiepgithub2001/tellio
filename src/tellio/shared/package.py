@@ -20,8 +20,8 @@ from tempfile import NamedTemporaryFile
 
 from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, set_status, story_dir
 from tellio.shared.arguments import chapter_parser
-from tellio.adapters.ffmpeg import FFMPEG, ffmpeg, part
-from tellio.shared.subtitles import make_srt, pieces, stamp
+from tellio.adapters.ffmpeg import ffmpeg, part
+from tellio.shared.subtitles import make_srt
 
 FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
 

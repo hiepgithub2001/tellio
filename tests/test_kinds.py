@@ -16,16 +16,16 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from tellio import cli, migrate
-from tellio.adapters import storage, youtube
-from tellio.adapters.youtube import QuotaExceeded, UploadSession, UploadUncertain, prepare_resumable
-from tellio.kernel.context import Context
-from tellio.kernel.job import Cooldown, Done, Fatal, Retry
-from tellio.kernel.registry import HANDLERS, load_kinds
-from tellio.kernel.store import JobStore
-from tellio.kinds.youtube_upload import handler as upload_module
-from tellio.kinds.youtube_upload import plan
-from tellio.shared.video import mp4_path, srt_path
+from tellio import cli, migrate  # noqa: E402
+from tellio.adapters import storage, youtube  # noqa: E402
+from tellio.adapters.youtube import QuotaExceeded, UploadSession, UploadUncertain, prepare_resumable  # noqa: E402
+from tellio.kernel.context import Context  # noqa: E402
+from tellio.kernel.job import Cooldown, Done, Fatal, Retry  # noqa: E402
+from tellio.kernel.registry import HANDLERS, load_kinds  # noqa: E402
+from tellio.kernel.store import JobStore  # noqa: E402
+from tellio.kinds.youtube_upload import handler as upload_module  # noqa: E402
+from tellio.kinds.youtube_upload import plan  # noqa: E402
+from tellio.shared.video import mp4_path, srt_path  # noqa: E402
 
 KINDS = ["fetch_truyenfull", "fetch_youtube", "import_pdf", "whisper_subtitles", "audiobook_render", "youtube_upload", "film_dubbing"]
 load_kinds(KINDS)
@@ -221,6 +221,7 @@ class YoutubeUploadTests(Base):
             outcome, _, _ = self.run_upload(FakeYouTube(), {"story": "s", "chapters": [1]})
         self.assertIsInstance(outcome, Retry)
         self.assertIn("long uploads", outcome.reason)
+
 
 class ResumableTests(Base):
     def test_resumable_upload_checkpoints_before_media_transfer(self):
@@ -467,7 +468,10 @@ class MigrateTests(Base):
         self.assertEqual(counts, {("youtube_upload", "done"): 1, ("youtube_upload", "pending"): 5,
                                   ("youtube_upload", "failed"): 1, ("audiobook_render", "pending"): 1})
         jobs = {(j.kind, j.payload["story"], j.payload["chapters"][0]): j for j in self.store.all().values()}
-        up = lambda story, n: jobs["youtube_upload", story, n]
+
+        def up(story, n):
+            return jobs["youtube_upload", story, n]
+
         self.assertEqual(up("a", 3).status, "pending")
         self.assertEqual((up("a", 3).run_after, up("a", 3).attempts), (5000, 2))
         self.assertTrue(up("a", 3).last_error.startswith("cooldown: "))

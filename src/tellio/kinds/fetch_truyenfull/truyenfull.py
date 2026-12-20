@@ -28,6 +28,9 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
+from tellio.adapters import web
+from tellio.adapters.config import ROOT
+
 # --- fix these if the text comes out wrong (run with --inspect to see) ---
 CONFIG = {
     "chapter_link_selector": "a[href*='chuong-']",
@@ -35,9 +38,6 @@ CONFIG = {
     # tried in order for the per-chapter title; book <h1> is the last resort
     "title_selector": "a.chapter-title, h2.chapter-title, .chapter-title, h2",
 }
-
-from tellio.adapters import web
-from tellio.adapters.config import ROOT
 
 
 def clean_block(node):

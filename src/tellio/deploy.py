@@ -1,10 +1,10 @@
-"""Deploy: bring this checkout up to origin/main once every test passes on that commit.
+"""Deploy: bring this checkout up to origin/main once lint and tests pass on that commit.
 
 The NAS runs Tellio from this checkout, and the GPU PC uses the same folder over NFS, so
 updating the checkout deploys both. Cron runs `tellio deploy` every 5 minutes. It changes
 nothing when this checkout is not on main, has changed tracked files or commits origin
-lacks, when requirements.txt or pyproject.toml changed (install those by hand), or when
-the tests fail on the new commit (that commit is not tested again; a newer one is).
+lacks, when requirements files or pyproject.toml changed (install dependencies by hand),
+or when checks fail on the new commit (that commit is not tested again; a newer one is).
 """
 
 import os
@@ -19,7 +19,7 @@ from tellio.adapters.config import ROOT
 from tellio.kernel import paths
 from tellio.kernel.locks import try_lock
 
-DEPENDENCIES = ("requirements.txt", "pyproject.toml")
+DEPENDENCIES = ("requirements.txt", "requirements-dev.txt", "pyproject.toml")
 
 
 def run_tests(repo, commit):
@@ -30,7 +30,7 @@ def run_tests(repo, commit):
         try:
             env = {k: v for k, v in os.environ.items() if k != "TELLIO_ROOT"}  # never the live folder
             env["PYTHONPATH"] = str(tree / "src")
-            result = subprocess.run([sys.executable, "tests/run.py"], cwd=tree, env=env,
+            result = subprocess.run([sys.executable, "tests/run.py", "--lint"], cwd=tree, env=env,
                                     capture_output=True, text=True, timeout=900)
             return result.returncode == 0, (result.stdout + result.stderr).strip()[-2000:]
         finally:

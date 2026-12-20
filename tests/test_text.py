@@ -7,11 +7,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from tellio.shared.clean import clean_text  # noqa: E402
-from tellio.shared.package import make_srt, pieces, stamp  # noqa: E402
+from tellio.shared.subtitles import make_srt, pieces, stamp, shift_srt  # noqa: E402
+from tellio.shared.video import clock  # noqa: E402
 from tellio.shared.split import make_blocks  # noqa: E402
 from tellio.kinds.fetch_truyenfull.truyenfull import continuous_chapter_title, group_chapter_links  # noqa: E402
-from tellio.kinds.youtube_upload.uploader import clock, group_metadata, has_books_and_dedicated_target, metadata, pending_playlists, shift_srt  # noqa: E402
-from tellio.kinds.fetch_youtube.playlist import book_title, chapter_titles
+from tellio.kinds.youtube_upload.metadata import (  # noqa: E402
+    group_metadata, has_books_and_dedicated_target, metadata, pending_playlists,
+)
+from tellio.kinds.fetch_youtube.playlist import book_title, chapter_titles  # noqa: E402
 from tellio.kinds.fetch_youtube.video import slugify  # noqa: E402
 from tellio.kinds.fetch_youtube.video import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
 

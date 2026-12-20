@@ -26,15 +26,13 @@ Usage:
 """
 
 from tellio.shared.arguments import chapter_parser
-from tellio.adapters.config import CONFIG, ROOT, load_config
-from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, save_chapters, save_json, story_dir
-from tellio.adapters.ffmpeg import FFMPEG, ffmpeg
+from tellio.adapters.config import load_config
+from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, save_chapters, story_dir
 from tellio.shared.video import build_group, clock, mp4_path, mp4_seconds
-from tellio.shared.subtitles import shift_srt, stamp
 from tellio.kinds.youtube_upload.metadata import group_metadata, has_books_and_dedicated_target, metadata, pending_playlists
-from tellio.adapters.youtube import (upload_lock, CLIENT, REDIRECT, SCOPES, SECRETS, TOKEN, QuotaExceeded, call, create_playlist, daily_limit,
-                                              login, long_uploads_allowed, other_channel_playlist,
-                                              playlist_pages, prepare_resumable, remove_from_playlist, upload_subtitles, UploadUncertain)
+from tellio.adapters.youtube import (upload_lock, TOKEN, QuotaExceeded, call, create_playlist, daily_limit,
+                                     login, long_uploads_allowed, other_channel_playlist,
+                                     prepare_resumable, remove_from_playlist, upload_subtitles, UploadUncertain)
 from tellio.shared.package import find_cover
 
 SHORT_LIMIT = 15 * 60
@@ -99,7 +97,8 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy, session=None, strict
     cover = find_cover(slug)
     if not all(c.get("youtube_thumbnail") for c in chs):
         try:
-            call(yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(cover), mimetype="image/jpeg" if cover.suffix == ".jpg" else "image/png")))
+            media = MediaFileUpload(str(cover), mimetype="image/jpeg" if cover.suffix == ".jpg" else "image/png")
+            call(yt.thumbnails().set(videoId=vid, media_body=media))
             mark("youtube_thumbnail", True)
             save_chapters(slug, chs)
         except HttpError as e:  # custom thumbnails need a phone-verified channel

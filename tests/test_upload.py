@@ -269,6 +269,7 @@ class PublishTests(Base):
 
     def test_render_failure_and_missing_mp4(self):
         mp4_path(self.slug, 2).unlink()
+
         def fail(slug, chapters):
             raise OSError("ssh")
         with patch.object(publish.gpu_worker, "render", fail), self.assertRaises(SystemExit) as stop:

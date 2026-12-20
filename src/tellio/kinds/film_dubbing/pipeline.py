@@ -92,7 +92,8 @@ def prepare(film_name, audio=None, srt=None):
 
 def voice_on_gpu(name):
     """Voice the lines of films/<name>/script.json where the TTS model is."""
-    code = ("import sys; from pathlib import Path; from tellio.adapters.storage import film_dir; from tellio.adapters.config import load_config; "
+    code = ("import sys; from pathlib import Path; from tellio.adapters.storage import film_dir; "
+            "from tellio.adapters.config import load_config; "
             "from tellio.shared.voice import load_tts, check_voice, voice_folder; "
             "cfg = load_config('voice.json'); v = load_config('dub.json')['voice']; "
             "tts = load_tts(); check_voice(tts, v); "

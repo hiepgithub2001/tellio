@@ -504,6 +504,9 @@ One-time setup (about 10 minutes):
 ## Tests, CI and deploy
 
 ```bash
+.venv/bin/pip install -r requirements-dev.txt    # lint and coverage tools (also needed for NAS deploy)
+.venv/bin/python -m flake8 src tests           # lint only
+.venv/bin/python tests/run.py --lint           # lint and test, as on the NAS
 .venv/bin/python tests/run.py                  # every tests/test_*.py, after a compile check
 .venv/bin/python tests/test_upload.py          # one file
 ```
@@ -511,9 +514,10 @@ One-time setup (about 10 minutes):
 Tests need no TTS model, GPU PC, YouTube account or network: a fake TTS, a fake YouTube API
 and a fake web site stand in, and ffmpeg makes real 1-2 s clips in a temporary folder.
 
-**CI** (`.github/workflows/ci.yml`, GitHub Actions) runs on every push and pull request:
-`tests/run.py --coverage`, then a coverage report in the run's summary. It fails when a test
-fails or coverage drops below **70%** (`fail_under` in `.coveragerc`).
+**CI** (`.github/workflows/ci.yml`, GitHub Actions) runs two checks on every push and pull request.
+Flake8 checks `src` and `tests` for Python errors and style violations using `.flake8` (140-character
+line limit). The test job runs `tests/run.py --coverage`, with a coverage report in the run's summary.
+CI fails when lint or tests fail, or coverage drops below **70%** (`fail_under` in `.coveragerc`).
 
 **Deploy** is pull-based: the NAS runs Tellio from this checkout, and the GPU PC uses the
 same folder over NFS, so updating the checkout deploys both. Every 5 minutes cron runs
@@ -522,9 +526,9 @@ same folder over NFS, so updating the checkout deploys both. Every 5 minutes cro
 1. Fetch origin. Nothing new: stop, silently.
 2. Skip when the checkout is not on main, has changed tracked files, or has commits
    origin lacks (work in progress here is never overwritten).
-3. Skip when `requirements.txt` or `pyproject.toml` changed: install the dependencies by
+3. Skip when `requirements.txt`, `requirements-dev.txt` or `pyproject.toml` changed: install the dependencies by
    hand, then `git merge --ff-only origin/main`.
-4. Run `tests/run.py` on the new commit in a temporary checkout. A failure keeps the old
+4. Run `tests/run.py --lint` on the new commit in a temporary checkout. A failure keeps the old
    code, and that commit is not tested again; a newer commit is.
 5. Wait for no dispatcher tick to be running, then `git merge --ff-only`.
 

@@ -93,7 +93,8 @@ def main():
     p.add_argument("slug")
     p.add_argument("url", help="the playlist (or a video link that carries it)")
     p.add_argument("--videos", help="playlist positions, e.g. 5,9,10 (default: those without subtitles)")
-    p.add_argument("--prompt", default="", help="names to spell right; off by default: on this narration it fixed nothing, and a long one lost text")
+    p.add_argument("--prompt", default="",
+                   help="names to spell right; off by default: on this narration it fixed nothing, and a long one lost text")
     p.add_argument("--model", default="large-v3")
     p.add_argument("--batch", type=int, default=8, help="windows decoded at once; 16 runs out of memory on the 16 GB RTX 4080")
     args = p.parse_args()

@@ -83,7 +83,7 @@ def main():
         chapters.append((name, text))
     (subs / "README.txt").write_text(
         f"{ptitle}\n{args.url}\n" + "".join(f"{n:02d}  {name}  https://www.youtube.com/watch?v={vid}\n"
-                                           for n, ((vid, _), name) in enumerate(zip(videos, names), 1)),
+                                            for n, ((vid, _), name) in enumerate(zip(videos, names), 1)),
         encoding="utf-8")
     if missing:
         raise SystemExit(f"No Vietnamese subtitles for video(s) {', '.join(missing)}: nothing written. "
