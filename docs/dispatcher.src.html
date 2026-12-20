@@ -1,0 +1,1336 @@
+<!doctype html>
+<html lang="en" data-register="blueprint">
+<head>
+<title>Tellio job dispatcher</title>
+<meta name="claude:search" content="A blueprint-style design page for a generic job dispatcher that replaces two fixed render and upload workers. A stepper walks one 10-minute dispatcher tick: lock, recover, probe resources, look up the job's kind, admit, spawn a detached executor. Further figures show resource checks against each kind's peak, the 2-hour YouTube cooldown on a real day's timeline, the executor's outcomes, locks, ranked risks and migration options.">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+.cfg { max-width: 72ch; }
+.risks td:nth-child(2) { white-space: nowrap; }
+.model td:first-child, .locks td:first-child { white-space: nowrap; }
+.life { stroke: currentColor; stroke-dasharray: 3 5; opacity: .35; }
+details.src { margin: .5rem 0; }
+details.src summary { cursor: pointer; padding: .35rem 0; }
+details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-height: 1.45; }
+</style>
+</head>
+<body>
+<nav class="ve-toc" aria-label="Sections"><div><a href="#tick">Tick</a><a href="#build">Questions</a><a href="#today">Today</a><a href="#order">Order</a><a href="#admit">Admission</a><a href="#quota">Quota</a><a href="#exec">Executor</a><a href="#states">States</a><a href="#model">Model</a><a href="#kinds">Kinds</a><a href="#layout">Layout</a><a href="#flow">Flow</a><a href="#code">Code</a><a href="#proof">Proof</a><a href="#locks">Locks</a><a href="#risks">Risks</a><a href="#move">Migration</a></div><span class="pos"></span></nav>
+<main>
+  <header>
+    <p class="eyebrow">Tellio · job queue redesign · draft for review</p>
+    <h1>One dispatcher runs every kind of job; each kind brings its own checks</h1>
+    <p class="lead">Every 10 minutes the dispatcher <b>looks up a job's kind, checks what the GPU PC and the NAS have left, and starts a detached executor</b>. A new kind of job is one handler plus one config entry.</p>
+    <p class="meta">Design for review · nothing built yet · old workers paused 20 Dec 2026, 13:15 UTC · today's code: src/tellio/jobs/ (609 lines)</p>
+  </header>
+
+  <figure class="ve-steps" id="tick">
+    <div class="frame"><svg class="ve-svg" viewBox="0 0 960 660" aria-label="One dispatcher tick: lock, recover, probe each resource once, take the next eligible job, look up its kind in the registry, admit it if every check passes or skip it, claim and spawn a detached executor, then loop to the next job or exit.">
+      <rect class="ve-bnd" x="580" y="30" width="350" height="306" rx="6"/>
+      <text class="ve-bnd-t" x="594" y="50">registry · by kind</text>
+
+      <path class="ve-e" data-s="0 2" d="M280 86V106"/>
+      <path class="ve-e" data-s="0 3" d="M280 162V182"/>
+      <path class="ve-e" data-s="0 4" d="M280 238V258"/>
+      <path class="ve-e" data-s="0 5" d="M280 314V334"/>
+      <path class="ve-e" data-s="0 6" d="M280 390V410"/>
+      <path class="ve-e" data-s="0 7" d="M280 466V486"/>
+      <path class="ve-e" data-s="0 8" d="M280 542V578"/>
+      <path class="ve-e is-async" data-s="0 5" d="M520 362H640V336"/>
+      <path class="ve-e" data-s="0 6" d="M520 438H600"/>
+      <path class="ve-e is-hot" data-s="0 7" d="M520 514H600"/>
+      <path class="ve-e is-async" data-s="0 7" d="M40 514H12V286H40"/>
+      <text class="ve-el r" x="648" y="354">reads</text>
+      <text class="ve-el" x="560" y="430">no</text>
+      <text class="ve-el" x="560" y="506">spawns</text>
+      <text class="ve-el r" x="288" y="480">yes</text>
+      <text class="ve-el r" x="288" y="566">none left</text>
+      <text class="ve-tag" x="32" y="400" transform="rotate(-90 32 400)">next job</text>
+
+      <circle class="ve-tok" data-s="7" r="5" style="offset-path: path('M520 514H600')"/>
+      <circle class="ve-tok" data-s="5" r="5" style="offset-path: path('M520 362H640V336')"/>
+
+      <g class="ve-n" data-s="0 1"><rect class="sh" x="40" y="30" width="480" height="56" rx="6"/><text x="280" y="54">1 · Lock</text><text class="sub" x="280" y="72">admission lock (flock) · busy → exit this tick</text></g>
+      <g class="ve-n" data-s="0 2"><rect class="sh" x="40" y="106" width="480" height="56" rx="6"/><text x="280" y="130">2 · Recover</text><text class="sub" x="280" y="148">running jobs: job lock free → executor died → pending</text></g>
+      <g class="ve-n" data-s="0 3"><rect class="sh" x="40" y="182" width="480" height="56" rx="6"/><text x="280" y="206">3 · Probe, once per resource</text><text class="sub" x="280" y="224">GPU VRAM + RAM over SSH · NAS CPU · disk · failed = unknown</text></g>
+      <g class="ve-n" data-s="0 4"><rect class="sh" x="40" y="258" width="480" height="56" rx="6"/><text x="280" y="282">4 · Next eligible job</text><text class="sub" x="280" y="300">top pending job → walk depends_on to one that can run</text></g>
+      <g class="ve-n" data-s="0 5"><rect class="sh" x="40" y="334" width="480" height="56" rx="6"/><text x="280" y="358">5 · Look up its kind</text><text class="sub" x="280" y="376">HANDLERS[kind] + config → cap, peak, can_start()</text></g>
+      <g class="ve-n" data-s="0 6"><rect class="sh" x="40" y="410" width="480" height="56" rx="6"/><text x="280" y="434">6 · Admit? Every check must pass</text><text class="sub" x="280" y="452">cap · remaining ≥ peak · 1 per resource per tick · cooldown</text></g>
+      <g class="ve-n is-key" data-s="0 7"><rect class="sh" x="40" y="486" width="480" height="56" rx="6"/><text x="280" y="510">7 · Claim, then spawn</text><text class="sub" x="280" y="528">BEGIN IMMEDIATE → running · setsid tellio exec &lt;id&gt;</text></g>
+      <g class="ve-n" data-s="0 8"><rect class="sh" x="40" y="578" width="480" height="56" rx="6"/><text x="280" y="602">8 · Exit</text><text class="sub" x="280" y="620">no eligible job left · release the admission lock</text></g>
+
+      <g class="ve-n" data-s="0 5"><rect class="sh" x="596" y="62" width="318" height="56" rx="6"/><text x="755" y="86">audiobook_render</text><text class="sub" x="755" y="104">max 3 · VRAM 4 · RAM 3 · disk 5 GB</text></g>
+      <g class="ve-n" data-s="0 5"><rect class="sh" x="596" y="126" width="318" height="56" rx="6"/><text x="755" y="150">film_dubbing</text><text class="sub" x="755" y="168">max 1 · VRAM 6 · disk 10 GB</text></g>
+      <g class="ve-n" data-s="0 5"><rect class="sh" x="596" y="190" width="318" height="56" rx="6"/><text x="755" y="214">youtube_upload</text><text class="sub" x="755" y="232">max 1 · 2 h cooldown after 403</text></g>
+      <g class="ve-n is-new" data-s="0 5"><rect class="sh" x="596" y="254" width="318" height="56" rx="6"/><text x="755" y="278">join · a new kind</text><text class="sub" x="755" y="296">max 2 · CPU 0.3 · disk 10 GB</text></g>
+      
+      <g class="ve-n" data-s="0 6"><rect class="sh" x="600" y="410" width="320" height="56" rx="6"/><text x="760" y="434">Skip this job</text><text class="sub" x="760" y="452">blocked_reason: gpu_vram 2.1 &lt; 4 GB</text></g>
+      <g class="ve-n" data-s="0 7"><rect class="sh" x="600" y="486" width="320" height="56" rx="6"/><text x="760" y="510">Executor process</text><text class="sub" x="760" y="528">detached · keeps running after the tick</text></g>
+    </svg></div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/8">Cron starts the dispatcher. It takes the admission lock; if another tick still holds it, this one exits.</li>
+        <li data-n="2/8">For each running job, the dispatcher tries the job's lock. If it can take it, the executor died, and the job goes back to pending.</li>
+        <li data-n="3/8">Each resource is measured once: one SSH call reads the GPU PC's free VRAM and RAM. A failed probe counts as no capacity.</li>
+        <li data-n="4/8">The dispatcher takes the top pending job and walks its dependencies to the first job that can run now.</li>
+        <li data-n="5/8">It looks up the job's kind. The handler and its config entry give the cap, the estimated peak use, and any extra check of the kind.</li>
+        <li data-n="6/8">Every check must pass. If one fails, the job is skipped with a reason, and the next job is tried.</li>
+        <li data-n="7/8">The job is claimed in one SQLite transaction, and a detached executor starts. The dispatcher does not wait.</li>
+        <li data-n="8/8">When no eligible job is left, the dispatcher releases the lock and exits until the next tick.</li>
+      </ol>
+      <button data-go="-1" aria-label="Previous step">‹</button><button data-play>Play</button><input type="range" aria-label="Step"><button data-go="1" aria-label="Next step">›</button>
+    </div>
+    <figcaption><span class="fig-n"></span>The dispatcher has no code for any kind: the kind's handler and config entry supply the cap, the peak and any extra check.</figcaption>
+  </figure>
+
+  <section id="build">
+    <div class="sec-head"><p class="ve-label caps">Before building</p><h2>All answered: keep it simple, no job creates another</h2></div>
+    <div class="ve-table"><table>
+      <thead><tr><th>Question</th><th>Answer (20 Dec)</th></tr></thead>
+      <tbody>
+        <tr><td>Rule for everything below</td><td><strong>No automatic jobs.</strong> A person adds every job, together with the jobs it depends on. No follow-ups, no repeats</td></tr>
+        <tr><td>1. adapters/ folder</td><td>Move youtube, gpu, ffmpeg and storage code into <code>adapters/</code> in this change</td></tr>
+        <tr><td>2. Fetching again</td><td>Nothing repeats: a person adds a new fetch job when new chapters are wanted</td></tr>
+        <tr><td>3. Short last group</td><td>No longer a question: groups are jobs a person adds, short or full</td></tr>
+        <tr><td>4. Whisper chain</td><td>No follow-ups: a person adds <code>whisper_subtitles</code>, then the second fetch, with dependencies</td></tr>
+        <tr><td>8. Retry delay</td><td><code>retry_after_min</code> per kind in config: upload 120, the others 30</td></tr>
+        <tr><td>A. Commands</td><td>Keep them all: <code>jobs list</code>, <code>status</code>, <code>add</code>, <code>plan</code>, <code>retry</code>, <code>resolve</code></td></tr>
+        <tr><td>B. Run a failed job again</td><td><code>tellio jobs retry &lt;id&gt;</code> sets it back to pending</td></tr>
+        <tr><td>C. Upload finds no rendered files and no video</td><td>Fatal with the reason; a person adds an <code>audiobook_render</code> job, then runs <code>jobs retry</code></td></tr>
+        <tr><td>D. Manual upload beside a job</td><td>youtube_upload jobs and the manual commands share one upload lock</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Built 20 Dec, with three calls made while building</h3>
+    <div class="ve-table"><table>
+      <thead><tr><th>Choice</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>The fake YouTube lives in the tests, not in <code>adapters/youtube.py</code></td><td>The real adapter carries no test code; the tests replace the one upload call</td></tr>
+        <tr><td><code>jobs.sqlite3</code> uses SQLite's default journal, not WAL</td><td>The NAS backup copies the folder as files; WAL side files break its snapshots. A few writers a tick need no more</td></tr>
+        <tr><td><code>whisper_subtitles</code> halves its batch and runs again when the GPU runs out of memory</td><td>That is what the old restart script did; it is one job, not a new one</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Converting the live tasks (migration step 4)</h3>
+    <div class="ve-table"><table>
+      <thead><tr><th>Old status today</th><th>Count</th><th>Becomes</th></tr></thead>
+      <tbody>
+        <tr><td>UPLOADED</td><td>35</td><td>a youtube_upload job, <code>done</code>, kept as history and as the first link of each story's chain</td></tr>
+        <tr><td>RENDERED</td><td>83</td><td>a youtube_upload job, <code>pending</code>, needing the story's previous upload; no render job (rendering is finished)</td></tr>
+        <tr><td>METADATA_FAILED</td><td>1 (task 36)</td><td>a youtube_upload job, <code>pending</code>, checkpoint <code>youtube_id = GsBwFcK17W4</code>, so only subtitles, thumbnail and playlist run</td></tr>
+        <tr><td>Other statuses</td><td>0</td><td>mapped too (pending or failed), for safety</td></tr>
+      </tbody>
+    </table></div>
+    <p>The new table lives in a new file, <code>state/jobs.sqlite3</code>. The old <code>tasks.sqlite3</code> is kept untouched as a backup. Priorities carry over. A dry run checks counts before and after.</p>
+  </section>
+
+  <section id="today">
+    <div class="sec-head"><p class="ve-label caps">Why change</p><h2>Today each new kind of job costs a worker, new statuses and a cron line</h2></div>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 300" aria-label="Today: two cron lines start two workers with a fixed status path; a dub would add a third worker. Proposed: one cron line starts one dispatcher that reads a registry; a dub adds one registry entry.">
+        <rect class="ve-bnd" x="20" y="20" width="440" height="260" rx="6"/>
+        <text class="ve-bnd-t" x="34" y="42">today</text>
+        <rect class="ve-bnd" x="500" y="20" width="440" height="260" rx="6"/>
+        <text class="ve-bnd-t" x="514" y="42">proposed</text>
+
+        <path class="ve-e" d="M130 84H170"/>
+        <path class="ve-e" d="M130 154H170"/>
+        <path class="ve-e is-new" d="M130 224H170"/>
+        <path class="ve-e" d="M620 154H660"/>
+        <path class="ve-e" d="M800 154H806V84H812"/>
+        <path class="ve-e" d="M800 154H812"/>
+        <path class="ve-e is-new" d="M800 154H806V224H812"/>
+
+        <g class="ve-n"><rect class="sh" x="40" y="62" width="90" height="44" rx="6"/><text x="85" y="89">cron</text></g>
+        <g class="ve-n"><rect class="sh" x="40" y="132" width="90" height="44" rx="6"/><text x="85" y="159">cron</text></g>
+        <g class="ve-n is-new"><rect class="sh" x="40" y="202" width="90" height="44" rx="6"/><text x="85" y="229">+ cron</text></g>
+        <g class="ve-n"><rect class="sh" x="170" y="62" width="270" height="44" rx="6"/><text x="305" y="80">render worker</text><text class="sub" x="305" y="97">PENDING → RENDERING → RENDERED</text></g>
+        <g class="ve-n"><rect class="sh" x="170" y="132" width="270" height="44" rx="6"/><text x="305" y="150">upload worker</text><text class="sub" x="305" y="167">UPLOADING → … → UPLOADED</text></g>
+        <g class="ve-n is-new"><rect class="sh" x="170" y="202" width="270" height="44" rx="6"/><text x="305" y="220">+ dub worker</text><text class="sub" x="305" y="237">+ new statuses, + new lock</text></g>
+
+        <g class="ve-n"><rect class="sh" x="520" y="132" width="100" height="44" rx="6"/><text x="570" y="159">cron</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="660" y="122" width="140" height="64" rx="6"/><text x="730" y="150">dispatcher</text><text class="sub" x="730" y="168">one, generic</text></g>
+        <g class="ve-n"><rect class="sh" x="812" y="62" width="146" height="44" rx="6"/><text class="sub" x="885" y="88">audiobook_render</text></g>
+        <g class="ve-n"><rect class="sh" x="812" y="132" width="146" height="44" rx="6"/><text class="sub" x="885" y="158">youtube_upload</text></g>
+        <g class="ve-n is-new"><rect class="sh" x="812" y="202" width="146" height="44" rx="6"/><text class="sub" x="885" y="228">+ film_dubbing</text></g>
+        <text class="ve-tag" x="700" y="258">new kind = one entry</text>
+        
+      </svg></div>
+      <figcaption><span class="fig-n"></span>The marked parts are what one new kind of job adds: three pieces today, one entry in the proposal.</figcaption>
+    </figure>
+    <p>The current queue works: 35 of 119 videos were uploaded by 20 Dec, and rendering is finished. The fixed status path is the part that does not scale.</p>
+  </section>
+
+  <section id="order">
+    <div class="sec-head"><p class="ve-label caps">Order</p><h2>The dispatcher walks a job's dependencies until it finds one that can run</h2></div>
+    <figure class="ve-steps">
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 280" aria-label="The top pending job A needs B; B needs C; C needs nothing, so the dispatcher runs C first.">
+        <path class="ve-e" data-s="0 2" d="M280 115H360"/>
+        <path class="ve-e" data-s="0 3" d="M600 115H680"/>
+        <path class="ve-e is-hot" data-s="0 3" d="M800 150V196"/>
+        <text class="ve-el" x="320" y="105">needs</text>
+        <text class="ve-el" x="640" y="105">needs</text>
+        <text class="ve-el r" x="808" y="178">can run</text>
+        <circle class="ve-tok" data-s="2" r="5" style="offset-path: path('M280 115H360')"/>
+        <circle class="ve-tok" data-s="3" r="5" style="offset-path: path('M600 115H680V115')"/>
+        <g class="ve-n" data-s="0 1"><rect class="sh" x="40" y="80" width="240" height="70" rx="6"/><text x="160" y="108">Job A · 1203–1252</text><text class="sub" x="160" y="130">youtube_upload · priority 5</text></g>
+        <g class="ve-n" data-s="0 2"><rect class="sh" x="360" y="80" width="240" height="70" rx="6"/><text x="480" y="108">Job B · 1152–1202</text><text class="sub" x="480" y="130">youtube_upload · pending</text></g>
+        <g class="ve-n" data-s="0 3"><rect class="sh" x="680" y="80" width="240" height="70" rx="6"/><text x="800" y="108">Job C · 1102–1151</text><text class="sub" x="800" y="130">youtube_upload · no needs</text></g>
+        <g class="ve-n is-key" data-s="0 3"><rect class="sh" x="680" y="196" width="240" height="56" rx="6"/><text x="800" y="220">Admit and run C</text><text class="sub" x="800" y="238">A and B wait for later ticks</text></g>
+      </svg></div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">The dispatcher picks the top pending job, A.</li>
+          <li data-n="2/3">A needs B, and B is not done, so the dispatcher moves to B.</li>
+          <li data-n="3/3">B needs C. C needs nothing, so C is the job to admit now.</li>
+        </ol>
+        <button data-go="-1" aria-label="Previous step">‹</button><button data-play>Play</button><input type="range" aria-label="Step"><button data-go="1" aria-label="Next step">›</button>
+      </div>
+      <figcaption><span class="fig-n"></span>The dependencies of the most important job run first, so one priority field decides which story goes first.</figcaption>
+    </figure>
+    <div class="ve-table"><table>
+      <thead><tr><th>Case in the walk</th><th>Rule</th></tr></thead>
+      <tbody>
+        <tr><td>A job needs several jobs</td><td>Walk to the first one that is not done. A job is ready only when all of them are done</td></tr>
+        <tr><td>The end of the chain is running, or waiting for a retry</td><td>Nothing in this chain can start; go to the next pending job by priority</td></tr>
+        <tr><td>A job in the chain failed for good</td><td>The top job gets a blocked reason, "waiting on job 42 (failed)"; go to the next pending job</td></tr>
+        <tr><td>A cycle: A needs B, B needs A</td><td>A visited set stops the walk; blocked reason "dependency cycle"</td></tr>
+      </tbody>
+    </table></div>
+    <p>Within one story, upload N+1 needs upload N, so videos go up in chapter order. A new book goes first by giving its top job a higher priority.</p>
+  </section>
+
+  <section id="admit">
+    <div class="sec-head"><p class="ve-label caps">Admission</p><h2>A job starts only when what is left now covers its kind's peak</h2></div>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 300" aria-label="Three render admissions. GPU VRAM: 12.4 of 16 GB free covers the 4 GB peak, admit. GPU PC RAM: 2 of 15 GB free does not cover the 3 GB peak, skip. GPU PC off: the probe fails, unknown counts as no, skip.">
+        <text class="ve-tag" x="110" y="74">GPU VRAM</text>
+        <text class="ve-tag" x="110" y="164">GPU PC RAM</text>
+        <text class="ve-tag" x="110" y="254">GPU PC off</text>
+
+        <rect class="ve-slot" x="220" y="60" width="600" height="22" rx="3"/>
+        <rect class="ve-slot is-on" x="220" y="60" width="135" height="22" rx="3"/>
+        <g class="ve-dim is-key"><path class="ext" d="M355 52V90M505 52V90"/><path class="ln" d="M355 46H505M351 50l8-8M501 50l8-8"/><text x="430" y="40">audiobook_render peak 4 GB</text></g>
+        <text class="ve-tag" x="288" y="104">used 3.6 GB</text>
+        <text class="ve-tag" x="660" y="104">free 12.4 of 16 GB</text>
+        <text class="ve-tag key" x="890" y="75">admit</text>
+
+        <rect class="ve-slot" x="220" y="150" width="600" height="22" rx="3"/>
+        <rect class="ve-slot is-on" x="220" y="150" width="520" height="22" rx="3"/>
+        <g class="ve-dim"><path class="ext" d="M740 142V180"/><path class="ln" d="M740 136H860M736 140l8-8M856 140l8-8"/><text x="800" y="128">peak 3 GB</text></g>
+        <text class="ve-x" x="838" y="166">✕</text>
+        <text class="ve-tag" x="480" y="194">used 13 GB</text>
+        <text class="ve-tag" x="780" y="194">free 2 of 15 GB</text>
+        <text class="ve-tag risk" x="905" y="165">skip</text>
+
+        <rect class="ve-slot" x="220" y="240" width="600" height="22" rx="3" stroke-dasharray="5 4"/>
+        <text class="ve-tag" x="520" y="284">probe failed over SSH → unknown</text>
+        <text class="ve-tag risk" x="890" y="255">skip</text>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>The dispatcher compares a live reading with the kind's estimated peak; nothing is reserved, and unknown counts as no (example readings).</figcaption>
+    </figure>
+
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 260" aria-label="A render loads its model about 30 seconds after it starts, so a reading taken in the same tick still shows that VRAM as free. Admitting only one job per resource per tick lets the next tick, 10 minutes later, see the real use.">
+        <path class="ve-axis" d="M200 220H880"/>
+        <text class="ve-axis-t" x="200" y="242">tick 0</text>
+        <text class="ve-axis-t" x="540" y="242">tick +10 min</text>
+        <text class="ve-axis-t" x="880" y="242">+20 min</text>
+
+        <text class="ve-tag" x="100" y="85">same tick</text>
+        <rect class="ve-slot is-on" x="200" y="68" width="22" height="24" rx="3"/>
+        <rect class="ve-slot is-on" x="228" y="68" width="22" height="24" rx="3"/>
+        <text class="ve-x" x="266" y="86">✕</text>
+        <text class="ve-tag risk" x="460" y="85">both read 12.4 GB free → overflow</text>
+
+        <text class="ve-tag" x="100" y="165">one per tick</text>
+        <rect class="ve-slot is-on" x="200" y="148" width="22" height="24" rx="3"/>
+        <rect class="ve-slot is-on" x="540" y="148" width="22" height="24" rx="3"/>
+        <g class="ve-dim is-key"><path class="ext" d="M211 142V124M551 142V124"/><path class="ln" d="M211 130H551M207 134l8-8M547 134l8-8"/><text x="381" y="120">next probe sees its VRAM</text></g>
+        <text class="ve-tag" x="270" y="194">loads in ≈ 30 s</text>
+        <text class="ve-tag key" x="700" y="165">2nd render, true reading</text>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>A job uses its peak only after it loads, so at most one job per resource starts each tick; reaching 3 renders takes 20 minutes.</figcaption>
+    </figure>
+  </section>
+
+  <section id="quota">
+    <div class="sec-head"><p class="ve-label caps">YouTube quota</p><h2>After a quota error, uploads wait 2 hours; nothing is measured</h2></div>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 230" aria-label="On 20 December, 18 uploads ran from 08:00 to 11:10 UTC, then a quota error. Retries every 2 hours are refused until the quota resets at 08:00 UTC the next day; the 09:10 retry is the first to succeed, 1 hour 10 minutes after the reset.">
+        <path class="ve-axis" d="M80 150H880"/>
+        <text class="ve-axis-t" x="80" y="172">08:00</text>
+        <text class="ve-axis-t" x="265" y="172">14:00</text>
+        <text class="ve-axis-t" x="449" y="172">20:00</text>
+        <text class="ve-axis-t" x="634" y="172">02:00</text>
+        <text class="ve-axis-t" x="818" y="172">08:00</text>
+        <text class="ve-tag" x="140" y="196">20 Dec (UTC)</text>
+        <text class="ve-tag" x="818" y="196">21 Dec</text>
+
+        <rect class="ve-slot is-on" x="80" y="126" width="97" height="20" rx="3"/>
+        <text class="ve-tag" x="128" y="116">18 uploads</text>
+        <text class="ve-x" x="177" y="142">✕</text>
+        <text class="ve-tag risk" x="190" y="96">403 at 11:10</text>
+
+        <text class="ve-x" x="239" y="142">✕</text>
+        <text class="ve-x" x="300" y="142">✕</text>
+        <text class="ve-x" x="362" y="142">✕</text>
+        <text class="ve-x" x="423" y="142">✕</text>
+        <text class="ve-x" x="485" y="142">✕</text>
+        <text class="ve-x" x="547" y="142">✕</text>
+        <text class="ve-x" x="608" y="142">✕</text>
+        <text class="ve-x" x="670" y="142">✕</text>
+        <text class="ve-x" x="731" y="142">✕</text>
+        <text class="ve-x" x="793" y="142">✕</text>
+        <text class="ve-tag" x="485" y="116">a retry every 2 h, each refused at once</text>
+
+        <path class="ve-axis" d="M818 60V150" stroke-dasharray="4 4"/>
+        <text class="ve-tag" x="818" y="52">quota resets</text>
+        <g class="ve-n is-key"><rect class="sh" x="847" y="130" width="14" height="14" rx="3"/></g>
+        <g class="ve-dim is-key"><path class="ext" d="M818 74V88M854 74V124"/><path class="ln" d="M818 82H854"/><text x="900" y="86">+1 h 10</text></g>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>Times from the real 20 Dec run: a refused retry costs one small request, and the day's quota is still used in full; only the start shifts by up to 2 hours.</figcaption>
+    </figure>
+    <p>Only a quota 403 starts the cooldown, and it applies to the whole <code>youtube</code> resource, so the 84 waiting uploads do not each retry. A network error or a 500 sends that one job back with its own retry time. The reset is at midnight Pacific: 08:00 UTC in winter, 07:00 in summer.</p>
+  </section>
+
+  <section id="exec">
+    <div class="sec-head"><p class="ve-label caps">Executor</p><h2>An executor owns one job and ends in one of four outcomes</h2></div>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 470" aria-label="tellio exec holds the job lock it inherited, runs the kind's handler, and ends as done, retry, cooldown, or fatal. If the process dies, the next tick's recover() takes the lock and requeues the job.">
+        <path class="ve-e" d="M480 86V106"/>
+        <path class="ve-e" d="M480 162V182"/>
+        <path d="M480 254V280M144 280H816" fill="none" stroke="var(--line)" stroke-width="1.25"/>
+        <path class="ve-e" d="M144 280V300"/>
+        <path class="ve-e" d="M368 280V300"/>
+        <path class="ve-e" d="M592 280V300"/>
+        <path class="ve-e" d="M816 280V300"/>
+        <path class="ve-e is-async" d="M240 218H20V420H40"/>
+        <text class="ve-el r" x="488" y="274">returns an outcome</text>
+        <text class="ve-el" x="130" y="210">process dies</text>
+
+        <g class="ve-n"><rect class="sh" x="240" y="30" width="480" height="56" rx="6"/><text x="480" y="54">tellio exec &lt;job id&gt; --lock-fd N</text><text class="sub" x="480" y="72">spawned detached · output → logs/jobs/&lt;id&gt;.log</text></g>
+        <g class="ve-n"><rect class="sh" x="240" y="106" width="480" height="56" rx="6"/><text x="480" y="130">Hold the job lock it inherited</text><text class="sub" x="480" y="148">the dispatcher took it before spawn · held until exit</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="240" y="182" width="480" height="72" rx="6"/><text x="480" y="208">Run the kind's handler</text><text class="sub" x="480" y="226">HANDLERS[kind](config).run(job, ctx)</text><text class="sub" x="480" y="242">ctx.save() after each step · an exception → Retry</text></g>
+
+        <g class="ve-n"><rect class="sh" x="40" y="300" width="208" height="72" rx="6"/><text x="144" y="326">Done()</text><text class="sub" x="144" y="344">status done</text><text class="sub" x="144" y="360">dependents can run</text></g>
+        <g class="ve-n"><rect class="sh" x="264" y="300" width="208" height="72" rx="6"/><text x="368" y="326">Retry(after)</text><text class="sub" x="368" y="344">pending, run_after</text><text class="sub" x="368" y="360">error: retry_after_min</text></g>
+        <g class="ve-n"><rect class="sh" x="488" y="300" width="208" height="72" rx="6"/><text x="592" y="326">Cooldown(after)</text><text class="sub" x="592" y="344">pending, run_after</text><text class="sub" x="592" y="360">whole kind waits: 2 h</text></g>
+        <g class="ve-n"><rect class="sh" x="712" y="300" width="208" height="72" rx="6"/><text x="816" y="326">Fatal(reason)</text><text class="sub" x="816" y="344">status failed</text><text class="sub" x="816" y="360">a person looks</text></g>
+        <g class="ve-n"><rect class="sh" x="40" y="396" width="880" height="48" rx="6"/><text x="480" y="416">Its lock is free; the job still says running</text><text class="sub" x="480" y="434">next tick, recover() takes the lock → back to pending, attempts + 1</text></g>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>The dispatcher never waits for an executor; it learns the outcome from the job's status on its next tick.</figcaption>
+    </figure>
+    <h3>Recovery: the job lock says the executor is dead; the GPU lock says its work stopped</h3>
+    <div class="ve-table"><table>
+      <thead><tr><th>Case</th><th>Check</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>NAS restart, or an executor crash</td><td>The dispatcher can take <code>state/jobs/&lt;id&gt;.lock</code>. The executor inherits that lock at spawn, and the kernel frees it when the process dies</td><td><code>last_error</code> = executor died, <code>attempts</code> + 1, back to pending in the same tick; the next start saves a new pid</td></tr>
+        <tr><td>A GPU job may still run on the GPU PC</td><td>Each GPU kind (audiobook_render, whisper_subtitles, film_dubbing) holds its own lock on the GPU PC; its <code>can_start()</code> checks that lock is free, like today's <code>gpu.task_idle()</code> for renders</td><td>Held: skip, "earlier run still going on the GPU PC". Free: run again. The orphan is never killed: its output is valid</td></tr>
+        <tr><td>A render hangs on the GPU PC</td><td>Its lock stays held</td><td>Accepted in this phase: the blocked reason shows it, and a person restarts WSL</td></tr>
+      </tbody>
+    </table></div>
+    <h3>A rerun redoes local files and continues outside work</h3>
+    <div class="ve-table"><table>
+      <thead><tr><th>Kind</th><th>On rerun</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>audiobook_render</td><td>Keep the voice clips; rewrite the chapter audio, srt, mp3 and mp4</td><td>A clip is named by a hash of its text and voice and saved as .part, then renamed, so one that exists is complete and current. join and package always write again</td></tr>
+        <tr><td>youtube_upload</td><td>Never start over: resume the saved upload session, or add only the missing subtitles, thumbnail and playlist to the saved youtube_id</td><td>Starting over puts a second copy on YouTube and spends about 1,600 quota units. The video file must not change meanwhile</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="states">
+    <div class="sec-head"><p class="ve-label caps">Job states</p><h2>Four statuses; only the tick starts a job, only a person revives a failed one</h2></div>
+    <figure class="ve-steps">
+      <ve-flow label="Every status a job can have, and what moves it">
+        <ve-node id="new" at="1 2" sub="not yet a row" key>new</ve-node>
+        <ve-node id="waiting" at="5 1" sub="run_after later">pending</ve-node>
+        <ve-node id="pending" at="3 2" sub="due">pending</ve-node>
+        <ve-node id="running" at="5 2" sub="lock held">running</ve-node>
+        <ve-node id="done" at="7 2" sub="final">done</ve-node>
+        <ve-node id="failed" at="5 3" sub="needs you">failed</ve-node>
+        <script type="text/plain" model>
+          init   = { status: "new" }
+          events = {
+            "add": { when: s => s.status === "new", then: s => ({ ...s, status: "pending" }), at: "src/tellio/cli.py:87" },
+            "claim": { when: s => s.status === "pending", then: s => ({ ...s, status: "running" }), at: "src/tellio/kernel/store.py:112" },
+            "Done": { when: s => s.status === "running", then: s => ({ ...s, status: "done" }), at: "src/tellio/kernel/store.py:146" },
+            "Retry": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/store.py:148" },
+            "Cooldown": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/store.py:150" },
+            "error": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/executor.py:30" },
+            "died": { when: s => s.status === "running", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/dispatcher.py:27" },
+            "spawn failed": { when: s => s.status === "running", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/dispatcher.py:78" },
+            "Fatal": { when: s => s.status === "running", then: s => ({ ...s, status: "failed" }), at: "src/tellio/kernel/store.py:152" },
+            "time passes": { when: s => s.status === "waiting", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/walk.py:30" },
+            "retry": { when: s => s.status === "failed" || s.status === "waiting", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/store.py:166" },
+            "resolve": { when: s => s.status === "failed", then: s => ({ ...s, status: "pending" }), at: "src/tellio/cli.py:120" },
+          }
+          state  = s => s.status
+        </script>
+      </ve-flow>
+      <figcaption>A tick claims a due pending job; the handler's outcome decides where it goes; a crash puts it back at once. Two pending boxes: due, and waiting for its run_after (retry time or quota cooldown).</figcaption>
+    </figure>
+    <div class="ve-table"><table>
+      <thead><tr><th>Arrow</th><th>Who</th><th>What changes besides status</th></tr></thead>
+      <tbody>
+        <tr><td>claim</td><td>dispatcher tick, after the dependency walk and admission</td><td>attempts + 1, blocked_reason cleared</td></tr>
+        <tr><td>Retry · Cooldown · error</td><td>executor</td><td>run_after = now + retry_after_min (upload 120 min, others 30), or + 2 h for Cooldown; a cooldown makes every job of that kind wait</td></tr>
+        <tr><td>died · spawn failed</td><td>next tick: the job lock is free, or the executor never started</td><td>run_after = 0, so it can start again at once</td></tr>
+        <tr><td>Fatal</td><td>executor: bad payload, uncertain upload, rendered files missing</td><td>last_error = fatal: reason</td></tr>
+        <tr><td>retry · resolve</td><td>a person: <code>tellio jobs retry</code>, <code>jobs resolve</code></td><td>run_after = 0; resolve also sets or clears the upload checkpoint</td></tr>
+        <tr><td>add (also not drawn: plan and migrate)</td><td>a person: <code>jobs add</code>, <code>jobs plan</code>, <code>jobs migrate</code></td><td>plan and migrate add finished videos as done, and uncertain uploads as failed</td></tr>
+      </tbody>
+    </table></div>
+    <p>A pending job that cannot start keeps its status and records why in <code>blocked_reason</code>: a dependency running, failed, missing or in a cycle; a kind cooldown, cap or disabled kind; a resource unknown or short; an orphan GPU lock. The checkpoint survives every arrow.</p>
+  </section>
+
+  <section id="model">
+    <div class="sec-head"><p class="ve-label caps">Model and config</p><h2>A job row holds scheduling data only; book.json and the files stay the truth</h2></div>
+    <div class="ve-table model"><table>
+      <thead><tr><th>Field</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>id, kind</code></td><td>The kind selects the executor entry. It is the only type field on a job.</td></tr>
+        <tr><td><code>payload</code></td><td>JSON input for the handler, e.g. <code>{"story": "quan-sach", "chapters": [701, 751]}</code>.</td></tr>
+        <tr><td><code>status</code></td><td><code>pending</code> · <code>running</code> · <code>done</code> · <code>failed</code>. The same four for every kind.</td></tr>
+        <tr><td><code>priority, run_after</code></td><td>Order, and the earliest start after a retry.</td></tr>
+        <tr><td><code>depends_on</code></td><td>A list of job ids that must be done first: an upload waits for its render, and upload N+1 waits for upload N. The dispatcher walks it (see Order).</td></tr>
+        <tr><td><code>attempts</code></td><td>Counts tries, for the log. No limit in this phase.</td></tr>
+        <tr><td><code>pid, started_at</code></td><td>The executor process, for logs. A new pid on every run. Liveness uses the job lock, not the pid.</td></tr>
+        <tr><td><code>checkpoint</code></td><td>JSON the handler saves after each step, so a rerun continues without repeating work: upload session, video id, captions done, …</td></tr>
+        <tr><td><code>blocked_reason, last_error</code></td><td>Why a job did not start this tick, or why it failed.</td></tr>
+      </tbody>
+    </table></div>
+<pre class="cfg"><code>// config/jobs.json (proposed; the demo below used the youtube_upload entry)
+{
+  "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd"],
+  "kinds": {
+    "fetch_truyenfull":  { "max_concurrent": 1, "retry_after_min": 30 },
+    "fetch_youtube":     { "max_concurrent": 1, "retry_after_min": 30, "peak": { "disk_gb": 1 } },
+    "whisper_subtitles": { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "gpu_ram_gb": 4 } },
+    "audiobook_render":  { "max_concurrent": 3, "retry_after_min": 30, "peak": { "vram_gb": 4, "gpu_ram_gb": 3, "disk_gb": 5 } },
+    "youtube_upload":    { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 },
+    "film_dubbing":      { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "disk_gb": 10 } }
+  }
+}</code></pre>
+    <p>The peak values are first estimates: a voicing process uses about 3.5 GB of VRAM. Later, an executor can record the peak it really used, and the estimate can follow the last runs.</p>
+  </section>
+
+  <section id="kinds">
+    <div class="sec-head"><p class="ve-label caps">Kinds</p><h2>Six kinds in this phase; join_book later; each kind is a folder and a config entry</h2></div>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 380" aria-label="Kinds and their dependencies: fetch_truyenfull then audiobook_render then youtube_upload, each upload after the previous one; audiobook_render also feeds join_book; fetch_youtube then whisper_subtitles then audiobook_render; film_dubbing stands alone. All but join_book are built in this phase.">
+        <path class="ve-e" d="M200 108H290"/>
+        <path class="ve-e is-hot" d="M460 108H550"/>
+        <path class="ve-e" d="M600 136V160H670V136"/>
+        <path class="ve-e is-dash" d="M375 80V40H895V80"/>
+        <path class="ve-e" d="M200 220H290"/>
+        <path class="ve-e" d="M375 192V136"/>
+        <text class="ve-el" x="245" y="98">chapters</text>
+        <text class="ve-el" x="505" y="98">video</text>
+        <text class="ve-el" x="635" y="178">previous in story</text>
+        <text class="ve-el" x="640" y="32">all chapters of a story</text>
+        <text class="ve-el" x="245" y="210">videos</text>
+        <text class="ve-el" x="383" y="168" text-anchor="start">subtitles</text>
+        <g class="ve-n is-key"><rect class="sh" x="30" y="80" width="170" height="56" rx="6"/><text x="115" y="104">fetch_truyenfull</text><text class="sub" x="115" y="122">now · NAS, network</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="290" y="80" width="170" height="56" rx="6"/><text x="375" y="104">audiobook_render</text><text class="sub" x="375" y="122">now · GPU PC + NAS</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="550" y="80" width="170" height="56" rx="6"/><text x="635" y="104">youtube_upload</text><text class="sub" x="635" y="122">now · YouTube</text></g>
+        <g class="ve-n"><rect class="sh" x="810" y="80" width="140" height="56" rx="6"/><text x="880" y="104">join_book</text><text class="sub" x="880" y="122">later · NAS</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="30" y="192" width="170" height="56" rx="6"/><text x="115" y="216">fetch_youtube</text><text class="sub" x="115" y="234">now · NAS, network</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="290" y="192" width="170" height="56" rx="6"/><text x="375" y="216">whisper_subtitles</text><text class="sub" x="375" y="234">now · GPU PC</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="30" y="300" width="170" height="56" rx="6"/><text x="115" y="324">film_dubbing</text><text class="sub" x="115" y="342">now · GPU PC + NAS</text></g>
+        <text class="ve-tag" x="220" y="332" text-anchor="start">films: no dependency, starts on its own</text>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>Each arrow points from the job that must finish first. Highlighted boxes are built in this phase. Every job, and its depends_on, is added by a person; no job creates another.</figcaption>
+    </figure>
+    <div class="ve-table kinds"><table>
+      <thead><tr><th>Kind</th><th>What it does (existing code)</th><th>Runs on</th><th>Estimated peak</th><th>Depends on</th><th>When</th></tr></thead>
+      <tbody>
+        <tr><td><code>audiobook_render</code></td><td>clean → split → voice → join → package for one chapter group (<code>rendering/pipeline.py</code>). Named for audiobooks, so a later film render gets its own kind</td><td>GPU PC + NAS</td><td>VRAM 4 GB, GPU PC RAM 3 GB, disk 5 GB</td><td>chapters exist</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>youtube_upload</code></td><td>joins the group's videos, uploads, then subtitles, thumbnail, playlist (<code>publishing/uploader.py</code>)</td><td>NAS + YouTube</td><td>none; 2 h cooldown after a quota 403</td><td>its <code>audiobook_render</code>, and the story's previous upload</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>fetch_truyenfull</code></td><td>downloads new chapters of a story (<code>ingestion/truyenfull.py</code>)</td><td>NAS, network</td><td>small</td><td>none</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>fetch_youtube</code></td><td>a YouTube playlist or video of a reading → a story (<code>ingestion/youtube_playlist.py</code>, <code>youtube_video.py</code>)</td><td>NAS, network</td><td>disk ~1 GB</td><td>none</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>whisper_subtitles</code></td><td>transcribes videos without Vietnamese subtitles (<code>ingestion/whisper.py</code>)</td><td>GPU PC</td><td>VRAM ~6 GB, GPU PC RAM ~4 GB, to measure</td><td>its <code>fetch_youtube</code></td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>film_dubbing</code></td><td>a Vietnamese voice-over track for a film in Jellyfin, voiced from its Vietnamese subtitle: script → voice → place → mix (<code>dubbing/pipeline.py</code>)</td><td>GPU PC + NAS</td><td>VRAM 6 GB, disk 10 GB</td><td>none; needs a subtitle in sync</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>join_book</code></td><td>every chapter of a story → one video and subtitle file (<code>media/join_book.py</code>)</td><td>NAS, ffmpeg without re-encoding</td><td>disk ≈ the book's size, CPU low</td><td>all of the story's <code>audiobook_render</code> jobs</td><td><span class="chip">later</span></td></tr>
+      </tbody>
+    </table></div>
+    <p>Not kinds: clean, split, voice, join and package are steps inside <code>audiobook_render</code>; place and mix are steps inside <code>film_dubbing</code>; <code>pdf_to_story</code> is a manual one-off of seconds; waking the GPU PC was ruled out. Peaks are first estimates until measured.</p>
+    <h3>Decided on 20 Dec</h3>
+    <div class="ve-table"><table>
+      <thead><tr><th>Question</th><th>Answer</th></tr></thead>
+      <tbody>
+        <tr><td>Kinds in this phase</td><td><code>fetch_truyenfull</code>, <code>fetch_youtube</code>, <code>whisper_subtitles</code>, <code>audiobook_render</code>, <code>youtube_upload</code>, <code>film_dubbing</code>. <code>join_book</code> later</td></tr>
+        <tr><td>Naming</td><td>the domain first, then the work: <code>audiobook_render</code> leaves room for a film render; <code>film_dubbing</code> says what is dubbed</td></tr>
+        <tr><td>Group video</td><td>built inside <code>youtube_upload</code>, not a kind of its own</td></tr>
+        <tr><td>Who creates jobs</td><td><strong>Only a person.</strong> No job ever creates another job. Jobs that depend on each other are added together, each with its <code>depends_on</code></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="layout">
+    <div class="sec-head"><p class="ve-label caps">Code layout</p><h2>A small kernel that knows no kind; each kind is one folder that plugs in</h2></div>
+    <figure>
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 420" aria-label="Package map: cli calls the kernel; kinds subclass Handler from the kernel and call adapters; the kernel imports kinds only by name from config; the kernel's GPU probe uses the gpu adapter.">
+        <path class="ve-e" d="M480 78V122"/>
+        <path class="ve-e" d="M200 190H300"/>
+        <path class="ve-e is-dash" d="M300 290H200"/>
+        <path class="ve-e" d="M660 236H760"/>
+        <path class="ve-e" d="M110 352V392H850V352"/>
+        <text class="ve-el" x="600" y="104">calls tick() · execute()</text>
+        <text class="ve-el" x="250" y="180">subclass</text>
+        <text class="ve-el" x="250" y="280">by name</text>
+        <text class="ve-el" x="710" y="226">probe</text>
+        <text class="ve-el" x="480" y="384">call: youtube, gpu, ffmpeg, storage</text>
+        <g class="ve-n"><rect class="sh" x="370" y="22" width="220" height="56" rx="6"/><text x="480" y="46">cli.py</text><text class="sub" x="480" y="64">dispatch · exec &lt;id&gt; · jobs</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="300" y="122" width="360" height="230" rx="6"/><text x="480" y="148">kernel/ · imports no kind</text>
+          <text class="sub" x="480" y="174">job.py · Job, Done, Retry, Cooldown, Fatal</text>
+          <text class="sub" x="480" y="192">store.py · JobStore (SQLite)</text>
+          <text class="sub" x="480" y="210">registry.py · Handler, register()</text>
+          <text class="sub" x="480" y="228">walk.py · candidates()</text>
+          <text class="sub" x="480" y="246">admit.py · admit()</text>
+          <text class="sub" x="480" y="264">resources.py · Probe, Disk, Cpu, GpuSsh</text>
+          <text class="sub" x="480" y="282">locks.py · spawn.py · context.py</text>
+          <text class="sub" x="480" y="300">dispatcher.py · tick(), recover()</text>
+          <text class="sub" x="480" y="318">executor.py · execute()</text>
+          <text class="sub" x="480" y="336">clock.py · now()</text></g>
+        <g class="ve-n"><rect class="sh" x="20" y="122" width="180" height="230" rx="6"/><text x="110" y="148">kinds/</text>
+          <text class="sub" x="110" y="172">youtube_upload/</text>
+          <text class="sub" x="110" y="189">handler.py</text>
+          <text class="sub" x="110" y="206">YoutubeUpload(Handler)</text>
+          <text class="sub" x="110" y="232">audiobook_render/</text>
+          <text class="sub" x="110" y="250">voice → join → package</text>
+          <text class="sub" x="110" y="286">film_dubbing/ …</text>
+          <text class="sub" x="110" y="304">folder + config entry</text></g>
+        <g class="ve-n"><rect class="sh" x="760" y="122" width="180" height="230" rx="6"/><text x="850" y="148">adapters/</text>
+          <text class="sub" x="850" y="178">youtube.py</text>
+          <text class="sub" x="850" y="196">real + FakeYouTube</text>
+          <text class="sub" x="850" y="232">gpu.py · SSH to WSL</text>
+          <text class="sub" x="850" y="268">ffmpeg.py</text>
+          <text class="sub" x="850" y="304">storage.py · book.json</text></g>
+      </svg></div>
+      <figcaption><span class="fig-n"></span>Arrows are the only allowed imports. A test can read the imports and fail the build if the kernel names a kind.</figcaption>
+    </figure>
+    <div class="ve-table"><table>
+      <thead><tr><th>Pattern</th><th>Where</th><th>Why here</th></tr></thead>
+      <tbody>
+        <tr><td>Strategy + registry</td><td><code>Handler</code>, <code>@register</code>, <code>HANDLERS[kind]</code></td><td>A new kind is a subclass and a config entry; the dispatcher never changes</td></tr>
+        <tr><td>Template method</td><td><code>execute()</code> runs the lifecycle; a kind supplies only <code>run()</code> and maybe <code>can_start()</code></td><td>Locking, errors and storing the outcome are written once</td></tr>
+        <tr><td>Ports and adapters</td><td><code>Probe</code>, <code>adapters/youtube.py</code> with a fake</td><td>The kernel and the youtube_upload kind run in tests with no GPU, SSH or YouTube</td></tr>
+        <tr><td>Result type</td><td><code>Done | Retry | Cooldown | Fatal</code></td><td>A handler says what happened; only the store decides the new status</td></tr>
+        <tr><td>Checkpoint and resume</td><td><code>ctx.save()</code> after each upload step</td><td>Work sent outside is continued, never repeated</td></tr>
+        <tr><td>Pipes and filters</td><td>inside <code>audiobook_render</code> and <code>film_dubbing</code></td><td>their steps already work that way</td></tr>
+        <tr><td>Plain functions</td><td><code>candidates()</code>, <code>admit()</code>, <code>tick()</code></td><td>No framework, no injection container, no class where a function does</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="flow">
+    <div class="sec-head"><p class="ve-label caps">Flow</p><h2>One youtube_upload job, end to end: two processes, one lock handed between them</h2></div>
+    <figure class="ve-steps">
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 560" aria-label="Sequence: cron starts dispatch; dispatch recovers, walks, admits, locks, claims and spawns the executor, then exits; the executor runs the YoutubeUpload handler, which saves checkpoints; the outcome is stored; exit frees the lock.">
+        <line class="life" x1="70" y1="66" x2="70" y2="540"/><line class="life" x1="230" y1="66" x2="230" y2="540"/><line class="life" x1="390" y1="66" x2="390" y2="540"/><line class="life" x1="550" y1="66" x2="550" y2="540"/><line class="life" x1="710" y1="66" x2="710" y2="540"/><line class="life" x1="870" y1="66" x2="870" y2="540"/>
+        <g class="ve-n"><rect class="sh" x="10" y="22" width="120" height="44" rx="6"/><text x="70" y="49">cron</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="170" y="22" width="120" height="44" rx="6"/><text x="230" y="49">dispatcher</text></g>
+        <g class="ve-n"><rect class="sh" x="330" y="22" width="120" height="44" rx="6"/><text x="390" y="49">job lock</text></g>
+        <g class="ve-n"><rect class="sh" x="490" y="22" width="120" height="44" rx="6"/><text x="550" y="49">SQLite</text></g>
+        <g class="ve-n is-key"><rect class="sh" x="650" y="22" width="120" height="44" rx="6"/><text x="710" y="49">executor</text></g>
+        <g class="ve-n"><rect class="sh" x="800" y="22" width="140" height="44" rx="6"/><text x="870" y="49">YoutubeUpload</text></g>
+        <path data-s="0 1" class="ve-e" d="M70 100H230"/><text class="ve-el" x="150" y="92">tellio dispatch</text>
+        <path data-s="0 1" class="ve-e" d="M230 134H390"/><text class="ve-el" x="310" y="126">recover()</text>
+        <path data-s="0 2" class="ve-e" d="M230 168H550"/><text class="ve-el" x="390" y="160">candidates(): 3 → 2 → 1</text>
+        <path data-s="0 2" class="ve-e" d="M230 196H262V222H230"/><text class="ve-el" x="270" y="214" text-anchor="start">admit()</text>
+        <path data-s="0 3" class="ve-e" d="M230 256H390"/><text class="ve-el" x="310" y="248">try_lock(1)</text>
+        <path data-s="0 3" class="ve-e" d="M230 290H550"/><text class="ve-el" x="470" y="282">claim(1)</text>
+        <path data-s="0 3" class="ve-e is-hot" d="M230 324H710"/><text class="ve-el" x="470" y="316">spawn: exec 1, lock fd</text>
+        <path data-s="0 3" class="ve-e is-dash" d="M230 352H70"/><text class="ve-el" x="150" y="344">exit</text>
+        <path data-s="0 4" class="ve-e" d="M710 386H870"/><text class="ve-el" x="790" y="378">run(job, ctx)</text>
+        <path data-s="0 4" class="ve-e" d="M870 420H550"/><text class="ve-el" x="710" y="412">ctx.save(step)</text>
+        <path data-s="0 5" class="ve-e is-dash" d="M870 454H710"/><text class="ve-el" x="790" y="446">Done()</text>
+        <path data-s="0 5" class="ve-e" d="M710 488H550"/><text class="ve-el" x="630" y="480">finish(1)</text>
+        <path data-s="0 5" class="ve-e is-dash" d="M710 522H390"/><text class="ve-el" x="550" y="514">exit frees lock</text>
+      </svg></div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/5">Cron runs <code>tellio dispatch</code>. <code>recover()</code> tries the lock of each running job; a free lock means a dead executor.</li>
+          <li data-n="2/5"><code>candidates()</code> walks from the top job to job 1. <code>admit()</code> checks the cap, the cooldown and the peaks.</li>
+          <li data-n="3/5">The dispatcher locks job 1, claims it in SQLite, spawns the executor with the lock, and exits.</li>
+          <li data-n="4/5">The executor calls <code>YoutubeUpload.run()</code>. After each step the handler saves its checkpoint.</li>
+          <li data-n="5/5">The handler returns an outcome; <code>finish()</code> stores it. The process exits and the kernel frees the lock.</li>
+        </ol>
+        <button data-go="-1" aria-label="Previous step">‹</button><button data-play>Play</button><input type="range" aria-label="Step"><button data-go="1" aria-label="Next step">›</button>
+      </div>
+      <figcaption><span class="fig-n"></span>The dispatcher and the executor never wait for each other: SQLite holds the state, and the lock tells who is alive.</figcaption>
+    </figure>
+  </section>
+
+  <section id="code">
+    <div class="sec-head"><p class="ve-label caps">Code</p><h2>The youtube_upload kind end to end in about 530 lines, written to run, not to describe</h2></div>
+    <p>This is a working prototype in a scratch folder, not in the repo. Open a file to read it. The order follows one job: the youtube_upload kind first, then the kernel parts it passes through.</p>
+    <h3>The kind: what a new kind adds</h3>
+    <details class="src" open><summary><code>kinds/youtube_upload/handler.py</code> · 37 lines · the whole upload kind</summary><pre><code>import os
+import time
+
+from tellio.adapters import youtube
+from tellio.kernel.clock import now
+from tellio.kernel.job import Cooldown, Done, Fatal
+from tellio.kernel.registry import Handler, register
+
+
+@register
+class YoutubeUpload(Handler):
+    """One video to YouTube; kind name = folder name = config key. Never starts over: each step is saved in the checkpoint,
+    so a rerun continues where the last attempt stopped."""
+    kind = "youtube_upload"                                # no peak: only the quota cooldown limits it
+
+    def run(self, job, ctx):
+        story, first, last = job.payload["story"], job.payload["chapters"][0], job.payload["chapters"][-1]
+        title = f"{story} {first}-{last}"
+        done, yt = job.checkpoint, youtube.client()
+        time.sleep(float(os.environ.get("FAKE_SLOW", 0)))          # demo only: a long upload
+        try:
+            if "video_id" not in done:
+                video_id = yt.upload(f"{title}.mp4", title, done.get("session"),
+                                     on_session=lambda s: ctx.save(session=s))
+                ctx.save(video_id=video_id)
+                ctx.log(f"uploaded {video_id}")
+            for step, call in (("captions", yt.captions), ("thumbnail", yt.thumbnail),
+                               ("playlist", yt.add_to_playlist)):
+                if not done.get(step):
+                    call(done["video_id"], f"{title}.{step}")
+                    ctx.save(**{step: True})
+                    ctx.log(f"{step} done")
+        except youtube.QuotaExceeded as e:
+            return Cooldown(now() + self.config["cooldown_after_quota_h"] * 3600, str(e))
+        except youtube.UploadUncertain as e:
+            return Fatal(f"check YouTube by hand: {e}")
+        return Done()</code></pre></details><details class="src"><summary><code>kinds/youtube_upload/__init__.py</code> · 1 lines · importing registers it</summary><pre><code>from .handler import YoutubeUpload  # noqa: F401  importing registers the kind</code></pre></details><details class="src"><summary><code>adapters/youtube.py</code> · 42 lines · port: real client and the fake</summary><pre><code>"""YouTube port. The real adapter wraps today's publishing/uploader.py; the fake one is
+for tests and the demo. Both raise the same two errors."""
+import os
+from pathlib import Path
+
+
+class QuotaExceeded(Exception):
+    pass
+
+
+class UploadUncertain(Exception):
+    pass
+
+
+class FakeYouTube:
+    """Quota runs out when the file named by FAKE_QUOTA_ONCE exists; it is removed on use."""
+    def _quota(self, step):
+        flag = os.environ.get("FAKE_QUOTA_ONCE")
+        if flag and Path(flag).exists() and Path(flag).read_text().strip() == step:
+            Path(flag).unlink()
+            raise QuotaExceeded(f"403 quotaExceeded at {step}")
+
+    def upload(self, mp4, title, session, on_session):
+        self._quota("upload")
+        on_session(session or f"session-for-{Path(mp4).name}")   # saved before bytes are sent
+        return "vid-" + title.replace(" ", "")
+
+    def captions(self, video_id, srt):
+        self._quota("captions")
+
+    def thumbnail(self, video_id, image):
+        self._quota("thumbnail")
+
+    def add_to_playlist(self, video_id, playlist):
+        self._quota("playlist")
+
+
+def client():
+    if os.environ.get("TELLIO_FAKE_YOUTUBE"):
+        return FakeYouTube()
+    from tellio.publishing.youtube_client import login   # real path, wrapped like FakeYouTube
+    return login(interactive=False)</code></pre></details>
+    <h3>The kernel: the same for every kind</h3>
+    <details class="src" open><summary><code>kernel/registry.py</code> · 30 lines · Handler base, register()</summary><pre><code>import importlib
+
+HANDLERS: dict[str, type["Handler"]] = {}
+
+
+class Handler:
+    """One kind of job. A kind is a subclass + one config entry; the kernel knows nothing else."""
+    kind: str
+
+    def __init__(self, config: dict):
+        self.config = config                   # this kind's entry in config/jobs.json
+        self.peak = config.get("peak", {})     # resource -&gt; estimated peak; tuned in config
+
+    def can_start(self, job) -&gt; str | None:
+        """Extra admission check of this kind; return a reason to wait, or None."""
+        return None
+
+    def run(self, job, ctx):          # -&gt; Outcome
+        raise NotImplementedError
+
+
+def register(cls):
+    HANDLERS[cls.kind] = cls
+    return cls
+
+
+def load_kinds(kinds: dict) -&gt; None:
+    """Import tellio.kinds.&lt;name&gt; for each configured kind; importing registers it."""
+    for name in kinds:
+        importlib.import_module(f"tellio.kinds.{name}")</code></pre></details><details class="src"><summary><code>kernel/job.py</code> · 41 lines · Job and the four outcomes</summary><pre><code>from dataclasses import dataclass, field
+
+PENDING, RUNNING, DONE, FAILED = "pending", "running", "done", "failed"
+
+
+@dataclass
+class Job:
+    id: int
+    kind: str
+    payload: dict
+    status: str = PENDING
+    priority: int = 0
+    run_after: float = 0
+    depends_on: list[int] = field(default_factory=list)
+    attempts: int = 0
+    pid: int | None = None
+    checkpoint: dict = field(default_factory=dict)  # what the handler already finished
+    blocked_reason: str | None = None
+    last_error: str | None = None
+
+
+# The four ways a handler can end. The executor stores them; the dispatcher reads them next tick.
+@dataclass
+class Done:
+    pass
+
+@dataclass
+class Retry:          # try this job again later
+    after: float
+    reason: str
+
+@dataclass
+class Cooldown:       # the whole kind waits (YouTube quota)
+    after: float
+    reason: str
+
+@dataclass
+class Fatal:          # never again without a person
+    reason: str
+
+Outcome = Done | Retry | Cooldown | Fatal</code></pre></details><details class="src" open><summary><code>kernel/dispatcher.py</code> · 60 lines · tick() and recover()</summary><pre><code>import os
+from pathlib import Path
+
+from .admit import admit
+from .clock import now
+from .locks import try_lock
+from .registry import HANDLERS
+from .resources import read_all
+from .spawn import spawn
+from .walk import candidates
+
+
+def recover(store, lock_dir: Path) -&gt; None:
+    """A running job whose lock we can take has no executor: NAS restart or crash."""
+    for job in store.all().values():
+        if job.status != "running":
+            continue
+        fd = try_lock(lock_dir / f"{job.id}.lock")
+        if fd is not None:
+            store.requeue(job.id, "executor died")
+            os.close(fd)
+            print(f"recover: job {job.id} executor died, back to pending")
+
+
+def tick(store, config, probes, state: Path) -&gt; None:
+    """One cron tick. Starts what fits, never waits for an executor, then exits."""
+    admission = try_lock(state / "dispatch.lock")
+    if admission is None:
+        print("another tick is running")
+        return
+    lock_dir = state / "jobs"
+    lock_dir.mkdir(exist_ok=True)
+    recover(store, lock_dir)
+    free, unknown = read_all(probes)
+    for problem in unknown:
+        print(f"probe unknown: {problem}")
+    started: set[str] = set()                    # resources that already got a start this tick
+    launched: set[int] = set()                   # jobs started this tick (the walk's list is older)
+    at = now()
+    for top, job in candidates(store, at):
+        if job.id in launched:
+            continue
+        handler = HANDLERS[job.kind](config["kinds"][job.kind])
+        reason = admit(handler, job, free=free, started=started,
+                       running=store.count_running(job.kind),
+                       cooldown_until=store.cooldown_until(job.kind), at=at)
+        if reason:
+            store.block(top.id, reason if top.id == job.id else f"job {job.id}: {reason}")
+            print(f"skip job {job.id} (for {top.id}): {reason}")
+            continue
+        fd = try_lock(lock_dir / f"{job.id}.lock")
+        if fd is None or not store.claim(job.id):
+            if fd is not None:
+                os.close(fd)
+            continue
+        pid = spawn(job.id, fd, state.parent / "logs" / "jobs")
+        store.set_pid(job.id, pid)
+        launched.add(job.id)
+        started |= set(handler.peak)
+        print(f"start job {job.id} {job.kind} (walked from {top.id}) pid {pid}")</code></pre></details><details class="src"><summary><code>kernel/walk.py</code> · 42 lines · the dependency walk</summary><pre><code>import time
+
+from .job import DONE, FAILED, PENDING
+
+
+def _stuck(store, top, reason):
+    store.block(top.id, reason)
+    print(f"wait job {top.id}: {reason}")
+
+
+def candidates(store, at: float):
+    """Yield (top, job): for each pending job by priority, walk depends_on to the job that
+    must run first. Chains that cannot move yet are skipped; stuck ones get a reason."""
+    jobs = store.all()
+    tops = sorted((j for j in jobs.values() if j.status == PENDING),
+                  key=lambda j: (-j.priority, j.id))
+    for top in tops:
+        job, seen = top, set()
+        while True:
+            if job.id in seen:
+                _stuck(store, top, "dependency cycle")
+                break
+            seen.add(job.id)
+            waiting = [jobs.get(d) for d in job.depends_on]
+            waiting = [d for d in waiting if d is None or d.status != DONE]
+            if not waiting:                       # nothing left to wait for
+                if job.status != PENDING:
+                    break                         # running: this chain moves when it ends
+                if job.run_after &gt; at:
+                    when = time.strftime("%H:%M", time.gmtime(job.run_after))
+                    _stuck(store, top, f"job {job.id} waits until {when} UTC: {job.last_error}")
+                    break
+                yield top, job
+                break
+            first = waiting[0]
+            if first is None:
+                _stuck(store, top, "depends on a missing job")
+                break
+            if first.status == FAILED:
+                _stuck(store, top, f"waiting on job {first.id} (failed)")
+                break
+            job = first</code></pre></details><details class="src"><summary><code>kernel/admit.py</code> · 20 lines · best-effort admission</summary><pre><code>import time
+
+
+def admit(handler, job, *, free, started, running, cooldown_until, at) -&gt; str | None:
+    """Return why the job must wait, or None to start it. Best effort: nothing is reserved."""
+    cfg = handler.config
+    if not cfg.get("enabled", True):
+        return f"{handler.kind} disabled"
+    if running &gt;= cfg.get("max_concurrent", 1):
+        return f"{handler.kind}: {running} running, cap {cfg.get('max_concurrent', 1)}"
+    if cooldown_until &gt; at:
+        return f"{handler.kind} cooldown until {time.strftime('%H:%M', time.gmtime(cooldown_until))} UTC"
+    for resource, peak in handler.peak.items():
+        if resource in started:
+            return f"{resource}: one start per tick"
+        if resource not in free:
+            return f"{resource}: unknown"
+        if free[resource] &lt; peak:
+            return f"{resource}: free {free[resource]:.1f} &lt; peak {peak}"
+    return handler.can_start(job)</code></pre></details><details class="src"><summary><code>kernel/resources.py</code> · 50 lines · probes</summary><pre><code>import os
+import shutil
+
+
+class Probe:
+    """Reads free amounts once per tick. An exception means unknown, and unknown means no."""
+    def read(self) -&gt; dict[str, float]:
+        raise NotImplementedError
+
+
+class Disk(Probe):
+    def __init__(self, path):
+        self.path = path
+
+    def read(self):
+        return {"disk_gb": shutil.disk_usage(self.path).free / 1e9}
+
+
+class Cpu(Probe):
+    def read(self):
+        return {"cpu": max(0.0, 1 - os.getloadavg()[0] / os.cpu_count())}
+
+
+class GpuSsh(Probe):
+    """Free VRAM and RAM on the GPU PC, from today's gpu.resources()."""
+    def read(self):
+        from tellio.adapters.gpu import resources
+        found = resources()
+        if found is None:
+            raise ConnectionError("GPU PC unreachable")
+        return {"vram_gb": found["vram"], "gpu_ram_gb": found["ram"]}
+
+
+def from_config(names: list[str]) -&gt; list[Probe]:
+    """"disk:/mnt/ssd", "cpu", "gpu_ssh" -&gt; probe objects."""
+    probes = []
+    for name in names:
+        kind, _, arg = name.partition(":")
+        probes.append(Disk(arg) if kind == "disk" else {"cpu": Cpu, "gpu_ssh": GpuSsh}[kind]())
+    return probes
+
+
+def read_all(probes) -&gt; tuple[dict[str, float], list[str]]:
+    free, unknown = {}, []
+    for probe in probes:
+        try:
+            free.update(probe.read())
+        except Exception as e:
+            unknown.append(f"{type(probe).__name__}: {e}")
+    return free, unknown</code></pre></details><details class="src"><summary><code>kernel/locks.py</code> · 14 lines · flock without waiting</summary><pre><code>import fcntl
+import os
+
+
+def try_lock(path) -&gt; int | None:
+    """Take an exclusive flock without waiting. Return the fd, or None if someone holds it.
+    The kernel frees the lock when the holding process dies, even on kill -9."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd</code></pre></details><details class="src"><summary><code>kernel/spawn.py</code> · 17 lines · detached executor, lock handed over</summary><pre><code>import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def spawn(job_id: int, lock_fd: int, log_dir: Path) -&gt; int:
+    """Start `tellio exec &lt;id&gt;` detached. It inherits the job lock, then we drop our copy,
+    so the job is never without a holder."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with open(log_dir / f"{job_id}.log", "ab") as log:
+        child = subprocess.Popen(
+            [sys.executable, "-m", "tellio", "exec", str(job_id), "--lock-fd", str(lock_fd)],
+            pass_fds=(lock_fd,), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True)
+    os.close(lock_fd)
+    return child.pid</code></pre></details><details class="src" open><summary><code>kernel/executor.py</code> · 22 lines · the lifecycle</summary><pre><code>import traceback
+
+from .clock import now
+from .context import Context
+from .job import Retry
+from .registry import HANDLERS
+
+
+def execute(store, config, job_id: int) -&gt; None:
+    """Template method: the kernel owns the lifecycle, the kind supplies only run().
+    The job lock was inherited from the dispatcher and is held until this process exits."""
+    job = store.get(job_id)
+    handler = HANDLERS[job.kind](config["kinds"][job.kind])
+    ctx = Context(store, job)
+    ctx.log(f"start {job.kind} attempt {job.attempts}, checkpoint {job.checkpoint}")
+    try:
+        outcome = handler.run(job, ctx)
+    except Exception as e:                       # a bug or a surprise: retry later, keep the trace
+        traceback.print_exc()
+        outcome = Retry(now() + 1800, f"{type(e).__name__}: {e}")
+    store.finish(job_id, outcome)
+    ctx.log(f"end: {outcome}")</code></pre></details><details class="src"><summary><code>kernel/context.py</code> · 11 lines · ctx.save()</summary><pre><code>class Context:
+    """What a handler gets besides its job: a way to save progress as it goes."""
+    def __init__(self, store, job):
+        self.store, self.job = store, job
+
+    def save(self, **progress):
+        self.job.checkpoint.update(progress)
+        self.store.save_checkpoint(self.job.id, self.job.checkpoint)
+
+    def log(self, message):
+        print(f"[job {self.job.id}] {message}", flush=True)</code></pre></details><details class="src"><summary><code>kernel/store.py</code> · 97 lines · JobStore on SQLite</summary><pre><code>import json
+import sqlite3
+
+from .clock import now
+from .job import DONE, FAILED, PENDING, RUNNING, Cooldown, Done, Fatal, Job, Retry
+
+SCHEMA = """
+create table if not exists jobs (
+  id integer primary key,
+  kind text not null,
+  payload text not null,
+  status text not null default 'pending',
+  priority integer not null default 0,
+  run_after real not null default 0,
+  depends_on text not null default '[]',
+  attempts integer not null default 0,
+  pid integer,
+  started_at real,
+  checkpoint text not null default '{}',
+  blocked_reason text,
+  last_error text,
+  updated_at real
+)"""
+
+
+class JobStore:
+    def __init__(self, path):
+        self.db = sqlite3.connect(path, isolation_level=None, timeout=30)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("pragma journal_mode=wal")
+        self.db.execute(SCHEMA)
+
+    def _job(self, row) -&gt; Job:
+        d = dict(row)
+        for key in ("payload", "depends_on", "checkpoint"):
+            d[key] = json.loads(d[key])
+        for key in ("started_at", "updated_at"):
+            d.pop(key)
+        return Job(**d)
+
+    def add(self, kind, payload, priority=0, depends_on=()) -&gt; int:
+        cur = self.db.execute(
+            "insert into jobs (kind, payload, priority, depends_on, updated_at) values (?,?,?,?,?)",
+            (kind, json.dumps(payload), priority, json.dumps(list(depends_on)), now()))
+        return cur.lastrowid
+
+    def get(self, job_id) -&gt; Job:
+        return self._job(self.db.execute("select * from jobs where id=?", (job_id,)).fetchone())
+
+    def all(self) -&gt; dict[int, Job]:
+        return {r["id"]: self._job(r) for r in self.db.execute("select * from jobs")}
+
+    def count_running(self, kind) -&gt; int:
+        return self.db.execute("select count(*) from jobs where kind=? and status=?",
+                               (kind, RUNNING)).fetchone()[0]
+
+    def cooldown_until(self, kind) -&gt; float:
+        """Derived from the jobs themselves: no separate table."""
+        row = self.db.execute("select max(run_after) from jobs where kind=? and status=? "
+                              "and last_error like 'cooldown:%'", (kind, PENDING)).fetchone()
+        return row[0] or 0
+
+    def claim(self, job_id) -&gt; bool:
+        """pending -&gt; running, atomically; False if another tick took it first."""
+        self.db.execute("begin immediate")
+        cur = self.db.execute(
+            "update jobs set status=?, attempts=attempts+1, started_at=?, blocked_reason=null, "
+            "updated_at=? where id=? and status=?", (RUNNING, now(), now(), job_id, PENDING))
+        self.db.execute("commit")
+        return cur.rowcount == 1
+
+    def set_pid(self, job_id, pid):
+        self.db.execute("update jobs set pid=? where id=?", (pid, job_id))
+
+    def block(self, job_id, reason):
+        self.db.execute("update jobs set blocked_reason=? where id=?", (reason, job_id))
+
+    def save_checkpoint(self, job_id, checkpoint: dict):
+        self.db.execute("update jobs set checkpoint=?, updated_at=? where id=?",
+                        (json.dumps(checkpoint), now(), job_id))
+
+    def requeue(self, job_id, error):
+        self.db.execute("update jobs set status=?, pid=null, last_error=?, updated_at=? where id=?",
+                        (PENDING, error, now(), job_id))
+
+    def finish(self, job_id, outcome):
+        match outcome:
+            case Done():
+                values = (DONE, 0, None)
+            case Retry(after, reason):
+                values = (PENDING, after, f"retry: {reason}")
+            case Cooldown(after, reason):
+                values = (PENDING, after, f"cooldown: {reason}")
+            case Fatal(reason):
+                values = (FAILED, 0, f"fatal: {reason}")
+        self.db.execute("update jobs set status=?, run_after=?, last_error=?, pid=null, blocked_reason=null, "
+                        "updated_at=? where id=?", (*values, now(), job_id))</code></pre></details><details class="src"><summary><code>kernel/clock.py</code> · 7 lines · now()</summary><pre><code>import os
+import time
+
+
+def now() -&gt; float:
+    """Current time; TELLIO_CLOCK_SHIFT moves it forward in tests only."""
+    return time.time() + float(os.environ.get("TELLIO_CLOCK_SHIFT", 0))</code></pre></details>
+    <h3>Entry point and tests</h3>
+    <details class="src"><summary><code>cli.py</code> · 40 lines · tellio dispatch · exec · jobs</summary><pre><code>import argparse
+import json
+import os
+import time
+from pathlib import Path
+
+from tellio.kernel.dispatcher import tick
+from tellio.kernel.executor import execute
+from tellio.kernel.registry import load_kinds
+from tellio.kernel.resources import from_config
+from tellio.kernel.store import JobStore
+
+HOME = Path(os.environ.get("TELLIO_HOME", "."))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="tellio")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("dispatch", help="one cron tick")
+    run = sub.add_parser("exec", help="run one job (started by dispatch)")
+    run.add_argument("job_id", type=int)
+    run.add_argument("--lock-fd", type=int, required=True)
+    sub.add_parser("jobs", help="list jobs")
+    args = parser.parse_args(argv)
+
+    config = json.loads((HOME / "config" / "jobs.json").read_text())
+    load_kinds(config["kinds"])
+    state = HOME / "state"
+    state.mkdir(exist_ok=True)
+    store = JobStore(state / "jobs.sqlite3")
+
+    if args.command == "dispatch":
+        tick(store, config, from_config(config["probes"]), state)
+    elif args.command == "exec":
+        execute(store, config, args.job_id)        # args.lock_fd stays open until exit
+    else:
+        for job in store.all().values():
+            wait = f" after {time.strftime('%H:%M', time.gmtime(job.run_after))}" if job.run_after else ""
+            print(f"{job.id:&gt;2} {job.kind:&lt;14} {job.status:&lt;8} try {job.attempts}{wait}  "
+                  f"needs {job.depends_on or '-'}  {job.last_error or ''}  {job.blocked_reason or ''}")</code></pre></details><details class="src"><summary><code>tests/test_kernel.py</code> · 78 lines · walk rules, cooldown, admission</summary><pre><code>"""Plain asserts, run with: python tests/test_kernel.py (no pytest needed)."""
+import tempfile
+from pathlib import Path
+
+from tellio.kernel.admit import admit
+from tellio.kernel.job import Cooldown, Done, Fatal
+from tellio.kernel.registry import Handler
+from tellio.kernel.store import JobStore
+from tellio.kernel.walk import candidates
+
+
+def store():
+    return JobStore(Path(tempfile.mkdtemp()) / "jobs.sqlite3")
+
+
+def picked(s, at=1e12):
+    return [(top.id, job.id) for top, job in candidates(s, at)]
+
+
+def test_walk_runs_the_end_of_the_chain():
+    s = store()
+    a = s.add("x", {}); b = s.add("x", {}, depends_on=[a]); c = s.add("x", {}, priority=5, depends_on=[b])
+    assert picked(s)[0] == (c, a)
+
+
+def test_walk_waits_for_all_dependencies():
+    s = store()
+    a = s.add("x", {}); b = s.add("x", {}); s.finish(a, Done())
+    c = s.add("x", {}, priority=5, depends_on=[a, b])
+    assert picked(s)[0] == (c, b)
+
+
+def test_running_end_of_chain_moves_to_the_next_story():
+    s = store()
+    a = s.add("x", {}); s.claim(a); b = s.add("x", {}, priority=5, depends_on=[a]); other = s.add("x", {})
+    assert picked(s) == [(other, other)]
+
+
+def test_failed_dependency_blocks_with_a_reason():
+    s = store()
+    a = s.add("x", {}); s.claim(a); s.finish(a, Fatal("bad file")); b = s.add("x", {}, depends_on=[a])
+    assert picked(s) == [] and s.get(b).blocked_reason == f"waiting on job {a} (failed)"
+
+
+def test_cycle_is_reported():
+    s = store()
+    a = s.add("x", {}, depends_on=[2]); b = s.add("x", {}, depends_on=[a])
+    assert picked(s) == [] and s.get(a).blocked_reason == "dependency cycle"
+
+
+def test_cooldown_holds_the_whole_kind():
+    s = store()
+    a = s.add("x", {}); s.claim(a); s.finish(a, Cooldown(5000, "quota")); s.add("x", {})
+    assert s.cooldown_until("x") == 5000
+
+
+class Gpu(Handler):
+    kind = "gpu"
+
+
+def check(**kw):
+    args = dict(free={"vram_gb": 12}, started=set(), running=0, cooldown_until=0, at=100)
+    return admit(Gpu({"max_concurrent": 3, "peak": {"vram_gb": 4}}), None, **{**args, **kw})
+
+
+def test_admission():
+    assert check() is None
+    assert check(free={"vram_gb": 3}) == "vram_gb: free 3.0 &lt; peak 4"
+    assert check(free={}) == "vram_gb: unknown"
+    assert check(started={"vram_gb"}) == "vram_gb: one start per tick"
+    assert check(running=3) == "gpu: 3 running, cap 3"
+
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in dict(globals()).items() if n.startswith("test_")]
+    for name, test in tests:
+        test(); print(f"ok  {name}")
+    print(f"{len(tests)} passed")</code></pre></details>
+  </section>
+
+  <section id="proof">
+    <div class="sec-head"><p class="ve-label caps">Proof</p><h2>The prototype ran the whole flow: walk, quota, cooldown, resume, crash, recovery</h2></div>
+    <p>Four upload jobs on a temporary database, with <code>FakeYouTube</code>. The fake refuses one step with a quota error when the demo asks it to; a clock shift stands for two hours passing; <code>kill -9</code> stands for a crash. Real processes, real locks, real SQLite.</p>
+    <details class="src" open><summary>Demo output · 7 ticks</summary><pre><code>added jobs 1, 2, 3: 3 has top priority and needs 2, which needs 1
+## 1. walk: top job 3 -&gt; 2 -&gt; 1, so job 1 starts
+
+$ tellio dispatch
+start job 1 youtube_upload (walked from 3) pid 2809850
+
+$ tellio jobs
+ 1 youtube_upload done     try 1  needs -    
+ 2 youtube_upload pending  try 0  needs [1]    
+ 3 youtube_upload pending  try 0  needs [2]    
+
+## 2. job 2 uploads its video, then YouTube refuses the captions (quota)
+
+$ tellio dispatch
+start job 2 youtube_upload (walked from 3) pid 2809867
+
+$ tellio jobs
+ 1 youtube_upload done     try 1  needs -    
+ 2 youtube_upload pending  try 1 after 15:47  needs [1]  cooldown: 403 quotaExceeded at captions  
+ 3 youtube_upload pending  try 0  needs [2]    
+
+## 3. next tick: the youtube_upload kind is cooling down, even for another story
+added job 4
+
+$ tellio dispatch
+wait job 3: job 2 waits until 15:47 UTC: cooldown: 403 quotaExceeded at captions
+wait job 2: job 2 waits until 15:47 UTC: cooldown: 403 quotaExceeded at captions
+skip job 4 (for 4): youtube_upload cooldown until 15:47 UTC
+
+$ tellio jobs
+ 1 youtube_upload done     try 1  needs -    
+ 2 youtube_upload pending  try 1 after 15:47  needs [1]  cooldown: 403 quotaExceeded at captions  job 2 waits until 15:47 UTC: cooldown: 403 quotaExceeded at captions
+ 3 youtube_upload pending  try 0  needs [2]    job 2 waits until 15:47 UTC: cooldown: 403 quotaExceeded at captions
+ 4 youtube_upload pending  try 0  needs -    youtube_upload cooldown until 15:47 UTC
+
+## 4. two hours later: job 2 continues from its checkpoint, no second upload
+
+$ tellio dispatch
+start job 2 youtube_upload (walked from 3) pid 2809894
+skip job 4 (for 4): youtube_upload: 1 running, cap 1
+[job 2] start youtube_upload attempt 1, checkpoint {}
+[job 2] uploaded vid-quan-sach1152-1201
+[job 2] end: Cooldown(after=1797781646.464118, reason='403 quotaExceeded at captions')
+[job 2] start youtube_upload attempt 2, checkpoint {'session': 'session-for-quan-sach 1152-1201.mp4', 'video_id': 'vid-quan-sach1152-1201'}
+[job 2] captions done
+[job 2] thumbnail done
+[job 2] playlist done
+[job 2] end: Done()
+
+## 5. job 3 starts, its executor is killed with kill -9
+
+$ tellio dispatch
+start job 3 youtube_upload (walked from 3) pid 2809925
+skip job 4 (for 4): youtube_upload: 1 running, cap 1
+killed pid 2809925
+
+## 6. next tick: job lock is free, so recovery requeues it and starts it again
+
+$ tellio dispatch
+recover: job 3 executor died, back to pending
+start job 3 youtube_upload (walked from 3) pid 2809949
+skip job 4 (for 4): youtube_upload: 1 running, cap 1
+[job 3] start youtube_upload attempt 1, checkpoint {}
+[job 3] start youtube_upload attempt 2, checkpoint {}
+[job 3] uploaded vid-quan-sach1202-1251
+[job 3] captions done
+[job 3] thumbnail done
+[job 3] playlist done
+[job 3] end: Done()
+
+## 7. the other story's job runs on the next tick
+
+$ tellio dispatch
+start job 4 youtube_upload (walked from 4) pid 2809953
+
+$ tellio jobs
+ 1 youtube_upload done     try 1  needs -    
+ 2 youtube_upload done     try 2  needs [1]    
+ 3 youtube_upload done     try 2  needs [2]    
+ 4 youtube_upload done     try 1  needs -</code></pre></details>
+    <details class="src"><summary>Unit tests · 7 passed</summary><pre><code>ok  test_walk_runs_the_end_of_the_chain
+ok  test_walk_waits_for_all_dependencies
+ok  test_running_end_of_chain_moves_to_the_next_story
+ok  test_failed_dependency_blocks_with_a_reason
+ok  test_cycle_is_reported
+ok  test_cooldown_holds_the_whole_kind
+ok  test_admission
+7 passed</code></pre></details>
+    <div class="ve-table"><table>
+      <thead><tr><th>Step</th><th>Shows</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>Dependency walk</td><td><span class="chip ok">pass</span> top job 3 → 2 → 1; job 1 starts</td></tr>
+        <tr><td>2</td><td>Quota 403 halfway through</td><td><span class="chip ok">pass</span> video uploaded and saved; cooldown set</td></tr>
+        <tr><td>3</td><td>Kind-wide cooldown</td><td><span class="chip ok">pass</span> another story's job waits too, with a reason</td></tr>
+        <tr><td>4</td><td>Resume from checkpoint</td><td><span class="chip ok">pass</span> attempt 2 skips the upload; only captions, thumbnail, playlist</td></tr>
+        <tr><td>5–6</td><td><code>kill -9</code> of an executor</td><td><span class="chip ok">pass</span> next tick: lock free → back to pending → started again</td></tr>
+        <tr><td>7</td><td>Cap of 1 upload</td><td><span class="chip ok">pass</span> the other story ran only once the chain was free</td></tr>
+      </tbody>
+    </table></div>
+    <p>The first run found two bugs in the sample, fixed above: a job could be picked twice in one tick from the walk's older list, and a chain waiting for its retry time gave no reason.</p>
+  </section>
+
+  <section id="locks">
+    <div class="sec-head"><p class="ve-label caps">Locks</p><h2>Six locks, each protecting one thing; all exist in some form today</h2></div>
+    <div class="ve-table locks"><table>
+      <thead><tr><th>Lock</th><th>Held by</th><th>Stops</th><th>Today</th></tr></thead>
+      <tbody>
+        <tr><td>Admission</td><td>dispatcher, for one tick</td><td>two ticks admitting on the same reading</td><td><span class="chip ok">exists</span> <small>render scheduler lock</small></td></tr>
+        <tr><td>Claim</td><td>SQLite <code>BEGIN IMMEDIATE</code></td><td>two processes claiming one job</td><td><span class="chip ok">exists</span></td></tr>
+        <tr><td>Job</td><td>taken by the dispatcher, inherited by the executor</td><td>two executors on one job; also tells recovery the executor died</td><td><span class="chip warn">changes</span> <small>today render-task-&lt;id&gt;, for render only</small></td></tr>
+        <tr><td>Remote work</td><td>the process on the GPU PC</td><td>a second render while an orphan still runs after SSH drops</td><td><span class="chip ok">exists</span> <small>gpu.task_idle()</small></td></tr>
+        <tr><td>Story</td><td>any handler writing book.json</td><td>two jobs of one story overwriting each other</td><td><span class="chip ok">exists</span> <small>edit_book(): book.lock + temp-file save</small></td></tr>
+        <tr><td>Kind cap</td><td>dispatcher, counting running jobs</td><td>more executors of a kind than its max_concurrent</td><td><span class="chip ok">exists</span> <small>render and upload</small></td></tr>
+      </tbody>
+    </table></div>
+    <p>All NAS locks are <code>flock</code> files on the local ext4 disk. The kernel releases them when a process dies, so a crash leaves no stale lock.</p>
+  </section>
+
+  <section id="risks">
+    <div class="sec-head"><p class="ve-label caps">Risks</p><h2>Every known risk has an answer; the cost is uploads paused until the switch</h2></div>
+    <div class="ve-table risks"><table>
+      <thead><tr><th>Risk</th><th>Level</th><th>What happens</th><th>Answer in this design</th></tr></thead>
+      <tbody>
+        <tr><td>Orphan work on the GPU PC</td><td><span class="chip warn">answered</span></td><td>SSH drops; the WSL render keeps running; the job is freed and starts twice</td><td>Render is admitted again only when its GPU-side lock is free (Recovery, above)</td></tr>
+        <tr><td>Old and new workers at once</td><td><span class="chip ok">handled</span></td><td>Both pick up the same upload: a second copy on YouTube</td><td>Old cron lines paused on 20 Dec; they are removed, not restarted, at the switch</td></tr>
+        <tr><td>Reading before the load</td><td><span class="chip warn">medium</span></td><td>Two jobs read the same free VRAM in one tick and overflow together</td><td>One admission per resource per tick</td></tr>
+        <tr><td>Peak estimate too low</td><td><span class="chip warn">medium</span></td><td>The job starts, then runs out of VRAM or disk</td><td>Best effort: the executor returns Retry(at); collect real use and adjust the peaks later</td></tr>
+        <tr><td>Blocked without notice</td><td><span class="chip warn">medium</span></td><td>GPU PC off, or one upload in review blocks a whole story</td><td>blocked_reason on the job and a status command; the PC is not woken in this phase</td></tr>
+        <tr><td>Two writers of book.json</td><td><span class="chip ok">handled today</span></td><td>Two jobs of one story could overwrite each other's chapter updates</td><td>Every writer goes through <code>edit_book()</code>: a book.lock flock and a temp-file save. The job's checkpoint lives in SQLite</td></tr>
+        <tr><td>Moving the live tasks</td><td><span class="chip ok">low</span></td><td>Only upload tasks are left; a lost youtube_id would upload a video again</td><td>Copy youtube_id and the upload session for the one task waiting on metadata; check counts after</td></tr>
+        <tr><td>Uploads paused</td><td><span class="chip warn">cost</span></td><td>About 18 uploads a day are not made while the old workers are paused; 84 wait</td><td>Accepted to keep the system safe until the switch</td></tr>
+        <tr><td>Quota used elsewhere</td><td><span class="chip ok">low</span></td><td>Uploads outside Tellio use the quota unseen</td><td>Try, and come back 2 h later</td></tr>
+      </tbody>
+    </table></div>
+    <p>Out of this phase: waking the GPU PC, a limit on attempts, and manual commands, which the dispatcher replaces. The dispatcher never waits on an executor, by design.</p>
+  </section>
+
+  <section id="move">
+    <div class="sec-head"><p class="ve-label caps">Migration</p><h2>Switch in five steps; step 1 is done</h2></div>
+    <ol>
+      <li><span class="chip ok">done</span> Pause the old upload and render cron lines (20 Dec, 13:15 UTC). No worker was running. The old crontab is saved in <code>state/crontab.before-migration.txt</code>.</li>
+      <li>Build the dispatcher and the six kinds: fetch_truyenfull, fetch_youtube, whisper_subtitles, audiobook_render, youtube_upload, film_dubbing. The old workers and their status path are replaced, with no compatibility layer; the code layout is reviewed after.</li>
+      <li>Test: unit tests for admission, the dependency walk, the cooldown, recovery and rerun; then dry-run ticks against a copy of the real database.</li>
+      <li>Convert the 84 live tasks into youtube_upload jobs, each needing the one before it in its story. Copy every youtube_id and upload session; compare counts before and after.</li>
+      <li>Add the dispatcher's cron line, every 10 minutes. Remove the old lines.</li>
+    </ol>
+    <div class="ve-table"><table>
+      <thead><tr><th>Decision</th><th>Answer</th></tr></thead>
+      <tbody>
+        <tr><td>When to move</td><td><span class="chip ok">now</span> convert the live upload tasks (option C)</td></tr>
+        <tr><td>Next job</td><td>walk depends_on from the top pending job</td></tr>
+        <tr><td>Executor died</td><td>job lock only; back to pending with attempts + 1; new pid next run</td></tr>
+        <tr><td>Render after a NAS restart</td><td>wait for the GPU-side lock; never kill the earlier run</td></tr>
+        <tr><td>Rerun</td><td>local files are redone; work sent outside (YouTube) continues, never repeats</td></tr>
+        <tr><td>A waiting GPU job wakes the GPU PC</td><td><span class="chip warn">no</span> report it as blocked</td></tr>
+        <tr><td>Shut the GPU PC down when idle</td><td><span class="chip warn">never</span> only on request</td></tr>
+        <tr><td>Cron tick</td><td>every 10 minutes</td></tr>
+        <tr><td>YouTube quota</td><td>not measured; 2 h cooldown after a 403</td></tr>
+        <tr><td>Legacy code</td><td>replaced, not kept</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="sources" aria-label="Sources"><p class="ve-label caps">Sources</p><p><code>src/tellio/jobs/render_worker.py</code> (admission lock, max_concurrent, VRAM and RAM probe) · <code>src/tellio/jobs/upload_worker.py:20</code> (retry at midnight Pacific) · <code>src/tellio/jobs/repository.py</code> (BEGIN IMMEDIATE claim) · <code>src/tellio/core/locking.py</code> (flock) · <code>src/tellio/infrastructure/gpu.py:58</code> (task_idle) · <code>config/workers.json</code> · <code>state/tasks.sqlite3</code> and <code>logs/upload-worker.log</code>, 20 Dec 2026</p></section>
+</main></body>
+</html>

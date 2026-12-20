@@ -18,8 +18,8 @@ Only `voice.py` is heavy: it runs on the GPU PC (RTX 4080 SUPER, about 50-70× r
 the NAS CPU manages about 1.2×. Measured: one 9-minute chapter goes from web page to a
 playable YouTube video in about 90 s; voicing 10 min of audio peaks at 2.9 GB of VRAM.
 
-System design (open in a browser): [`docs/system-design.html`](docs/system-design.html).
-Some details there predate the build; this README is current.
+Job dispatcher design, with the job state machine (open in a browser):
+[`docs/dispatcher.html`](docs/dispatcher.html); its source is `docs/dispatcher.src.html`.
 
 ## Setup
 
@@ -74,6 +74,35 @@ finished voice clips; an upload resumes its session or, once the video exists, a
 only the missing subtitles, thumbnail and playlist. A group whose rendered files are
 missing and that has no video fails: add an `audiobook_render` job, then retry.
 `youtube_upload` jobs and the manual `upload`/`publish` commands share one upload lock.
+
+### Job states
+
+```
+jobs add · plan · migrate
+        │
+        ▼
+     pending ──── claim (tick) ───► running ──── Done ────► done (final)
+      ▲  ▲  ▲                        │   │   │
+      │  │  └─ died · spawn failed ──┘   │   └─── Fatal ──► failed
+      │  │                               │                    │
+      │  │      Retry · Cooldown · error ▼                    │
+      │  └─ time passes · retry ── pending (run_after later)  │
+      │                                                       │
+      └────────────── jobs retry · jobs resolve ──────────────┘
+```
+
+| Status | Meaning |
+| --- | --- |
+| `pending` | waits until its `run_after` has passed and every job in `depends_on` is done |
+| `running` | claimed by a tick; its executor holds `state/jobs/<id>.lock` |
+| `done` | finished; never touched again |
+| `failed` | stopped by `Fatal`; only `jobs retry` or `jobs resolve` brings it back |
+
+A claim adds 1 to `attempts`. `Retry` and errors wait `retry_after_min`; `Cooldown` makes
+every job of the kind wait. A crashed executor's job goes back to `pending` at once.
+A pending job that cannot start keeps its status and says why in `blocked_reason`
+(`jobs list`). The checkpoint survives every move. `jobs plan` and `jobs migrate`
+can also add a job directly as `done` (finished video) or `failed` (uncertain upload).
 
 ### Configuration
 
