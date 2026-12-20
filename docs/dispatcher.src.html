@@ -21,7 +21,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     <p class="eyebrow">Tellio · job queue redesign · draft for review</p>
     <h1>One dispatcher runs every kind of job; each kind brings its own checks</h1>
     <p class="lead">Every 10 minutes the dispatcher <b>looks up a job's kind, checks what the GPU PC and the NAS have left, and starts a detached executor</b>. A new kind of job is one handler plus one config entry.</p>
-    <p class="meta">Design for review · nothing built yet · old workers paused 20 Dec 2026, 13:15 UTC · today's code: src/tellio/jobs/ (609 lines)</p>
+    <p class="meta">Built and live 20 Dec 2026 · cron runs one tick every 10 minutes · code: src/tellio/ kernel/, kinds/, shared/, adapters/</p>
   </header>
 
   <figure class="ve-steps" id="tick">
@@ -100,13 +100,15 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
         <tr><td>D. Manual upload beside a job</td><td>youtube_upload jobs and the manual commands share one upload lock</td></tr>
       </tbody>
     </table></div>
-    <h3>Built 20 Dec, with three calls made while building</h3>
+    <h3>Built 20 Dec: calls made while building, and the layout after</h3>
     <div class="ve-table"><table>
       <thead><tr><th>Choice</th><th>Why</th></tr></thead>
       <tbody>
         <tr><td>The fake YouTube lives in the tests, not in <code>adapters/youtube.py</code></td><td>The real adapter carries no test code; the tests replace the one upload call</td></tr>
         <tr><td><code>jobs.sqlite3</code> uses SQLite's default journal, not WAL</td><td>The NAS backup copies the folder as files; WAL side files break its snapshots. A few writers a tick need no more</td></tr>
         <tr><td><code>whisper_subtitles</code> halves its batch and runs again when the GPU runs out of memory</td><td>That is what the old restart script did; it is one job, not a new one</td></tr>
+        <tr><td>The stage folders (ingestion, text, rendering, media, publishing, dubbing) are gone: a kind's folder holds all the code only it uses, <code>shared/</code> the code two or more kinds use</td><td>A microkernel: one folder per plug-in. Rendering sits in <code>shared/</code> because <code>tellio publish</code> renders too. Every <code>tellio</code> command keeps its name</td></tr>
+        <tr><td><code>import-pdf</code> became the <code>import_pdf</code> kind</td><td>Every command now lives in a kind's folder, <code>shared/</code> or <code>adapters/</code></td></tr>
       </tbody>
     </table></div>
     <h3>Converting the live tasks (migration step 4)</h3>
@@ -405,6 +407,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
   "kinds": {
     "fetch_truyenfull":  { "max_concurrent": 1, "retry_after_min": 30 },
     "fetch_youtube":     { "max_concurrent": 1, "retry_after_min": 30, "peak": { "disk_gb": 1 } },
+    "import_pdf":        { "max_concurrent": 1, "retry_after_min": 30 },
     "whisper_subtitles": { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "gpu_ram_gb": 4 } },
     "audiobook_render":  { "max_concurrent": 3, "retry_after_min": 30, "peak": { "vram_gb": 4, "gpu_ram_gb": 3, "disk_gb": 5 } },
     "youtube_upload":    { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 },
@@ -417,7 +420,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
   <section id="kinds">
     <div class="sec-head"><p class="ve-label caps">Kinds</p><h2>Six kinds in this phase; join_book later; each kind is a folder and a config entry</h2></div>
     <figure>
-      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 380" aria-label="Kinds and their dependencies: fetch_truyenfull then audiobook_render then youtube_upload, each upload after the previous one; audiobook_render also feeds join_book; fetch_youtube then whisper_subtitles then audiobook_render; film_dubbing stands alone. All but join_book are built in this phase.">
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 380" aria-label="Kinds and their dependencies: import_pdf and film_dubbing stand alone; fetch_truyenfull then audiobook_render then youtube_upload, each upload after the previous one; audiobook_render also feeds join_book; fetch_youtube then whisper_subtitles then audiobook_render; film_dubbing stands alone. All but join_book are built in this phase.">
         <path class="ve-e" d="M200 108H290"/>
         <path class="ve-e is-hot" d="M460 108H550"/>
         <path class="ve-e" d="M600 136V160H670V136"/>
@@ -438,22 +441,25 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
         <g class="ve-n is-key"><rect class="sh" x="290" y="192" width="170" height="56" rx="6"/><text x="375" y="216">whisper_subtitles</text><text class="sub" x="375" y="234">now · GPU PC</text></g>
         <g class="ve-n is-key"><rect class="sh" x="30" y="300" width="170" height="56" rx="6"/><text x="115" y="324">film_dubbing</text><text class="sub" x="115" y="342">now · GPU PC + NAS</text></g>
         <text class="ve-tag" x="220" y="332" text-anchor="start">films: no dependency, starts on its own</text>
+        <g class="ve-n is-key"><rect class="sh" x="560" y="300" width="170" height="56" rx="6"/><text x="645" y="324">import_pdf</text><text class="sub" x="645" y="342">now · NAS</text></g>
+        <text class="ve-tag" x="750" y="332" text-anchor="start">no dependency</text>
       </svg></div>
       <figcaption><span class="fig-n"></span>Each arrow points from the job that must finish first. Highlighted boxes are built in this phase. Every job, and its depends_on, is added by a person; no job creates another.</figcaption>
     </figure>
     <div class="ve-table kinds"><table>
       <thead><tr><th>Kind</th><th>What it does (existing code)</th><th>Runs on</th><th>Estimated peak</th><th>Depends on</th><th>When</th></tr></thead>
       <tbody>
-        <tr><td><code>audiobook_render</code></td><td>clean → split → voice → join → package for one chapter group (<code>rendering/pipeline.py</code>). Named for audiobooks, so a later film render gets its own kind</td><td>GPU PC + NAS</td><td>VRAM 4 GB, GPU PC RAM 3 GB, disk 5 GB</td><td>chapters exist</td><td><span class="chip ok">now</span></td></tr>
-        <tr><td><code>youtube_upload</code></td><td>joins the group's videos, uploads, then subtitles, thumbnail, playlist (<code>publishing/uploader.py</code>)</td><td>NAS + YouTube</td><td>none; 2 h cooldown after a quota 403</td><td>its <code>audiobook_render</code>, and the story's previous upload</td><td><span class="chip ok">now</span></td></tr>
-        <tr><td><code>fetch_truyenfull</code></td><td>downloads new chapters of a story (<code>ingestion/truyenfull.py</code>)</td><td>NAS, network</td><td>small</td><td>none</td><td><span class="chip ok">now</span></td></tr>
-        <tr><td><code>fetch_youtube</code></td><td>a YouTube playlist or video of a reading → a story (<code>ingestion/youtube_playlist.py</code>, <code>youtube_video.py</code>)</td><td>NAS, network</td><td>disk ~1 GB</td><td>none</td><td><span class="chip ok">now</span></td></tr>
-        <tr><td><code>whisper_subtitles</code></td><td>transcribes videos without Vietnamese subtitles (<code>ingestion/whisper.py</code>)</td><td>GPU PC</td><td>VRAM ~6 GB, GPU PC RAM ~4 GB, to measure</td><td>its <code>fetch_youtube</code></td><td><span class="chip ok">now</span></td></tr>
-        <tr><td><code>film_dubbing</code></td><td>a Vietnamese voice-over track for a film in Jellyfin, voiced from its Vietnamese subtitle: script → voice → place → mix (<code>dubbing/pipeline.py</code>)</td><td>GPU PC + NAS</td><td>VRAM 6 GB, disk 10 GB</td><td>none; needs a subtitle in sync</td><td><span class="chip ok">now</span></td></tr>
-        <tr><td><code>join_book</code></td><td>every chapter of a story → one video and subtitle file (<code>media/join_book.py</code>)</td><td>NAS, ffmpeg without re-encoding</td><td>disk ≈ the book's size, CPU low</td><td>all of the story's <code>audiobook_render</code> jobs</td><td><span class="chip">later</span></td></tr>
+        <tr><td><code>audiobook_render</code></td><td>clean → split → voice → join → package for one chapter group (<code>shared/render.py</code>, which <code>tellio publish</code> also uses). Named for audiobooks, so a later film render gets its own kind</td><td>GPU PC + NAS</td><td>VRAM 4 GB, GPU PC RAM 3 GB, disk 5 GB</td><td>chapters exist</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>youtube_upload</code></td><td>joins the group's videos, uploads, then subtitles, thumbnail, playlist (<code>kinds/youtube_upload/uploader.py</code>)</td><td>NAS + YouTube</td><td>none; 2 h cooldown after a quota 403</td><td>its <code>audiobook_render</code>, and the story's previous upload</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>fetch_truyenfull</code></td><td>downloads new chapters of a story (<code>kinds/fetch_truyenfull/truyenfull.py</code>)</td><td>NAS, network</td><td>small</td><td>none</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>fetch_youtube</code></td><td>a YouTube playlist or video of a reading → a story (<code>kinds/fetch_youtube/playlist.py</code>, <code>video.py</code>)</td><td>NAS, network</td><td>disk ~1 GB</td><td>none</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>import_pdf</code></td><td>a text-based PDF → a story (<code>kinds/import_pdf/pdf.py</code>)</td><td>NAS</td><td>small</td><td>none</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>whisper_subtitles</code></td><td>transcribes videos without Vietnamese subtitles (<code>kinds/whisper_subtitles/whisper.py</code>)</td><td>GPU PC</td><td>VRAM ~6 GB, GPU PC RAM ~4 GB, to measure</td><td>its <code>fetch_youtube</code></td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>film_dubbing</code></td><td>a Vietnamese voice-over track for a film in Jellyfin, voiced from its Vietnamese subtitle: script → voice → place → mix (<code>kinds/film_dubbing/pipeline.py</code>)</td><td>GPU PC + NAS</td><td>VRAM 6 GB, disk 10 GB</td><td>none; needs a subtitle in sync</td><td><span class="chip ok">now</span></td></tr>
+        <tr><td><code>join_book</code></td><td>every chapter of a story → one video and subtitle file (<code>kinds/youtube_upload/join_book.py</code>, a command for now)</td><td>NAS, ffmpeg without re-encoding</td><td>disk ≈ the book's size, CPU low</td><td>all of the story's <code>audiobook_render</code> jobs</td><td><span class="chip">later</span></td></tr>
       </tbody>
     </table></div>
-    <p>Not kinds: clean, split, voice, join and package are steps inside <code>audiobook_render</code>; place and mix are steps inside <code>film_dubbing</code>; <code>pdf_to_story</code> is a manual one-off of seconds; waking the GPU PC was ruled out. Peaks are first estimates until measured.</p>
+    <p>Not kinds: clean, split, voice, join and package are steps inside <code>audiobook_render</code>; place and mix are steps inside <code>film_dubbing</code>; waking the GPU PC was ruled out. Peaks are first estimates until measured.</p>
     <h3>Decided on 20 Dec</h3>
     <div class="ve-table"><table>
       <thead><tr><th>Question</th><th>Answer</th></tr></thead>
@@ -469,18 +475,22 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
   <section id="layout">
     <div class="sec-head"><p class="ve-label caps">Code layout</p><h2>A small kernel that knows no kind; each kind is one folder that plugs in</h2></div>
     <figure>
-      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 420" aria-label="Package map: cli calls the kernel; kinds subclass Handler from the kernel and call adapters; the kernel imports kinds only by name from config; the kernel's GPU probe uses the gpu adapter.">
+      <div class="frame"><svg class="ve-svg" viewBox="0 0 960 540" aria-label="Package map: cli calls the kernel; kinds subclass Handler from the kernel and import shared code and adapters; the kernel imports kinds only by name from config and probes resources through adapters; shared code calls adapters">
         <path class="ve-e" d="M480 78V122"/>
         <path class="ve-e" d="M200 190H300"/>
         <path class="ve-e is-dash" d="M300 290H200"/>
         <path class="ve-e" d="M660 236H760"/>
         <path class="ve-e" d="M110 352V392H850V352"/>
+        <path class="ve-e" d="M150 352V468H300"/>
+        <path class="ve-e" d="M660 468H880V352"/>
         <text class="ve-el" x="600" y="104">calls tick() · execute()</text>
         <text class="ve-el" x="250" y="180">subclass</text>
         <text class="ve-el" x="250" y="280">by name</text>
         <text class="ve-el" x="710" y="226">probe</text>
-        <text class="ve-el" x="480" y="384">call: youtube, gpu, ffmpeg, storage</text>
-        <g class="ve-n"><rect class="sh" x="370" y="22" width="220" height="56" rx="6"/><text x="480" y="46">cli.py</text><text class="sub" x="480" y="64">dispatch · exec &lt;id&gt; · jobs</text></g>
+        <text class="ve-el" x="480" y="384">call: ytdlp, web, gpu, youtube, jellyfin</text>
+        <text class="ve-el" x="225" y="458">import</text>
+        <text class="ve-el" x="770" y="458">call: ffmpeg, gpu, storage</text>
+        <g class="ve-n"><rect class="sh" x="330" y="22" width="300" height="56" rx="6"/><text x="480" y="46">cli.py</text><text class="sub" x="480" y="64">dispatch · exec · jobs · commands</text></g>
         <g class="ve-n is-key"><rect class="sh" x="300" y="122" width="360" height="230" rx="6"/><text x="480" y="148">kernel/ · imports no kind</text>
           <text class="sub" x="480" y="174">job.py · Job, Done, Retry, Cooldown, Fatal</text>
           <text class="sub" x="480" y="192">store.py · JobStore (SQLite)</text>
@@ -492,22 +502,29 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
           <text class="sub" x="480" y="300">dispatcher.py · tick(), recover()</text>
           <text class="sub" x="480" y="318">executor.py · execute()</text>
           <text class="sub" x="480" y="336">clock.py · now()</text></g>
-        <g class="ve-n"><rect class="sh" x="20" y="122" width="180" height="230" rx="6"/><text x="110" y="148">kinds/</text>
-          <text class="sub" x="110" y="172">youtube_upload/</text>
-          <text class="sub" x="110" y="189">handler.py</text>
-          <text class="sub" x="110" y="206">YoutubeUpload(Handler)</text>
-          <text class="sub" x="110" y="232">audiobook_render/</text>
-          <text class="sub" x="110" y="250">voice → join → package</text>
-          <text class="sub" x="110" y="286">film_dubbing/ …</text>
-          <text class="sub" x="110" y="304">folder + config entry</text></g>
+        <g class="ve-n"><rect class="sh" x="20" y="122" width="180" height="230" rx="6"/><text x="110" y="148">kinds/ · one each</text>
+          <text class="sub" x="110" y="172">fetch_truyenfull/</text>
+          <text class="sub" x="110" y="190">fetch_youtube/</text>
+          <text class="sub" x="110" y="208">import_pdf/</text>
+          <text class="sub" x="110" y="226">whisper_subtitles/</text>
+          <text class="sub" x="110" y="244">audiobook_render/</text>
+          <text class="sub" x="110" y="262">youtube_upload/</text>
+          <text class="sub" x="110" y="280">film_dubbing/</text>
+          <text class="sub" x="110" y="310">handler.py + code</text>
+          <text class="sub" x="110" y="328">only that kind uses</text></g>
         <g class="ve-n"><rect class="sh" x="760" y="122" width="180" height="230" rx="6"/><text x="850" y="148">adapters/</text>
-          <text class="sub" x="850" y="178">youtube.py</text>
-          <text class="sub" x="850" y="196">real + FakeYouTube</text>
-          <text class="sub" x="850" y="232">gpu.py · SSH to WSL</text>
-          <text class="sub" x="850" y="268">ffmpeg.py</text>
-          <text class="sub" x="850" y="304">storage.py · book.json</text></g>
+          <text class="sub" x="850" y="174">youtube.py</text>
+          <text class="sub" x="850" y="196">ytdlp.py · web.py</text>
+          <text class="sub" x="850" y="218">gpu.py · wake_gpu.py</text>
+          <text class="sub" x="850" y="240">ffmpeg.py</text>
+          <text class="sub" x="850" y="262">jellyfin.py</text>
+          <text class="sub" x="850" y="284">storage.py · config.py</text>
+          <text class="sub" x="850" y="306">process.py</text></g>
+        <g class="ve-n"><rect class="sh" x="300" y="420" width="360" height="96" rx="6"/><text x="480" y="446">shared/ · code two or more kinds use</text>
+          <text class="sub" x="480" y="472">clean · split · voice · join · package</text>
+          <text class="sub" x="480" y="492">render · render_missing · video · subtitles</text></g>
       </svg></div>
-      <figcaption><span class="fig-n"></span>Arrows are the only allowed imports. A test can read the imports and fail the build if the kernel names a kind.</figcaption>
+      <figcaption><span class="fig-n"></span>Arrows are the only allowed imports: tests/test_kernel.py fails if the kernel names a kind, a kind imports another kind, or code outside adapters/ calls a program or service.</figcaption>
     </figure>
     <div class="ve-table"><table>
       <thead><tr><th>Pattern</th><th>Where</th><th>Why here</th></tr></thead>
@@ -602,7 +619,7 @@ class YoutubeUpload(Handler):
             return Cooldown(now() + self.config["cooldown_after_quota_h"] * 3600, str(e))
         except youtube.UploadUncertain as e:
             return Fatal(f"check YouTube by hand: {e}")
-        return Done()</code></pre></details><details class="src"><summary><code>kinds/youtube_upload/__init__.py</code> · 1 lines · importing registers it</summary><pre><code>from .handler import YoutubeUpload  # noqa: F401  importing registers the kind</code></pre></details><details class="src"><summary><code>adapters/youtube.py</code> · 42 lines · port: real client and the fake</summary><pre><code>"""YouTube port. The real adapter wraps today's publishing/uploader.py; the fake one is
+        return Done()</code></pre></details><details class="src"><summary><code>kinds/youtube_upload/__init__.py</code> · 1 line · a docstring: the kernel imports handler.py</summary><pre><code>"""Kind youtube_upload: upload a chapter group to YouTube. The kernel loads handler.py."""</code></pre></details><details class="src"><summary><code>adapters/youtube.py</code> · 42 lines · port: real client and the fake</summary><pre><code>"""YouTube port. The real adapter wraps today's publishing/uploader.py; the fake one is
 for tests and the demo. Both raise the same two errors."""
 import os
 from pathlib import Path
@@ -642,7 +659,7 @@ class FakeYouTube:
 def client():
     if os.environ.get("TELLIO_FAKE_YOUTUBE"):
         return FakeYouTube()
-    from tellio.publishing.youtube_client import login   # real path, wrapped like FakeYouTube
+    from tellio.adapters.youtube import login   # real path, wrapped like FakeYouTube
     return login(interactive=False)</code></pre></details>
     <h3>The kernel: the same for every kind</h3>
     <details class="src" open><summary><code>kernel/registry.py</code> · 30 lines · Handler base, register()</summary><pre><code>import importlib
@@ -672,9 +689,9 @@ def register(cls):
 
 
 def load_kinds(kinds: dict) -&gt; None:
-    """Import tellio.kinds.&lt;name&gt; for each configured kind; importing registers it."""
+    """Import tellio.kinds.&lt;name&gt;.handler for each configured kind; importing registers it."""
     for name in kinds:
-        importlib.import_module(f"tellio.kinds.{name}")</code></pre></details><details class="src"><summary><code>kernel/job.py</code> · 41 lines · Job and the four outcomes</summary><pre><code>from dataclasses import dataclass, field
+        importlib.import_module(f"tellio.kinds.{name}.handler")</code></pre></details><details class="src"><summary><code>kernel/job.py</code> · 41 lines · Job and the four outcomes</summary><pre><code>from dataclasses import dataclass, field
 
 PENDING, RUNNING, DONE, FAILED = "pending", "running", "done", "failed"
 

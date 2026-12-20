@@ -120,7 +120,7 @@ Set `"enabled": false` in a kind to stop new starts; running jobs finish.
 ### Schedule
 
 ```cron
-*/10 * * * * cd /mnt/ssd/tellio && PYTHONPATH=src .venv/bin/python -u -m tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
+*/10 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
 ```
 
 ### Add and follow jobs
@@ -148,29 +148,28 @@ only after those jobs are done), `--key NAME` (adding the same key again adds no
 
 ```bash
 cd /mnt/ssd/tellio
-export PYTHONPATH=src
 # a story's chapter groups: an audiobook_render job (if not rendered) and a youtube_upload job each;
 # each upload waits for the story's previous upload. Adding the same groups again adds nothing.
-.venv/bin/python -m tellio jobs plan quan-sach --group 50 --dry-run
-.venv/bin/python -m tellio jobs plan quan-sach --group 50 [--chapters 1-500] [--priority 5]
+.venv/bin/tellio jobs plan quan-sach --group 50 --dry-run
+.venv/bin/tellio jobs plan quan-sach --group 50 [--chapters 1-500] [--priority 5]
 # any other job
-.venv/bin/python -m tellio jobs add fetch_truyenfull --payload '{"url": "https://truyenfull.vision/quan-sach/", "slug": "quan-sach", "all": true}'
+.venv/bin/tellio jobs add fetch_truyenfull --payload '{"url": "https://truyenfull.vision/quan-sach/", "slug": "quan-sach", "all": true}'
 # a chain: fetch the playlist, transcribe the videos it had no subtitles for, fetch again
-.venv/bin/python -m tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}'             # Added job 12.
-.venv/bin/python -m tellio jobs add whisper_subtitles --payload '{"slug": "x", "url": "<url>"}' --depends-on 12  # Added job 13.
-.venv/bin/python -m tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}' --depends-on 13
-.venv/bin/python -m tellio jobs add film_dubbing --payload '{"film": "Heat", "audio": 2}'
-.venv/bin/python -m tellio jobs status
-.venv/bin/python -m tellio jobs list --status pending     # with why each one waits
+.venv/bin/tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}'             # Added job 12.
+.venv/bin/tellio jobs add whisper_subtitles --payload '{"slug": "x", "url": "<url>"}' --depends-on 12  # Added job 13.
+.venv/bin/tellio jobs add fetch_youtube --payload '{"playlist": "<url>", "slug": "x"}' --depends-on 13
+.venv/bin/tellio jobs add film_dubbing --payload '{"film": "Heat", "audio": 2}'
+.venv/bin/tellio jobs status
+.venv/bin/tellio jobs list --status pending     # with why each one waits
 tail -f logs/dispatch.log logs/jobs/<id>.log
-.venv/bin/python -m tellio jobs retry 42                  # a failed job, or one waiting for its retry time
+.venv/bin/tellio jobs retry 42                  # a failed job, or one waiting for its retry time
 ```
 
 After checking YouTube, settle a failed upload whose outcome was uncertain:
 
 ```bash
-.venv/bin/python -m tellio jobs resolve 42 --youtube-id EXISTING_ID   # the video exists: finish its metadata
-.venv/bin/python -m tellio jobs resolve 42 --retry-upload             # no video was published: upload again
+.venv/bin/tellio jobs resolve 42 --youtube-id EXISTING_ID   # the video exists: finish its metadata
+.venv/bin/tellio jobs resolve 42 --retry-upload             # no video was published: upload again
 ```
 
 Jobs live in `state/jobs.sqlite3` (gitignored, readable only by its owner: it holds
@@ -206,8 +205,8 @@ Rules, checked by `tests/test_kernel.py`: the kernel imports no kind and no shar
 imports another kind; `shared/` imports only `shared/` and `adapters/`; `adapters/` import only
 adapters; only `adapters/` call programs and services (subprocess, requests, yt-dlp, ffmpeg, sockets).
 
-Use `PYTHONPATH=src .venv/bin/python -m tellio --help` from the repo root, or
-install the package with `.venv/bin/pip install -e . --no-deps`.
+`.venv/bin/tellio` comes from `.venv/bin/pip install -e . --no-deps` (an editable install:
+it runs the code in `src/`). Without it, `PYTHONPATH=src .venv/bin/python -m tellio` works the same.
 
 ## Use: end to end
 
@@ -416,8 +415,8 @@ retries failed uploads.
 
 ```bash
 cd /mnt/ssd/tellio
-PYTHONPATH=src .venv/bin/python -m tellio jobs status --story quan-khi
-PYTHONPATH=src .venv/bin/python -m tellio jobs list --story quan-khi
+.venv/bin/tellio jobs status --story quan-khi
+.venv/bin/tellio jobs list --story quan-khi
 ```
 
 ### Other commands
@@ -564,7 +563,7 @@ the `basic` voice. The film's own files are never changed: the track is a separa
 .venv/bin/tellio dub "Infernal Affairs" --scene 10:00-13:00   # test: films/<film>/out/scene.mp4
 .venv/bin/tellio dub "Infernal Affairs"                       # whole film → Jellyfin
 # or as a job: the dispatcher starts it when the GPU PC has room, and retries it if it fails
-PYTHONPATH=src .venv/bin/python -m tellio jobs add film_dubbing --payload '{"film": "Infernal Affairs"}'
+.venv/bin/tellio jobs add film_dubbing --payload '{"film": "Infernal Affairs"}'
 ```
 
 Each line starts when its subtitle appears and must end before the next one appears.
