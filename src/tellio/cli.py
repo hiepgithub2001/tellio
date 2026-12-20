@@ -53,11 +53,11 @@ def _kinds():
     return probes, kinds
 
 
-def _dispatch(store):
+def _dispatch(store, wait=0):
     from tellio.kernel import resources
     from tellio.kernel.dispatcher import tick
     probes, kinds = _kinds()
-    tick(store, kinds, resources.from_config(probes))
+    tick(store, kinds, resources.from_config(probes), wait=wait)
 
 
 def _exec(store, args):
@@ -68,12 +68,13 @@ def _exec(store, args):
 
 
 def _tick_now(store):
-    """A tick right after a job is done, logged with cron's ticks. Busy lock: cron's next tick does it."""
+    """A tick right after a job is done, logged with cron's ticks. It shares cron's lock and waits
+    up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for 10 min."""
     from contextlib import redirect_stdout
     paths.DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(paths.DISPATCH_LOG, "a", encoding="utf-8") as log, redirect_stdout(log):
         print("after a job is done:", flush=True)
-        _dispatch(store)
+        _dispatch(store, wait=60)
 
 
 def _jobs(store, args):

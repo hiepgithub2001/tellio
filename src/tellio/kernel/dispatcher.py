@@ -7,7 +7,7 @@ from . import paths
 from .admit import admit
 from .clock import now
 from .job import RUNNING
-from .locks import try_lock
+from .locks import try_lock, wait_lock
 from .registry import HANDLERS
 from .resources import read_all
 from .spawn import spawn
@@ -33,10 +33,11 @@ def recover(store, lock_dir) -> list[int]:
 
 
 def tick(store, kinds: dict, probes, *, lock_dir=paths.LOCKS, log_dir=paths.LOGS,
-         dispatch_lock=paths.DISPATCH_LOCK, spawner=spawn) -> list[int]:
-    """Start every job that fits now; return their ids."""
+         dispatch_lock=paths.DISPATCH_LOCK, spawner=spawn, wait=0) -> list[int]:
+    """Start every job that fits now; return their ids. Cron and the tick after a Done share one
+    lock: cron exits when it is taken (wait=0); the tick after a Done waits up to `wait` seconds."""
     dispatch_lock.parent.mkdir(parents=True, exist_ok=True)
-    admission = try_lock(dispatch_lock)
+    admission = wait_lock(dispatch_lock, wait) if wait else try_lock(dispatch_lock)
     if admission is None:
         print("Another tick is running.", flush=True)
         return []

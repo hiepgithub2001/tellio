@@ -8,6 +8,7 @@ import os
 import signal
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -20,7 +21,7 @@ sys.path.insert(0, str(SRC))
 from tellio.kernel import clock, dispatcher, executor, resources  # noqa: E402
 from tellio.kernel.admit import admit  # noqa: E402
 from tellio.kernel.job import Cooldown, Done, Fatal, Retry  # noqa: E402
-from tellio.kernel.locks import try_lock  # noqa: E402
+from tellio.kernel.locks import try_lock, wait_lock  # noqa: E402
 from tellio.kernel.registry import HANDLERS, Handler, register  # noqa: E402
 from tellio.kernel.spawn import spawn  # noqa: E402
 from tellio.kernel.store import JobStore  # noqa: E402
@@ -284,7 +285,7 @@ class TickTests(Base):
     def tick(self, probes=(), **kw):
         return dispatcher.tick(self.store, kw.pop("kinds", self.kinds), list(probes), lock_dir=self.locks,
                                log_dir=self.root / "logs", dispatch_lock=self.root / "dispatch.lock",
-                               spawner=kw.pop("spawner", self.spawner))
+                               spawner=kw.pop("spawner", self.spawner), wait=kw.pop("wait", 0))
 
     def test_starts_each_job_once_per_tick(self):
         one = self.add()
@@ -331,6 +332,22 @@ class TickTests(Base):
         held = try_lock(self.root / "dispatch.lock")
         try:
             self.assertEqual(self.tick(), [])
+        finally:
+            os.close(held)
+
+    def test_tick_after_done_waits_for_the_shared_lock(self):
+        job = self.add()
+        held = try_lock(self.root / "dispatch.lock")
+        threading.Timer(0.5, os.close, [held]).start()   # a cron tick ends half a second later
+        self.assertEqual(self.tick(wait=5), [job])
+
+    def test_wait_lock_gives_up_after_its_timeout(self):
+        held = try_lock(self.root / "dispatch.lock")
+        try:
+            clock = iter([0, 0.5, 1.5, 2.5])
+            naps = []
+            self.assertIsNone(wait_lock(self.root / "dispatch.lock", 2, sleep=naps.append, clock=lambda: next(clock)))
+            self.assertEqual(naps, [1, 1])
         finally:
             os.close(held)
 
@@ -420,9 +437,9 @@ class ExecutorTests(Base):
         from tellio import cli
         log = self.root / "logs" / "dispatch.log"
         with patch.object(cli.paths, "DISPATCH_LOG", log), \
-                patch.object(cli, "_dispatch", lambda store: print("tick ran")):
+                patch.object(cli, "_dispatch", lambda store, wait: print(f"tick ran, waits {wait} s for the lock")):
             cli._tick_now(self.store)
-        self.assertEqual(log.read_text(encoding="utf-8"), "after a job is done:\ntick ran\n")
+        self.assertEqual(log.read_text(encoding="utf-8"), "after a job is done:\ntick ran, waits 60 s for the lock\n")
 
 
 HOLD = """

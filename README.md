@@ -72,7 +72,8 @@ other are added together, each with its `depends_on`.
 
 Cron runs a tick every 10 minutes. When a job ends `Done`, its executor also runs one
 tick at once, so the jobs that needed it start without waiting for cron if resources
-allow. Both write to `logs/dispatch.log`.
+allow. Both take the same `state/dispatch.lock`: when it is busy, a cron tick exits, and
+the tick after a Done waits up to 60 s for it. Both write to `logs/dispatch.log`.
 
 A handler ends with `Done`, `Retry` (after `retry_after_min`), `Cooldown` (the whole
 kind waits; `youtube_upload` after a quota 403, for `cooldown_after_quota_h`) or
