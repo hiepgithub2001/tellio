@@ -458,6 +458,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     <div class="ve-table"><table>
       <thead><tr><th>Choice</th><th>Why</th></tr></thead>
       <tbody>
+        <tr><td><code>tellio dispatch --dry-run</code> and <code>--kind</code> (20 Dec)</td><td>A dry run takes no lock and changes nothing: it prints the jobs a tick would start now and why each other job waits. <code>--kind a,b</code> starts only those kinds and leaves the others as they are; a dependency of another kind must still be done. Both are for a person; cron and the tick after a Done use neither</td></tr>
         <tr><td>Cron ticks every hour, not every 10 minutes (20 Dec)</td><td>The tick after a Done and after a film review keeps busy queues moving; cron only wakes the queue for retries, cooldowns, crash recovery, a GPU PC that came back, and jobs added by hand. Those can now wait up to an hour; <code>tellio dispatch</code> starts them at once</td></tr>
         <tr><td>Ready jobs replace the dependency walk (20 Dec, after review)</td><td>Order: priority, then depends_on done, then lowest id; a job takes the priority of jobs waiting on it; an executor runs a tick right after Done, on cron's lock, waiting up to 60 s for it. A started chain, such as an upload that stopped halfway, goes on first</td></tr>
         <tr><td>The fake YouTube lives in the tests, not in <code>adapters/youtube.py</code></td><td>The real adapter carries no test code; the tests replace the one upload call</td></tr>

@@ -53,11 +53,15 @@ def _kinds():
     return probes, kinds
 
 
-def _dispatch(store, wait=0):
+def _dispatch(store, wait=0, only=None, dry_run=False):
     from tellio.kernel import resources
     from tellio.kernel.dispatcher import tick
     probes, kinds = _kinds()
-    tick(store, kinds, resources.from_config(probes), wait=wait)
+    if only:
+        only = {k.strip() for part in only for k in part.split(",") if k.strip()}
+        if unknown := sorted(only - set(kinds)):
+            raise ValueError(f"unknown kind {', '.join(unknown)}; configured: {', '.join(sorted(kinds))}")
+    tick(store, kinds, resources.from_config(probes), wait=wait, only=only or None, dry_run=dry_run)
 
 
 def _exec(store, args):
@@ -201,6 +205,10 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     dispatch = commands.add_parser("dispatch", help="one tick: start every job that fits now, then exit (cron)")
     dispatch.add_argument("--wait", type=int, default=0, help="seconds to wait for a busy dispatcher lock")
+    dispatch.add_argument("--kind", action="append", metavar="KIND[,KIND]",
+                          help="start only jobs of these kinds; repeat or comma-separate")
+    dispatch.add_argument("--dry-run", action="store_true",
+                          help="print what a tick would start and why each job waits; change nothing")
     run = commands.add_parser("exec", help="run one job (started by dispatch)")
     run.add_argument("id", type=int)
     run.add_argument("--lock-fd", type=int, required=True, help="the inherited job lock")
@@ -239,7 +247,7 @@ def main(argv=None):
     try:
         with JobStore(args.database) as store:
             if args.command == "dispatch":
-                _dispatch(store, wait=args.wait)
+                _dispatch(store, wait=args.wait, only=args.kind, dry_run=args.dry_run)
             elif args.command == "exec":
                 _exec(store, args)
             else:

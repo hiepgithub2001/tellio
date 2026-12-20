@@ -11,9 +11,12 @@ import time
 from .job import DONE, FAILED, PENDING
 
 
-def _note(store, job, reason):
-    """Save why a job cannot start; log it only when it changed."""
-    if store.block(job.id, reason) and reason:
+def _note(store, job, reason, record):
+    """Save why a job cannot start; log it only when it changed. record=False: print it, save nothing."""
+    if not record:
+        if reason:
+            print(f"would wait job {job.id}: {reason}", flush=True)
+    elif store.block(job.id, reason) and reason:
         print(f"wait job {job.id}: {reason}", flush=True)
 
 
@@ -52,19 +55,22 @@ def _priorities(jobs, pending):
     return rank
 
 
-def candidates(store, at: float):
+def candidates(store, at: float, kinds=None, record=True):
     """Yield the ready jobs in order. Every other pending job gets its reason, or none while it only
-    waits for a dependency to finish (`tellio jobs list` shows needs=)."""
+    waits for a dependency to finish (`tellio jobs list` shows needs=). kinds: only jobs of these
+    kinds (a dependency of another kind still counts). record=False saves no reason (a dry run)."""
     jobs = store.all()
     pending = [j for j in jobs.values() if j.status == PENDING]
     rank = _priorities(jobs, pending)
+    if kinds is not None:
+        pending = [j for j in pending if j.kind in kinds]
     ready = []
     for job in pending:
         if _unfinished(jobs, job):
-            _note(store, job, _why_stuck(jobs, job))
+            _note(store, job, _why_stuck(jobs, job), record)
         elif job.run_after > at:
             when = time.strftime("%d %b %H:%M", time.gmtime(job.run_after))
-            _note(store, job, f"waits until {when} UTC ({job.last_error})")
+            _note(store, job, f"waits until {when} UTC ({job.last_error})", record)
         else:
             ready.append(job)
     yield from sorted(ready, key=lambda j: (-rank[j.id], 0 if j.depends_on else 1, j.id))

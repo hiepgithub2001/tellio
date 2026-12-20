@@ -37,6 +37,16 @@ downloads the model from Hugging Face. ffmpeg comes with `imageio-ffmpeg`.
 One cron line runs `tellio dispatch` every hour, on the hour. Each tick starts every job
 that fits now, then exits; it never waits for work. Each job runs in its own
 detached process (`tellio exec <id>`), logged to `logs/jobs/<id>.log`.
+
+By hand, a tick takes two more flags:
+
+```bash
+.venv/bin/tellio dispatch --dry-run                        # what would start now, and why each job waits; changes nothing
+.venv/bin/tellio dispatch --kind film_voice,film_keyframe  # start only these kinds (repeat or comma-separate)
+```
+
+A dry run takes no lock, saves no reason and starts nothing. `--kind` leaves jobs of
+other kinds as they are; a dependency of another kind must still be done.
 A person adds every job. No job ever creates another job: jobs that depend on each
 other are added together, each with its `depends_on`.
 

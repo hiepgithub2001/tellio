@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,6 +44,11 @@ class Probe(Handler):
         if isinstance(result, BaseException):
             raise result
         return result
+
+
+@register
+class OtherProbe(Probe):
+    kind = "other_kind"
 
 
 class Base(unittest.TestCase):
@@ -285,7 +290,8 @@ class TickTests(Base):
     def tick(self, probes=(), **kw):
         return dispatcher.tick(self.store, kw.pop("kinds", self.kinds), list(probes), lock_dir=self.locks,
                                log_dir=self.root / "logs", dispatch_lock=self.root / "dispatch.lock",
-                               spawner=kw.pop("spawner", self.spawner), wait=kw.pop("wait", 0))
+                               spawner=kw.pop("spawner", self.spawner), wait=kw.pop("wait", 0),
+                               only=kw.pop("only", None), dry_run=kw.pop("dry_run", False))
 
     def test_starts_each_job_once_per_tick(self):
         one = self.add()
@@ -350,6 +356,65 @@ class TickTests(Base):
             self.assertEqual(naps, [1, 1])
         finally:
             os.close(held)
+
+    def test_only_starts_the_kinds_asked_for(self):
+        kinds = {**self.kinds, "other_kind": {"max_concurrent": 5}}
+        other = self.store.add("other_kind", {})[0]
+        self.raw("UPDATE jobs SET blocked_reason='old reason' WHERE id=?", other)
+        mine = self.add()
+        self.assertEqual(self.tick(kinds=kinds, only={"test_kind"}), [mine])
+        self.assertEqual(self.store.get(other).status, "pending")
+        self.assertEqual(self.store.get(other).blocked_reason, "old reason")    # left as it was
+
+    def test_only_still_needs_a_dependency_of_another_kind_done(self):
+        kinds = {**self.kinds, "other_kind": {"max_concurrent": 5}}
+        first = self.store.add("other_kind", {})[0]
+        then = self.add(depends_on=[first], priority=5)
+        self.assertEqual(self.tick(kinds=kinds, only={"test_kind"}), [])
+        self.done(first)
+        self.assertEqual(self.tick(kinds=kinds, only={"test_kind"}), [then])
+
+    def test_dry_run_changes_nothing(self):
+        kinds = {"test_kind": {"max_concurrent": 5, "peak": {"vram_gb": 1}}}
+        a, b = self.add(), self.add()
+        failed = self.add()
+        self.store.claim(failed)
+        self.store.finish(failed, Fatal("broken"))
+        stuck = self.add(depends_on=[failed])
+        dead = self.add()
+        self.store.claim(dead)                        # running, but no executor holds its lock
+        before = {j.id: (j.status, j.blocked_reason, j.attempts) for j in self.store.all().values()}
+        held = try_lock(self.root / "dispatch.lock")  # a dry run does not need the tick lock
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                self.assertEqual(self.tick([Fixed({"vram_gb": 10})], kinds=kinds, dry_run=True), [a])
+        finally:
+            os.close(held)
+        self.assertEqual(self.spawned, [])
+        self.assertEqual({j.id: (j.status, j.blocked_reason, j.attempts) for j in self.store.all().values()}, before)
+        text = out.getvalue()
+        for line in (f"would recover: job {dead}", f"would start job {a} test_kind",
+                     f"would wait job {b}: vram_gb: one start per tick", f"would wait job {stuck}: waiting on job {failed}",
+                     "would start 1 job(s)"):
+            self.assertIn(line, text)
+
+    def test_dry_run_counts_its_own_starts_against_the_cap(self):
+        kinds = {"test_kind": {"max_concurrent": 1}}
+        a, b = self.add(), self.add()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.tick(kinds=kinds, dry_run=True), [a])
+        self.assertIsNone(self.store.get(b).blocked_reason)
+
+    def test_cli_kind_flag(self):
+        from tellio import cli
+        calls = []
+        with patch.object(cli, "_kinds", lambda: ([], {"test_kind": {}, "other_kind": {}})), \
+                patch("tellio.kernel.dispatcher.tick", lambda *a, **kw: calls.append(kw)):
+            cli._dispatch(self.store, only=["test_kind,other_kind", "test_kind"], dry_run=True)
+            with self.assertRaisesRegex(ValueError, "unknown kind nope"):
+                cli._dispatch(self.store, only=["nope"])
+        self.assertEqual(calls, [{"wait": 0, "only": {"test_kind", "other_kind"}, "dry_run": True}])
 
     def test_spawn_failure_requeues(self):
         job = self.add()
