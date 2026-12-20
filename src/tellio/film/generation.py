@@ -9,7 +9,7 @@ from PIL import Image
 from tellio.adapters import comfyui, gpu
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import part
-from tellio.film.project import digest, object_hash, read, save
+from tellio.film.project import digest, object_hash, read, review_assets, save
 from tellio.film.review import reference_images
 
 
@@ -214,11 +214,41 @@ def clip(project, job, ctx):
     render(project, job, ctx, target, target.with_name("result.json"), prompt, [still], spec["seconds"])
 
 
+def narrator_reference(project, job, ctx):
+    payload = job.payload
+    asset = next(a for a in review_assets(project.plan()) if a["id"] == payload["asset"])
+    if project.state()["assets"][asset["id"]]["version"] != payload["version"]:
+        raise ValueError("Narration candidate is superseded")
+    directory = project.asset_dir(asset, payload["version"])
+    audio = directory / "voice.wav"
+    path = directory / "manifest.json"
+    if path.exists():
+        previous = read(path)
+        project.verify(previous["artifact"])
+        if previous["voice"] != payload["voice"] or previous["voice_sample"] != payload["voice_sample"]:
+            raise ValueError("Narration reference inputs changed")
+        ctx.save(stage="reused", manifest=project.relative(path), output=project.relative(audio), input_hash=previous["input_hash"])
+        return
+    if not audio.exists():
+        gpu.run_module("tellio.film.voice_worker", ["--reference", project.story, project.episode, asset["id"], payload["version"],
+                                                    payload["voice"], payload["voice_sample"]], gpu.RENDER_LOCK)
+    from tellio.adapters.ffmpeg import duration
+    length = duration(audio)
+    if not length:
+        raise ValueError("Narration voice sample is invalid")
+    manifest = {"artifact": project.manifest(audio), "input_hash": object_hash(payload), "duration": length,
+                "voice": payload["voice"], "voice_sample": payload["voice_sample"]}
+    save(path, manifest)
+    ctx.save(stage="copied", manifest=project.relative(path), output=project.relative(audio), input_hash=manifest["input_hash"])
+
+
 def voice(project, job, ctx):
     p = job.payload
+    if p.get("asset") == "narrator":
+        return narrator_reference(project, job, ctx)
     spec = project.spec(p["scene"], p["shot"], p["version"])
     selection = project.selection(p["scene"], p["shot"])
-    if selection["version"] != p["version"] or not all(a["approved"] for a in project.state()["assets"].values()):
+    if selection["version"] != p["version"] or not all(a["approved"] for aid, a in project.state()["assets"].items() if aid != "narrator"):
         raise ValueError("Voice inputs are unapproved or superseded")
     audio = project.audio(p)
     voice_id = p.get("voice") or spec.get("voice") or load_config("film.json")["voice"]

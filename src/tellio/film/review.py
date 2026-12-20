@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from tellio.adapters.config import load_config
-from tellio.film.project import immutable, next_id, object_hash, read, save
+from tellio.film.project import immutable, is_narration, next_id, object_hash, read, review_assets, save
 
 
 def key(kind, payload):
@@ -12,8 +12,8 @@ def key(kind, payload):
     return ":".join([kind, *parts])
 
 
-def enqueue(store, kind, payload, depends=()):
-    job_id, _ = store.add(kind, payload, depends_on=depends, key=key(kind, payload))
+def enqueue(store, kind, payload, depends=(), priority=0):
+    job_id, _ = store.add(kind, payload, depends_on=depends, key=key(kind, payload), priority=priority)
     if store.get(job_id).payload != payload:
         raise ValueError(f"Job input changed for {key(kind, payload)}")
     return job_id
@@ -27,9 +27,13 @@ def shot_payload(project, scene, shot, sel):
     return {**base(project), "scene": scene, "shot": shot, "version": sel["version"]}
 
 
+def asset_kind(asset):
+    return "film_voice" if asset["category"] == "narration" else "film_reference"
+
+
 def asset_payload(project, asset, selected):
     payload = {**base(project), "asset": asset["id"], "version": selected["version"], "feedback": selected["feedback"]}
-    if asset["category"] == "characters":
+    if asset["category"] in ("characters", "narration"):
         if selected.get("visual_source"):
             payload["visual_source"] = selected["visual_source"]
         payload["voice"] = selected.get("voice") or asset.get("voice") or load_config("film.json")["voice"]
@@ -53,6 +57,8 @@ def asset_media(project, asset, manifest):
         required = {"front.png", "profile.png", "body.png", "voice.wav"}
         if not required <= {Path(item["path"]).name for item in items} or not manifest.get("voice"):
             raise ValueError("Character review requires a face, profile, full-body image and voice sample")
+    if asset["category"] == "narration" and (Path(manifest["artifact"]["path"]).name != "voice.wav" or not manifest.get("voice")):
+        raise ValueError("Narrator review requires a voice sample")
     return items
 
 
@@ -120,12 +126,32 @@ def sync(project, store):
     plan = project.plan()
     assets = state["assets"]
     asset_jobs = {}
-    for asset in plan["assets"]:
+    for asset in review_assets(plan):
+        if asset["id"] not in assets:
+            with project.series_lock():
+                assets[asset["id"]] = {"version": project.reserve_asset(asset), "approved": False, "feedback": ""}
+                save(project.folder / "episode.json", state)
         selected = assets[asset["id"]]
         payload = asset_payload(project, asset, selected)
-        asset_jobs[asset["id"]] = enqueue(store, "film_reference", payload)
+        asset_jobs[asset["id"]] = enqueue(store, asset_kind(asset), payload, priority=int(asset["category"] == "narration"))
     if not state["approved"] or not all(a["approved"] for a in assets.values()):
         return
+    existing = {j.key: j for j in store.all().values()}
+    if "narrator" in assets:
+        narrator = assets["narrator"]["voice"]
+        for scene, shot in project.shots():
+            sid = shot["id"]
+            sel = project.selection(scene, sid)
+            spec = project.spec(scene, sid, sel["version"])
+            previous = existing.get(key("film_voice", shot_payload(project, scene, sid, sel)))
+            if not is_narration(spec) or not previous:
+                continue
+            prior_voice = previous.payload.get("voice") or spec.get("voice") or load_config("film.json")["voice"]
+            if prior_voice != narrator:
+                revise_narration(project, scene, sid, sel, spec, narrator)
+                if state.get("export") and state["export"]["approved"]:
+                    state["export"]["approved"] = False
+                    save(project.folder / "episode.json", state)
     pilot_done = all(project.selection(scene, shot["id"])["take_approved"] for scene, shot in project.shots() if shot.get("pilot"))
     selected = []
     for scene, shot in project.shots():
@@ -136,7 +162,13 @@ def sync(project, store):
         spec = project.spec(scene, sid, sel["version"])
         speaker = spec.get("speaker")
         voice_payload = {**payload, "voice": assets[speaker]["voice"]} if speaker else payload
-        voice = enqueue(store, "film_voice", voice_payload)
+        voice_deps = []
+        if is_narration(spec) and "narrator" in assets:
+            narrator = assets["narrator"]["voice"]
+            previous = existing.get(key("film_voice", payload))
+            voice_payload = previous.payload if previous else {**payload, "voice": narrator}
+            voice_deps = [asset_jobs["narrator"]]
+        voice = enqueue(store, "film_voice", voice_payload, voice_deps)
         refs = reference_images(spec, assets)
         frame = {**candidate(project, scene, sid, sel), "references": refs, "feedback": sel.get("still_feedback", "")}
         still = enqueue(store, "film_keyframe", frame, [voice, *[asset_jobs[aid] for aid in spec["assets"]]])
@@ -152,6 +184,17 @@ def sync(project, store):
     if len(selected) != sum(1 for _ in project.shots()):
         return
     freeze_export(project, store, state, selected)
+
+
+def revise_narration(project, scene, shot, selection, spec, voice):
+    revision = next_id(selection["version"])
+    updated = {**spec, "version": revision, "voice": voice}
+    immutable(project.shot_dir(scene, shot) / "specs" / f"{revision}.json", updated)
+    target = take_payload(project, scene, shot, selection)
+    selection.update(version=revision, keyframe="k001", take="t001", still_approved=None, take_approved=None,
+                     feedback="")
+    record(project.selection_path(scene, shot), selection, "narrator-voice-change", voice, target)
+    return selection, updated
 
 
 def freeze_export(project, store, state, selected):
@@ -187,32 +230,32 @@ def approve_plan(project, store, expected):
 def review_asset(project, store, asset_id, expected, verdict, feedback="", voice=None):
     with project.lock():
         state = project.state()
-        asset = next(a for a in project.plan()["assets"] if a["id"] == asset_id)
+        asset = next(a for a in review_assets(project.plan()) if a["id"] == asset_id)
         action = f"asset:{asset_id}:{verdict}" + (f":{voice}" if voice else "")
         if not replay(state, expected, action, feedback):
             selected = state["assets"][asset_id]
             if selected["approved"]:
                 raise ValueError("Asset already approved for this episode")
-            item, _ = result(store, "film_reference", asset_payload(project, asset, selected), project)
+            item, _ = result(store, asset_kind(asset), asset_payload(project, asset, selected), project)
             if verdict == "approve":
                 if voice and voice != item.get("voice"):
                     raise ValueError("Listen to a generated sample of the chosen voice before approving")
                 selected["approved_media"] = asset_media(project, asset, item)
                 selected["approved"] = item["artifact"]
-                if asset["category"] == "characters":
+                if asset["category"] in ("characters", "narration"):
                     selected["voice"] = item["voice"]
                 with project.series_lock():
                     save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
                          {"asset_hash": object_hash(asset), "selection": selected})
             elif verdict == "reject" and (feedback.strip() or (voice and voice != item.get("voice"))):
                 if voice:
-                    if asset["category"] != "characters" or voice not in voice_options():
+                    if asset["category"] not in ("characters", "narration") or voice not in voice_options():
                         raise ValueError("Invalid character voice")
                     selected["voice"] = voice
                 with project.series_lock():
                     if feedback.strip():
                         selected.pop("visual_source", None)
-                    else:
+                    elif asset["category"] == "characters":
                         selected["visual_source"] = selected["version"]
                     selected.update(version=project.reserve_asset(asset), feedback=feedback)
             else:
@@ -226,27 +269,28 @@ def approve_assets(project, store, expected, asset_ids):
     if not asset_ids:
         raise ValueError("Select references for approval")
     action = "approve-assets:" + ",".join(asset_ids)
-    with project.lock(), project.series_lock():
-        state = project.state()
-        if not replay(state, expected, action, ""):
-            assets = {a["id"]: a for a in project.plan()["assets"]}
-            targets = []
-            for asset_id in asset_ids:
-                asset = assets[asset_id]
-                selected = state["assets"][asset_id]
-                if selected["approved"]:
-                    raise ValueError("Reference already approved")
-                manifest, _ = result(store, "film_reference", asset_payload(project, asset, selected), project)
-                items = asset_media(project, asset, manifest)
-                targets.append((asset, selected, manifest, items))
-            for asset, selected, manifest, items in targets:
-                selected["approved"] = manifest["artifact"]
-                selected["approved_media"] = items
-                if asset["category"] == "characters":
-                    selected["voice"] = manifest["voice"]
-                save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
-                     {"asset_hash": object_hash(asset), "selection": selected})
-            record(project.folder / "episode.json", state, action, "", {"assets": asset_ids})
+    with project.lock():
+        with project.series_lock():
+            state = project.state()
+            if not replay(state, expected, action, ""):
+                assets = {a["id"]: a for a in review_assets(project.plan())}
+                targets = []
+                for asset_id in asset_ids:
+                    asset = assets[asset_id]
+                    selected = state["assets"][asset_id]
+                    if selected["approved"]:
+                        raise ValueError("Reference already approved")
+                    manifest, _ = result(store, asset_kind(asset), asset_payload(project, asset, selected), project)
+                    items = asset_media(project, asset, manifest)
+                    targets.append((asset, selected, manifest, items))
+                for asset, selected, manifest, items in targets:
+                    selected["approved"] = manifest["artifact"]
+                    selected["approved_media"] = items
+                    if asset["category"] in ("characters", "narration"):
+                        selected["voice"] = manifest["voice"]
+                    save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
+                         {"asset_hash": object_hash(asset), "selection": selected})
+                record(project.folder / "episode.json", state, action, "", {"assets": asset_ids})
         sync(project, store)
 
 
@@ -401,13 +445,16 @@ def cleanup(project, store, now=None):
             for asset in read(episode_state)["assets"].values():
                 if asset["approved"]:
                     keep.add(project.path(asset["approved"]["path"]).parent)
-        for asset in project.plan()["assets"]:
-            keep.add(project.asset_dir(asset, project.state()["assets"][asset["id"]]["version"]))
+        selections = project.state()["assets"]
+        for asset in review_assets(project.plan()):
+            if asset["id"] in selections:
+                keep.add(project.asset_dir(asset, selections[asset["id"]]["version"]))
         removed = []
         for job in store.all().values():
-            if job.kind not in ("film_clip", "film_check", "film_keyframe", "film_reference") or job.status != "done":
+            if job.kind not in ("film_clip", "film_check", "film_keyframe", "film_reference", "film_voice") or job.status != "done":
                 continue
-            if any(job.payload.get(k) != v for k, v in base(project).items()) or not job.checkpoint.get("manifest"):
+            if (any(job.payload.get(k) != v for k, v in base(project).items()) or not job.checkpoint.get("manifest")
+                    or (job.kind == "film_voice" and job.payload.get("asset") != "narrator")):
                 continue
             manifest = read(project.path(job.checkpoint["manifest"]))
             for item in [manifest["artifact"], *manifest.get("extras", [])]:

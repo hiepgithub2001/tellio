@@ -421,8 +421,12 @@
         return `<textarea id="${id}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"></textarea>`;
       }
       function refCard(asset) {
-        const selected = data.state.assets[asset.id];
-        const current = job("film_reference", {
+        const selected = data.state.assets[asset.id] || {
+          version: "",
+          approved: false,
+        };
+        const narrator = asset.category === "narration";
+        const current = job(narrator ? "film_voice" : "film_reference", {
           asset: asset.id,
           version: selected.version,
         });
@@ -434,10 +438,13 @@
         const voice = current?.payload?.voice || selected.voice || "cdwhy";
         const ready =
           current?.status === "done" &&
-          front &&
-          (!character || (profile && body && sound));
+          (narrator
+            ? sound
+            : front && (!character || (profile && body && sound)));
         let content = `<article class="panel shot"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${selected.approved ? "good" : ""}">${selected.approved ? "Approved" : selected.version}</span>`;
-        if (character) {
+        if (narrator) {
+          content += `<h3>Vietnamese narration · ${esc(voice)}</h3>${sound || waiting(current)}<p class="muted">${esc(current?.payload?.voice_sample || asset.voice_sample)}</p>`;
+        } else if (character) {
           content += `<div class="comparison"><div><h3>Front portrait</h3>${front || waiting(current)}</div><div><h3>Side profile</h3>${profile || waiting(current)}</div></div><h3>Full body</h3><div class="body-reference">${body || waiting(current)}</div><h3>Vietnamese voice · ${esc(voice)}</h3>${sound || waiting(current)}<p class="muted">${esc(current?.payload?.voice_sample || selected.voice_sample || "")}</p>`;
         } else {
           content += `<h3>Location reference</h3>${front || waiting(current)}`;
@@ -445,9 +452,11 @@
         content += `<details><summary>Reference prompt</summary><p class="muted">${esc(asset.prompt)}</p></details>`;
         if (ready && !selected.approved) {
           content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
-          if (character)
+          if (character || narrator)
             content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
-          content += `${textInput("asset-" + asset.id, "Describe a visual correction in English (optional for voice changes)")}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn("Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
+          if (narrator)
+            content += `<p class="muted">Changing the narration voice after production starts will regenerate affected narration shots.</p>`;
+          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)")}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
         }
         return content + "</article>";
       }
@@ -516,7 +525,16 @@
           tab === "references" ||
           (tab === "inbox" && !refs.every((a) => a.approved))
         ) {
-          body += `<div class="scene-head"><h2>Cast and locations</h2>${btn("Prepare reference candidates", "sync")}${btn("Approve selected references", "assets-batch", "", true)}</div><div class="grid">${plan.assets.map(refCard).join("")}</div>`;
+          body += `<div class="scene-head"><h2>Cast and locations</h2>${btn("Prepare reference candidates", "sync")}${btn("Approve selected references", "assets-batch", "", true)}</div><div class="grid">${[
+            ...plan.assets,
+          ]
+            .sort(
+              (a, b) =>
+                Number(b.category === "narration") -
+                Number(a.category === "narration"),
+            )
+            .map(refCard)
+            .join("")}</div>`;
         }
         if (
           tab === "inbox" &&
@@ -622,10 +640,12 @@
             if (
               assets.some((id) => {
                 const picker = $("#voice-" + id);
+                const kind =
+                  id === "narrator" ? "film_voice" : "film_reference";
                 return (
                   picker &&
                   picker.value !==
-                    (job("film_reference", {
+                    (job(kind, {
                       asset: id,
                       version: data.state.assets[id].version,
                     })?.payload?.voice || "cdwhy")

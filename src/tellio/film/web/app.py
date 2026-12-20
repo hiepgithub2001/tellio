@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from tellio.adapters.config import ROOT
 from tellio.film import review
-from tellio.film.project import Project, object_hash, read
+from tellio.film.project import Project, object_hash, read, review_assets
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
 
@@ -107,6 +107,7 @@ def create_app(root=None, database=None, owner=None):
         with JobStore(database) as store, p.lock():
             state = p.state()
             plan = p.plan()
+            plan["assets"] = review_assets(plan)
             shots = {f"{scene}/{shot['id']}": p.selection(scene, shot["id"]) for scene, shot in p.shots()}
             for scene in plan["scenes"]:
                 scene["shots"] = [p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"])

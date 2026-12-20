@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
 from tellio.film import archive, assembly, generation, import_take, planning, review  # noqa: E402
-from tellio.film.project import Project, read, save  # noqa: E402
+from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
 from tellio.kernel.job import Done  # noqa: E402
@@ -225,6 +225,45 @@ class FilmTests(unittest.TestCase):
             review.approve_plan(self.project, self.store, 0)
         review.approve_plan(self.project, self.store, 1)
         self.assertEqual(len(self.jobs("film_reference")), 1)
+
+    def test_narrator_voice_review_and_legacy_jobs(self):
+        p = self.project
+        changed = draft()
+        for shot in changed["scenes"][0]["shots"][:2]:
+            shot["dialogue"] = "Một lời kể."
+        job_id = planning.submit(self.store, "story", "0001", changed, p.root, revision="v002")
+        with patch.object(planning, "ROOT", self.root):
+            planning.build(p, "v002")
+        self.store.claim(job_id)
+        self.store.finish(job_id, Done())
+        review.approve_plan(p, self.store, 1)
+        self.complete_reference(self.jobs("film_reference")[0], p.plan()["assets"][0])
+        review.review_asset(p, self.store, "actor", 2, "approve")
+        narrator = next(a for a in review_assets(p.plan()) if a["id"] == "narrator")
+        sample = self.jobs("film_voice")[0]
+        self.assertEqual(sample.payload["asset"], "narrator")
+        self.assertFalse(self.jobs("film_keyframe"))
+        legacy = review.enqueue(self.store, "film_voice", review.shot_payload(p, "001", "001", p.selection("001", "001")))
+        target = p.asset_dir(narrator, sample.payload["version"]) / "voice.wav"
+
+        def generate_sample(*args):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            ffmpeg("-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "1", str(target))
+
+        with patch.object(generation.gpu, "run_module", side_effect=generate_sample) as worker:
+            generation.voice(p, sample, Context(self.store, sample))
+            generation.voice(p, self.store.get(sample.id), Context(self.store, self.store.get(sample.id)))
+            worker.assert_called_once()
+        self.store.claim(sample.id)
+        self.store.finish(sample.id, Done())
+        review.approve_assets(p, self.store, 3, ["narrator"])
+        self.assertTrue(p.state()["assets"]["narrator"]["approved"])
+        self.assertEqual(len(self.jobs("film_keyframe")), 4)
+        legacy_job = next(j for j in self.jobs("film_voice") if j.payload.get("shot") == "001")
+        self.assertEqual(legacy_job.id, legacy)
+        new_voice = next(j for j in self.jobs("film_voice") if j.payload.get("shot") == "002")
+        self.assertEqual(new_voice.payload["voice"], sample.payload["voice"])
+        self.assertEqual(new_voice.depends_on, [sample.id])
 
     def test_reference_checkpoint_resume(self):
         review.approve_plan(self.project, self.store, 0)

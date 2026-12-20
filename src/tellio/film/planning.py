@@ -1,7 +1,7 @@
 """Import a Codex-authored creative plan and freeze the source and shot contracts."""
 
 from tellio.adapters.config import ROOT
-from tellio.film.project import Project, digest, identifier, immutable, next_id, number, object_hash, read, save, version
+from tellio.film.project import Project, digest, identifier, immutable, next_id, number, object_hash, read, review_assets, save, version
 
 
 def validate(plan):
@@ -9,7 +9,8 @@ def validate(plan):
     ids = set()
     for asset in assets:
         identifier(asset["id"])
-        if asset["category"] not in ("characters", "locations") or asset["id"] in ids or not asset["prompt"].strip():
+        if (asset["category"] not in ("characters", "locations") or asset["id"] in ids or asset["id"] == "narrator"
+                or not asset["prompt"].strip()):
             raise ValueError("Invalid or duplicate series asset")
         ids.add(asset["id"])
     characters = {asset["id"] for asset in assets if asset["category"] == "characters"}
@@ -85,7 +86,7 @@ def build(project, rev):
                 save(path, {"revision": 0, "version": rev, "keyframe": "k001", "take": "t001", "reviews": [],
                             "still_approved": None, "take_approved": None, "feedback": ""})
         selections = {}
-        for asset in plan["assets"]:
+        for asset in review_assets(plan):
             pointer = project.asset_dir(asset, "v001").parent / "approved.json"
             known = read(pointer) if pointer.exists() else None
             if known and known["asset_hash"] == object_hash(asset):

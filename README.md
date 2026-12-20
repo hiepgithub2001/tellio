@@ -675,13 +675,13 @@ register with the existing kernel.
 | --- | --- |
 | `film_plan` | Versioned episode screenplay, series settings and shot specifications |
 | `film_reference` | FLUX front, profile and full-body cast images, Vietnamese voice samples and location references |
-| `film_voice` | Vietnamese VieNeu-TTS audio with the approved cast voice, after screenplay and reference approval |
+| `film_voice` | Vietnamese VieNeu-TTS narrator voice reference, or shot audio with the approved cast/narrator voice |
 | `film_keyframe` | Reference-conditioned FLUX storyboard stills, with measured voice timing |
 | `film_clip` | Wan generated take, after approval of its exact still |
 | `film_check` | FFmpeg validation, H.264 review proxy, poster and Vietnamese captions |
 | `film_merge` | Immutable selection of approved takes, 1080p export and Vietnamese subtitle files |
 
-Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice. After both approvals, batch-approve the valid stills
+Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
 in each scene. Three approved representative video takes unlock the remaining videos. Review
 individual generated takes before the merge. An approved final export is recorded separately.
 Storyboard revisions create new specification versions. Retakes preserve earlier candidates

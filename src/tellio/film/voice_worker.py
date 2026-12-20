@@ -4,7 +4,7 @@ import sys
 
 from tellio.adapters.config import load_config
 from tellio.adapters.ffmpeg import ffmpeg, part
-from tellio.film.project import Project
+from tellio.film.project import Project, review_assets
 from tellio.shared.voice import check_voice, load_tts
 
 
@@ -30,7 +30,7 @@ def run(story, episode, scene, shot, version, voice_id=None):
 
 def reference_sample(story, episode, asset_id, version, voice, sample):
     project = Project(story, episode)
-    asset = next(a for a in project.plan()["assets"] if a["id"] == asset_id)
+    asset = next(a for a in review_assets(project.plan()) if a["id"] == asset_id)
     target = project.asset_dir(asset, version) / "voice.wav"
     if target.exists():
         return

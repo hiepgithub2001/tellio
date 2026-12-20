@@ -13,6 +13,20 @@ import fcntl
 from tellio.adapters.config import ROOT
 
 
+def is_narration(shot):
+    return bool(shot.get("dialogue", "").strip()) and not shot.get("speaker")
+
+
+def review_assets(plan):
+    assets = list(plan["assets"])
+    if any(is_narration(shot) for scene in plan["scenes"] for shot in scene["shots"]):
+        assets.append({"id": "narrator", "name": "Narrator", "category": "narration",
+                       "prompt": "Natural Vietnamese storytelling narration.",
+                       "voice_sample": "Ba năm trôi qua, anh vẫn miệt mài với công việc. "
+                                       "Dù phía trước còn nhiều thử thách, anh quyết tâm tìm ra sự thật."})
+    return assets
+
+
 def identifier(value, pattern=r"[a-z0-9][a-z0-9-]*"):
     if not isinstance(value, str) or not re.fullmatch(pattern, value):
         raise ValueError(f"Invalid film identifier: {value!r}")
