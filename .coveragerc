@@ -1,0 +1,9 @@
+[run]
+source = src/tellio
+parallel = True
+data_file = .coverage
+
+[report]
+skip_empty = True
+sort = Miss
+fail_under = 70

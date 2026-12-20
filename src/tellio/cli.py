@@ -162,7 +162,14 @@ def wake_gpu(argv, sleep=None, clock=None):
     sys.exit(f"GPU PC did not answer SSH within {args.timeout} s: check its BIOS wake setting, or press the power button")
 
 
-NATIVE = {"wake-gpu": wake_gpu}
+def deploy(argv):
+    """Bring this checkout up to origin/main once every test passes on it (cron, every 5 minutes)."""
+    argparse.ArgumentParser(prog="tellio deploy", description=deploy.__doc__).parse_args(argv)
+    from tellio import deploy as deploying
+    deploying.main()
+
+
+NATIVE = {"wake-gpu": wake_gpu, "deploy": deploy}
 
 
 def main(argv=None):

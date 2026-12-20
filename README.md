@@ -123,6 +123,8 @@ Set `"enabled": false` in a kind to stop new starts; running jobs finish.
 */10 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
 ```
 
+The deploy line next to it is in "Tests, CI and deploy".
+
 ### Add and follow jobs
 
 Add jobs only with `tellio jobs add` or `tellio jobs plan`, never with SQL into
@@ -499,9 +501,39 @@ One-time setup (about 10 minutes):
 - Videos are marked as AI-made (YouTube's altered or synthetic content label), as the
   voice is. Custom thumbnails need a phone-verified channel (youtube.com/verify).
 
-Tests: `.venv/bin/python tests/test_text.py`, `.venv/bin/python tests/test_dub.py` and
-`.venv/bin/python tests/test_kernel.py` and `tests/test_kinds.py` (the dispatcher, every kind,
-planning and migration). GitHub Actions (`.github/workflows/ci.yml`) runs them all and a compile check on each push. Tests do not require the TTS model.
+## Tests, CI and deploy
+
+```bash
+.venv/bin/python tests/run.py                  # every tests/test_*.py, after a compile check
+.venv/bin/python tests/test_upload.py          # one file
+```
+
+Tests need no TTS model, GPU PC, YouTube account or network: a fake TTS, a fake YouTube API
+and a fake web site stand in, and ffmpeg makes real 1-2 s clips in a temporary folder.
+
+**CI** (`.github/workflows/ci.yml`, GitHub Actions) runs on every push and pull request:
+`tests/run.py --coverage`, then a coverage report in the run's summary. It fails when a test
+fails or coverage drops below **70%** (`fail_under` in `.coveragerc`).
+
+**Deploy** is pull-based: the NAS runs Tellio from this checkout, and the GPU PC uses the
+same folder over NFS, so updating the checkout deploys both. Every 5 minutes cron runs
+`tellio deploy`:
+
+1. Fetch origin. Nothing new: stop, silently.
+2. Skip when the checkout is not on main, has changed tracked files, or has commits
+   origin lacks (work in progress here is never overwritten).
+3. Skip when `requirements.txt` or `pyproject.toml` changed: install the dependencies by
+   hand, then `git merge --ff-only origin/main`.
+4. Run `tests/run.py` on the new commit in a temporary checkout. A failure keeps the old
+   code, and that commit is not tested again; a newer commit is.
+5. Wait for no dispatcher tick to be running, then `git merge --ff-only`.
+
+The log is `logs/deploy.log`; a repeated skip is written once. Running jobs keep the code
+they started with; the next tick starts new jobs with the new code.
+
+```cron
+*/5 * * * * cd /mnt/ssd/tellio && .venv/bin/tellio deploy >> logs/deploy.log 2>&1 # tellio-deploy
+```
 
 ## Files
 
@@ -535,7 +567,9 @@ state/jobs/<id>.lock             held by each running job's executor
 state/tasks.sqlite3              the old task queue, kept as a backup
 logs/dispatch.log, logs/jobs/    dispatcher ticks and one log per job (gitignored)
 secrets/                         YouTube OAuth client and token (gitignored)
-tests/test_text.py
+state/deploy-last, deploy-failed what tellio deploy last logged; the commit whose tests failed
+logs/deploy.log                  tellio deploy (gitignored)
+tests/run.py, tests/test_*.py    every test; run.py is what CI and tellio deploy run
 ```
 
 ## Notes

@@ -199,6 +199,8 @@ def main():
         parser.error("--slug must contain lowercase letters or digits separated by hyphens")
     if args.bookmark_level < 1:
         parser.error("--bookmark-level must be at least 1")
+    if not args.pdf.is_file():
+        parser.exit(1, f"Import failed: no such file: {args.pdf}\n")  # PyMuPDF's own error is not an OSError
     try:
         import pymupdf
     except ImportError:

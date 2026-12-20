@@ -30,3 +30,7 @@ voice_test/
 
 # WARP proxy binaries (wgcf, wireproxy): downloadable again
 vpn/
+
+# test coverage data (tests/run.py --coverage)
+.coverage
+.coverage.*
