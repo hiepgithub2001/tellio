@@ -8,7 +8,7 @@ from tellio.film.project import Project
 from tellio.shared.voice import check_voice, load_tts
 
 
-def run(story, episode, scene, shot, version):
+def run(story, episode, scene, shot, version, voice_id=None):
     project = Project(story, episode)
     payload = {"scene": scene, "shot": shot, "version": version}
     spec = project.spec(scene, shot, version)
@@ -19,7 +19,7 @@ def run(story, episode, scene, shot, version):
     temporary = part(target)
     if spec.get("dialogue", "").strip():
         cfg = load_config("voice.json")
-        voice = spec.get("voice") or load_config("film.json")["voice"]
+        voice = voice_id or spec.get("voice") or load_config("film.json")["voice"]
         tts = load_tts()
         check_voice(tts, voice)
         tts.save(tts.infer(spec["dialogue"], voice=voice, temperature=cfg["temperature"]), temporary)
@@ -28,5 +28,22 @@ def run(story, episode, scene, shot, version):
     temporary.replace(target)
 
 
+def reference_sample(story, episode, asset_id, version, voice, sample):
+    project = Project(story, episode)
+    asset = next(a for a in project.plan()["assets"] if a["id"] == asset_id)
+    target = project.asset_dir(asset, version) / "voice.wav"
+    if target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tts = load_tts()
+    check_voice(tts, voice)
+    temporary = part(target)
+    tts.save(tts.infer(sample, voice=voice, temperature=load_config("voice.json")["temperature"]), temporary)
+    temporary.replace(target)
+
+
 if __name__ == "__main__":
-    run(*sys.argv[1:])
+    if sys.argv[1] == "--reference":
+        reference_sample(*sys.argv[2:])
+    else:
+        run(*sys.argv[1:])

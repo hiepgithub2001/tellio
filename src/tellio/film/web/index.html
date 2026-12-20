@@ -259,6 +259,11 @@
         max-height: 78vh;
         object-fit: contain;
       }
+      .body-reference .media {
+        aspect-ratio: 4/5;
+        max-height: 420px;
+        object-fit: contain;
+      }
       .comparison {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -324,7 +329,9 @@
       let base = "",
         data = null,
         previous = "",
-        tab = "inbox",
+        tab = Object.hasOwn(labels, location.hash.slice(1))
+          ? location.hash.slice(1)
+          : "inbox",
         busy = false,
         editing = false;
       function notice(message) {
@@ -392,8 +399,8 @@
             : "";
           return `<video class="media" controls playsinline loop preload="metadata" src="${url}">${track}</video>`;
         }
-        if (ext === ".wav")
-          return `<audio controls preload="none" src="${url}"></audio>`;
+        if (ext.endsWith(".wav"))
+          return `<audio controls preload="metadata" src="${url}"></audio>`;
         if (ext === ".srt")
           return `<a href="${url}" download>Vietnamese subtitles</a>`;
         return `<img class="media zoom" src="${url}" alt="Generated reference or storyboard candidate" loading="lazy">`;
@@ -408,10 +415,35 @@
         return `<textarea id="${id}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"></textarea>`;
       }
       function refCard(asset) {
-        const s = data.state.assets[asset.id],
-          j = job("film_reference", { asset: asset.id, version: s.version }),
-          img = media(j, ".png");
-        return `<article class="panel shot"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${s.approved ? "good" : ""}">${s.approved ? "Approved" : s.version}</span>${img || waiting(j)}<p class="muted">${esc(asset.prompt)}</p>${media(j, "profile.png")}${img && !s.approved ? `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>${textInput("asset-" + asset.id, "Describe a reference correction")}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn("Regenerate", "asset-reject", `data-asset="${asset.id}"`)}` : ""}</article>`;
+        const selected = data.state.assets[asset.id];
+        const current = job("film_reference", {
+          asset: asset.id,
+          version: selected.version,
+        });
+        const character = asset.category === "characters";
+        const front = media(current, "front.png");
+        const profile = media(current, "profile.png");
+        const body = media(current, "body.png");
+        const sound = media(current, "voice.wav");
+        const voice = current?.payload?.voice || selected.voice || "cdwhy";
+        const ready =
+          current?.status === "done" &&
+          front &&
+          (!character || (profile && body && sound));
+        let content = `<article class="panel shot"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${selected.approved ? "good" : ""}">${selected.approved ? "Approved" : selected.version}</span>`;
+        if (character) {
+          content += `<div class="comparison"><div><h3>Front portrait</h3>${front || waiting(current)}</div><div><h3>Side profile</h3>${profile || waiting(current)}</div></div><h3>Full body</h3><div class="body-reference">${body || waiting(current)}</div><h3>Vietnamese voice · ${esc(voice)}</h3>${sound || waiting(current)}<p class="muted">${esc(current?.payload?.voice_sample || selected.voice_sample || "")}</p>`;
+        } else {
+          content += `<h3>Location reference</h3>${front || waiting(current)}`;
+        }
+        content += `<details><summary>Reference prompt</summary><p class="muted">${esc(asset.prompt)}</p></details>`;
+        if (ready && !selected.approved) {
+          content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
+          if (character)
+            content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+          content += `${textInput("asset-" + asset.id, "Describe a visual correction in English (optional for voice changes)")}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn("Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
+        }
+        return content + "</article>";
       }
       function shotCard(scene, shot) {
         const sel = data.shots[scene.id + "/" + shot.id],
@@ -472,13 +504,13 @@
         const exportVideo = media(exportJob, ".mp4");
         let body = `<div class="status">${esc(plan.story)} / Episode ${esc(plan.episode)}</div><h1>${esc(plan.title)}</h1><p class="muted">${esc(plan.style)}</p><div class="stats"><div class="metric"><span class="muted">References approved</span><strong>${count(refs, "approved")}/${refs.length}</strong></div><div class="metric"><span class="muted">Stills approved</span><strong>${count(values, "still_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Video approved</span><strong>${count(values, "take_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Active jobs</span><strong>${waitingJobs}</strong></div></div><div class="section tabs">${["inbox", "plan", "references", "jobs", "final"].map((t) => `<button class="${tab === t ? "active" : ""}" data-action="tab" data-tab="${t}">${labels[t]}</button>`).join("")}</div>`;
         if (tab === "plan" || (!state.approved && tab === "inbox")) {
-          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((sh) => `<p><b>${sh.id}</b> ${esc(sh.still)} — ${esc(sh.motion)}<br><span class="muted">${esc(sh.dialogue || "")}</span></p>`).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay and start references", "plan", "", true)}</section>`;
+          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((sh) => `<p><b>${sh.id}</b> ${esc(sh.still)} — ${esc(sh.motion)}<br><span class="muted">${esc(sh.dialogue || "")}</span></p>`).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
         }
         if (
           tab === "references" ||
-          (tab === "inbox" && state.approved && !refs.every((a) => a.approved))
+          (tab === "inbox" && !refs.every((a) => a.approved))
         ) {
-          body += `<div class="scene-head"><h2>Cast and locations</h2>${btn("Approve selected references", "assets-batch", "", true)}</div><div class="grid">${plan.assets.map(refCard).join("")}</div>`;
+          body += `<div class="scene-head"><h2>Cast and locations</h2>${btn("Prepare reference candidates", "sync")}${btn("Approve selected references", "assets-batch", "", true)}</div><div class="grid">${plan.assets.map(refCard).join("")}</div>`;
         }
         if (
           tab === "inbox" &&
@@ -566,6 +598,7 @@
         switch (d.action) {
           case "tab":
             tab = d.tab;
+            history.replaceState(null, "", "#" + tab);
             editing = false;
             render();
             break;
@@ -578,6 +611,24 @@
             ].map((x) => x.dataset.asset);
             if (!assets.length) {
               notice("Select references for approval");
+              break;
+            }
+            if (
+              assets.some((id) => {
+                const picker = $("#voice-" + id);
+                return (
+                  picker &&
+                  picker.value !==
+                    (job("film_reference", {
+                      asset: id,
+                      version: data.state.assets[id].version,
+                    })?.payload?.voice || "cdwhy")
+                );
+              })
+            ) {
+              notice(
+                "Generate and listen to the selected voice before approval.",
+              );
               break;
             }
             post("/assets/approve", {
@@ -593,6 +644,7 @@
               expected_revision: data.state.revision,
               verdict: d.action.split("-")[1],
               feedback: $("#asset-" + d.asset).value,
+              voice: $("#voice-" + d.asset)?.value || null,
             });
             break;
           case "batch": {

@@ -2,7 +2,7 @@
 
 from tellio.adapters import comfyui
 from tellio.adapters.config import load_config
-from tellio.film import assembly, generation, planning
+from tellio.film import assembly, generation, planning, review
 from tellio.film.project import Project
 from tellio.kernel.job import Done, Fatal
 from tellio.kernel.registry import Handler
@@ -30,6 +30,8 @@ class FilmHandler(Handler):
 def plan(project, job, ctx):
     revision = job.payload["version"]
     fingerprint = planning.build(project, revision)
+    with project.lock():
+        review.sync(project, ctx.store)
     ctx.save(stage="planned", output=project.relative(project.plan_dir(revision) / "episode.json"), input_hash=fingerprint)
 
 

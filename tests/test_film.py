@@ -59,13 +59,23 @@ class FilmTests(unittest.TestCase):
         self.store.claim(job.id)
         self.store.finish(job.id, Done())
 
+    def complete_reference(self, job, asset):
+        directory = self.project.asset_dir(asset, job.payload["version"])
+        directory.mkdir(parents=True, exist_ok=True)
+        extras = []
+        for name in ("profile.png", "body.png", "voice.wav"):
+            path = directory / name
+            path.write_bytes(b"media")
+            extras.append(self.project.manifest(path))
+        self.complete(job, directory / "front.png", extras=extras, voice=job.payload["voice"])
+
     def prepare(self):
         p = self.project
         review.approve_plan(p, self.store, 0)
         review.approve_plan(p, self.store, 0)  # repeated request is safe
         self.assertEqual(len(self.jobs("film_reference")), 1)
         asset = p.plan()["assets"][0]
-        self.complete(self.jobs("film_reference")[0], p.asset_dir(asset, "v001") / "front.png")
+        self.complete_reference(self.jobs("film_reference")[0], asset)
         review.review_asset(p, self.store, "actor", 1, "approve")
         self.assertEqual(len(self.jobs("film_keyframe")), 4)
         for job in self.jobs("film_voice"):
@@ -211,14 +221,54 @@ class FilmTests(unittest.TestCase):
                 return prefix + "/" + path.name
 
         client = FakeComfy()
-        with patch.object(generation.comfyui, "connection", return_value=nullcontext(client)):
+        audio = self.project.asset_dir(self.project.plan()["assets"][0], "v001") / "voice.wav"
+
+        def generate_sample(module, args, lock):
+            target = audio.parent.parent / args[4] / "voice.wav"
+            ffmpeg("-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "1", str(target))
+
+        with (patch.object(generation.comfyui, "connection", return_value=nullcontext(client)),
+              patch.object(generation.gpu, "run_module", side_effect=generate_sample) as sample):
             generation.reference(self.project, job, Context(self.store, job))
-            self.assertEqual(client.prompts, 2)
+            self.assertEqual(client.prompts, 3)
             resumed = self.store.get(job.id)
             generation.reference(self.project, resumed, Context(self.store, resumed))
-        self.assertEqual(client.prompts, 2)
+        self.assertEqual(client.prompts, 3)
         manifest = read(self.project.path(self.store.get(job.id).checkpoint["manifest"]))
-        self.assertTrue(manifest["extras"][0]["path"].endswith("profile.png"))
+        self.assertEqual({Path(item["path"]).name for item in manifest["extras"]}, {"profile.png", "body.png", "voice.wav"})
+        self.assertEqual(manifest["voice"], job.payload["voice"])
+        self.assertEqual(sample.call_count, 1)
+        self.store.claim(job.id)
+        self.store.finish(job.id, Done())
+        review.review_asset(self.project, self.store, "actor", 1, "reject", voice="Thiện Minh")
+        newer = self.jobs("film_reference")[-1]
+        self.assertEqual(newer.payload["visual_source"], "v001")
+        with (patch.object(generation.comfyui, "connection", return_value=nullcontext(client)),
+              patch.object(generation.gpu, "run_module", side_effect=generate_sample)):
+            generation.reference(self.project, newer, Context(self.store, newer))
+        self.assertEqual(client.prompts, 3)
+        updated = read(self.project.path(self.store.get(newer.id).checkpoint["manifest"]))
+        self.assertEqual(updated["voice"], "Thiện Minh")
+        self.assertEqual(updated["artifact"]["sha256"], manifest["artifact"]["sha256"])
+
+    def test_character_review_precedes_screenplay_approval(self):
+        p = self.project
+        with p.lock():
+            review.sync(p, self.store)
+        job = self.jobs("film_reference")[0]
+        asset = p.plan()["assets"][0]
+        self.assertFalse(p.state()["approved"])
+        self.assertFalse(self.jobs("film_keyframe"))
+        self.complete_reference(job, asset)
+        with self.assertRaises(ValueError):
+            review.review_asset(p, self.store, "actor", 0, "approve", voice="another voice")
+        review.review_asset(p, self.store, "actor", 0, "approve")
+        assets = p.state()["assets"]
+        self.assertEqual(len(assets["actor"]["approved_media"]), 4)
+        self.assertEqual(len(review.reference_images({"still": "Wide shot", "assets": ["actor"]}, assets)), 2)
+        self.assertFalse(self.jobs("film_voice"))
+        review.approve_plan(p, self.store, 1)
+        self.assertEqual(len(self.jobs("film_keyframe")), 4)
 
     def test_manual_alternative_keeps_review_gate(self):
         self.prepare()

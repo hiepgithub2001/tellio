@@ -25,6 +25,7 @@ class Decision(BaseModel):
     seconds: float | None = Field(default=None, ge=1, le=10)
     dialogue: str | None = None
     motion: str | None = None
+    voice: str | None = None
 
 
 class AssetBatch(BaseModel):
@@ -95,14 +96,14 @@ def create_app(root=None, database=None, owner=None):
                     continue
                 item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
                         "error": job.last_error, "blocked": job.blocked_reason}
+                item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
+                                 for m in review.job_media(p, job)]
                 if job.status == "done" and job.checkpoint.get("manifest"):
                     manifest = read(p.path(job.checkpoint["manifest"]))
-                    item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
-                                     for m in [manifest["artifact"], *manifest.get("extras", [])]]
                     item["duration"] = manifest.get("duration")
                     item["warnings"] = manifest.get("warnings", [])
                 jobs.append(item)
-            return {"plan": plan, "state": state, "shots": shots, "jobs": jobs}
+            return {"plan": plan, "state": state, "shots": shots, "jobs": jobs, "voice_options": review.voice_options()}
 
     @app.get("/api/episodes/{story}/{episode}/artifacts/{artifact_id}", dependencies=auth)
     def artifact(story: str, episode: str, artifact_id: str):
@@ -123,7 +124,7 @@ def create_app(root=None, database=None, owner=None):
     @app.post("/api/episodes/{story}/{episode}/assets", dependencies=auth)
     def asset_review(story: str, episode: str, action: Decision):
         return execute(review.review_asset, project(story, episode), action.asset, action.expected_revision,
-                       action.verdict, action.feedback)
+                       action.verdict, action.feedback, action.voice)
 
     @app.post("/api/episodes/{story}/{episode}/assets/approve", dependencies=auth)
     def asset_batch(story: str, episode: str, action: AssetBatch):

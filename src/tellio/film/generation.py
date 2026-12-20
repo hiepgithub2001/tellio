@@ -2,12 +2,15 @@
 
 import hashlib
 import math
+import shutil
 
 from PIL import Image
 
 from tellio.adapters import comfyui, gpu
 from tellio.adapters.config import ROOT, load_config
+from tellio.adapters.ffmpeg import part
 from tellio.film.project import digest, object_hash, read, save
+from tellio.film.review import reference_images
 
 
 def replace(value, values):
@@ -60,7 +63,9 @@ def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=No
     values["prompt"] = prompt
     if phase:
         values["prefix"] += "/" + phase
-        values["seed"] += 1 if phase == "profile" else 0
+        values["seed"] += {"profile": 1, "body": 2}.get(phase, 0)
+        if phase == "body":
+            values["width"], values["height"] = values["height"], values["width"]
     mode = "wan-ti2v.api.json" if seconds is not None else "flux-klein.api.json"
     if seconds is not None:
         # Wan requires a frame count of 4n+1. Export trims to the planned duration.
@@ -107,13 +112,37 @@ def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=No
     checkpoint(stage="copied", manifest=project.relative(manifest_path), output=project.relative(target), input_hash=input_hash)
 
 
+def reference_image(project, job, ctx, asset, directory, phase, prompt, refs=()):
+    target = directory / f"{phase}.png"
+    manifest_path = target.with_suffix(".json")
+    source_version = job.payload.get("visual_source")
+    if not source_version:
+        render(project, job, ctx, target, manifest_path, prompt, refs, phase=phase)
+        return read(manifest_path)
+
+    source = read(project.asset_dir(asset, source_version) / f"{phase}.json")
+    original = project.verify(source["artifact"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        temporary = part(target)
+        shutil.copyfile(original, temporary)
+        temporary.replace(target)
+    if digest(target) != source["artifact"]["sha256"]:
+        raise ValueError("Copied character reference differs from the source")
+    manifest = {**source, "artifact": project.manifest(target)}
+    save(manifest_path, manifest)
+    ctx.save(**{phase: {"stage": "copied", "manifest": project.relative(manifest_path),
+                        "output": project.relative(target), "input_hash": source["input_hash"]}})
+    return manifest
+
+
 def reference(project, job, ctx):
     p = job.payload
     asset = next(a for a in project.plan()["assets"] if a["id"] == p["asset"])
     state = project.state()
     selected = state["assets"][asset["id"]]
-    if not state["approved"] or selected["version"] != p["version"]:
-        raise ValueError("Reference candidate is unapproved or superseded")
+    if selected["version"] != p["version"]:
+        raise ValueError("Reference candidate is superseded")
     directory = project.asset_dir(asset, p["version"])
     approved = selected["approved"]
     if approved and (directory / "manifest.json").is_file():
@@ -124,15 +153,29 @@ def reference(project, job, ctx):
                      input_hash=existing["input_hash"])
             return
     prompt = f"{project.plan()['style']}. {asset['prompt']}. {p.get('feedback', '')}"
-    front = directory / "front.png"
-    render(project, job, ctx, front, directory / "front.json", prompt, phase="front")
-    manifest = read(directory / "front.json")
     if asset["category"] == "characters":
-        profile_prompt = f"{project.plan()['style']}. Identical person and outfit in the supplied image, clear side-profile portrait."
-        render(project, job, ctx, directory / "profile.png", directory / "profile.json", profile_prompt, [front], phase="profile")
-        profile = read(directory / "profile.json")
-        manifest["extras"] = [profile["artifact"]]
-        manifest["profile"] = profile
+        prompt = (f"Realistic live-action Chinese drama casting reference. {asset['prompt']}. {p.get('feedback', '')}. "
+                  "Straight-on head and shoulders, clearly visible face, neutral studio background, "
+                  "natural light, no supernatural effects.")
+    front = directory / "front.png"
+    manifest = reference_image(project, job, ctx, asset, directory, "front", prompt)
+    if asset["category"] == "characters":
+        profile_prompt = ("Realistic live-action casting photograph of the identical person and outfit in the supplied image, "
+                          "clear side-profile portrait, neutral studio background and natural light, no supernatural effects.")
+        profile = reference_image(project, job, ctx, asset, directory, "profile", profile_prompt, [front])
+        body_prompt = ("Realistic live-action casting photograph. Identical person, face, hair and outfit from supplied portrait. "
+                       "Full-length standing casting reference, head to shoes fully visible, "
+                       "neutral studio background, natural body proportions, no supernatural effects.")
+        body = reference_image(project, job, ctx, asset, directory, "body", body_prompt, [front])
+        audio = directory / "voice.wav"
+        if not audio.exists():
+            gpu.run_module("tellio.film.voice_worker", ["--reference", project.story, project.episode, p["asset"], p["version"],
+                                                        p["voice"], p["voice_sample"]], gpu.RENDER_LOCK)
+        from tellio.adapters.ffmpeg import duration
+        if not duration(audio):
+            raise ValueError("Character voice sample is invalid")
+        manifest["extras"] = [profile["artifact"], body["artifact"], project.manifest(audio)]
+        manifest.update(profile=profile, body=body, voice=p["voice"], voice_sample=p["voice_sample"])
     path = directory / "manifest.json"
     save(path, manifest)
     ctx.save(stage="copied", manifest=project.relative(path), output=project.relative(front), input_hash=manifest["input_hash"])
@@ -143,7 +186,7 @@ def keyframe(project, job, ctx):
     spec = project.spec(p["scene"], p["shot"], p["version"])
     selected = project.selection(p["scene"], p["shot"])
     assets = project.state()["assets"]
-    approved = [assets[aid]["approved"] for aid in spec["assets"]]
+    approved = reference_images(spec, assets)
     if (not all(approved) or approved != p["references"] or selected["version"] != p["version"] or
             selected["keyframe"] != p["keyframe"]):
         raise ValueError("Reference approval or storyboard candidate is missing or superseded")
@@ -178,7 +221,7 @@ def voice(project, job, ctx):
     if selection["version"] != p["version"] or not all(a["approved"] for a in project.state()["assets"].values()):
         raise ValueError("Voice inputs are unapproved or superseded")
     audio = project.audio(p)
-    voice_id = spec.get("voice") or load_config("film.json")["voice"]
+    voice_id = p.get("voice") or spec.get("voice") or load_config("film.json")["voice"]
     clone = ROOT / "voices" / f"{voice_id}.wav"
     fingerprint = object_hash({"spec": spec, "voice": voice_id, "config": load_config("voice.json"),
                                "voice_hash": digest(clone) if clone.exists() else None})
@@ -187,7 +230,7 @@ def voice(project, job, ctx):
     ctx.save(input_hash=fingerprint)
     audio.parent.mkdir(parents=True, exist_ok=True)
     if not audio.exists():
-        gpu.run_module("tellio.film.voice_worker", [project.story, project.episode, p["scene"], p["shot"], p["version"]],
+        gpu.run_module("tellio.film.voice_worker", [project.story, project.episode, p["scene"], p["shot"], p["version"], voice_id],
                        gpu.RENDER_LOCK)
     from tellio.adapters.ffmpeg import duration
     length = duration(audio)
