@@ -428,6 +428,14 @@ class ImportRuleTests(unittest.TestCase):
         for name, mods in self.imports("adapters").items():
             self.assertFalse([m for m in mods if m.startswith(("tellio.kinds", "tellio.kernel"))], name)
 
+    def test_only_adapters_reach_outside(self):
+        """Pipeline code (ingestion, dubbing, text, media) calls yt-dlp, the web, ffmpeg
+        and other programs only through adapters/."""
+        outside = ("subprocess", "requests", "urllib.request", "yt_dlp", "imageio_ffmpeg", "socket")
+        for folder in ("ingestion", "dubbing", "text", "media"):
+            for name, mods in self.imports(folder).items():
+                self.assertFalse([m for m in mods if m.startswith(outside)], f"{folder}/{name}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

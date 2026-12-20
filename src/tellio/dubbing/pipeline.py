@@ -19,13 +19,13 @@ Work files go to films/<film>/. The film's own files are never changed.
 import argparse
 import os
 import re
-import subprocess
+import shutil
 from pathlib import Path
 
 from tellio.dubbing import mix
 from tellio.dubbing import place
 from tellio.dubbing import srt_to_script
-from tellio.adapters import gpu
+from tellio.adapters import ffmpeg, gpu, jellyfin
 from tellio.adapters.storage import film_dir, load_json, save_json
 from tellio.core.config import load_config
 
@@ -73,13 +73,13 @@ def prepare(film_name, audio=None, srt=None):
     name = video.parent.name
     folder = film_dir(name)
     folder.mkdir(parents=True, exist_ok=True)
-    tracks = mix.audio_tracks(video)
+    tracks = ffmpeg.audio_tracks(video)
     if not tracks:
         raise SystemExit(f"{video.name} has no sound track")
     if audio is None:
         audio = next((t["index"] for t in tracks if t["default"]), 0)
     info = {"video": str(video), "srt": str(srt or find_srt(video)), "audio": audio,
-            "duration": mix.duration(video), "tracks": tracks}
+            "duration": ffmpeg.duration(video), "tracks": tracks}
     save_json(folder / "film.json", info)
     print(f"[{name}]\n  video  {video.name}\n  subs   {Path(info['srt']).name}")
     for t in tracks:
@@ -103,9 +103,7 @@ def voice_on_gpu(name):
 
 def jellyfin_rescan():
     """Ask Jellyfin to scan the library so the new track shows up (best effort)."""
-    try:
-        subprocess.run(["docker", "exec", "jellyfin", "true"], check=True, capture_output=True)
-    except (OSError, subprocess.CalledProcessError):
+    if not jellyfin.running():
         return print("  Jellyfin: rescan the library to see the track")
     print("  Jellyfin: the track appears at the next library scan "
           "(or Dashboard → Libraries → Scan, or the film's ⋯ → Refresh metadata)")
@@ -155,7 +153,6 @@ def main():
     mix.verify(part, info["duration"])
     final = video.with_name(video.stem + ".vie.mka")
     tmp = final.with_name(final.name + ".part")         # Jellyfin ignores this name
-    import shutil
     shutil.copyfile(part, tmp)
     tmp.replace(final)
     part.unlink()

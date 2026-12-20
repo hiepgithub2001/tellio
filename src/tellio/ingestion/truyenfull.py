@@ -24,10 +24,8 @@ import re
 import sys
 import time
 import unicodedata
-from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-import requests
 from bs4 import BeautifulSoup
 
 # --- fix these if the text comes out wrong (run with --inspect to see) ---
@@ -38,15 +36,8 @@ CONFIG = {
     "title_selector": "a.chapter-title, h2.chapter-title, .chapter-title, h2",
 }
 
-HEADERS = {"User-Agent": "Tellio/0.1 (local story fetcher)"}
+from tellio.adapters import web
 from tellio.core.config import ROOT
-
-
-def get(url, session):
-    r = session.get(url, headers=HEADERS, timeout=30)
-    r.raise_for_status()
-    r.encoding = r.apparent_encoding or "utf-8"
-    return r.text
 
 
 def clean_block(node):
@@ -79,7 +70,7 @@ def extract_content(html):
 
 
 def inspect(url, session):
-    html = get(url, session)
+    html = web.page(url, session)
     soup = BeautifulSoup(html, "html.parser")
     print(f"Title guesses: {[h.get_text(' ', strip=True)[:60] for h in soup.select('h1, h2')][:5]}")
     print(f"Chapter links found: {len(find_chapter_links(html, url))}")
@@ -109,23 +100,6 @@ def repair(text):
         return text
 
 
-def get_retry(url, session, tries=3):
-    """A failed request is tried again after 5 s, then 15 s."""
-    for attempt in range(tries):
-        try:
-            return get(url, session)
-        except requests.RequestException as error:
-            if attempt == tries - 1:
-                raise
-            delay = 5 * 3 ** attempt
-            response = getattr(error, "response", None)
-            if response is not None and response.status_code in (429, 503):
-                retry_after = response.headers.get("Retry-After", "")
-                delay = max(delay, int(retry_after) if retry_after.isdigit() else 60)
-                print(f"  service returned {response.status_code}, retrying after {delay}s")
-            time.sleep(delay)
-
-
 def total_pages(html):
     soup = BeautifulSoup(html, "html.parser")
     field = soup.select_one("input#total-page")
@@ -137,13 +111,13 @@ def total_pages(html):
 
 
 def all_chapter_links(url, session, delay, all_pages):
-    first = get_retry(url, session)
+    first = web.page(url, session, tries=3)
     links = find_chapter_links(first, url)
     pages = total_pages(first) if all_pages else 1
     base = url if url.endswith("/") else url + "/"
     for page in range(2, pages + 1):
         time.sleep(delay)
-        links += find_chapter_links(get_retry(f"{base}trang-{page}/", session), url)
+        links += find_chapter_links(web.page(f"{base}trang-{page}/", session, tries=3), url)
         print(f"  chapter list page {page}/{pages}: {len(links)} links")
     seen, unique = set(), []
     for link in links:
@@ -220,11 +194,10 @@ def save_cover(listing_html, listing_url, story_dir, session):
         return
     try:
         from PIL import Image
-        r = session.get(urljoin(listing_url, tag["content"]), timeout=30,
-                        headers={**HEADERS, "Referer": listing_url})  # the image host checks the referer
-        r.raise_for_status()
+        data = web.file(urljoin(listing_url, tag["content"]), session,
+                        referer=listing_url)  # the image host checks the referer
         import io
-        Image.open(io.BytesIO(r.content)).convert("RGB").save(story_dir / "cover-source.jpg", quality=95)
+        Image.open(io.BytesIO(data)).convert("RGB").save(story_dir / "cover-source.jpg", quality=95)
         print(f"Cover saved: {story_dir / 'cover-source.jpg'}")
     except Exception as e:  # a missing cover never stops the fetch
         print(f"Cover not saved ({e}); the thumbnail will use the title only.")
@@ -244,7 +217,7 @@ def main():
     if not re.fullmatch(r"[a-z0-9-]+", args.slug):
         sys.exit("slug must be lowercase letters, numbers and hyphens, e.g. quan-khi")
 
-    session = requests.Session()
+    session = web.session()
     if args.inspect:
         inspect(args.url, session)
         return
@@ -287,7 +260,7 @@ def main():
         try:
             title, bodies = "", []
             for u in urls:
-                t, b = extract_content(get_retry(u, session))
+                t, b = extract_content(web.page(u, session, tries=3))
                 if GARBLED.search(t + b):  # stored garbled on the site: undo it
                     t, b = repair(t), repair(b)
                     if GARBLED.search(t + b):
@@ -300,7 +273,7 @@ def main():
             if len(urls) > 1:  # "Chương 87-1: Tên (1)" -> "Chương 87: Tên"
                 title = re.sub(r"\s*\(1\)\s*$", "", re.sub(r"^(Chương \d+)-1\b", r"\1", title))
             failures = 0
-        except requests.RequestException as e:
+        except web.Error as e:
             failures += 1
             print(f"  [{n}] failed after retries: {e}")
             if failures >= 5:

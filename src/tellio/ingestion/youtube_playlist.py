@@ -18,26 +18,15 @@ Usage:
 
 import argparse
 import re
-from urllib.parse import parse_qs, urlparse
 
-import yt_dlp
 
 from tellio.text import clean
 from tellio.text import split
+from tellio.adapters import ytdlp
 from tellio.adapters.storage import story_dir
 from tellio.ingestion.youtube_video import download_subtitles, save_cover, slugify, subtitle_text, without_loops, write_story
 
 SEPARATORS = re.compile(r"\s*(?:\||｜|\s-\s|\s–\s)\s*")
-
-
-def playlist(url):
-    """(title, [(video id, video title)]). A link to one video of the playlist works too."""
-    list_id = parse_qs(urlparse(url).query).get("list")
-    if list_id:
-        url = f"https://www.youtube.com/playlist?list={list_id[0]}"
-    with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
-        info = ydl.extract_info(url, download=False)
-    return info.get("title") or "", [(e["id"], e.get("title") or e["id"]) for e in info["entries"] if e]
 
 
 def book_title(playlist_title):
@@ -67,7 +56,7 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="show the plan, download nothing")
     args = p.parse_args()
 
-    ptitle, videos = playlist(args.url)
+    ptitle, videos = ytdlp.playlist(args.url)
     if args.reverse:
         videos.reverse()
     title = args.title or book_title(ptitle)

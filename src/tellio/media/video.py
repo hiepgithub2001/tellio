@@ -1,10 +1,8 @@
 """Chapter video paths, durations, and lossless group merging."""
 
-import re
-import subprocess
 
 from tellio.adapters.storage import chapter_dir, story_dir
-from tellio.adapters.ffmpeg import FFMPEG, ffmpeg, part
+from tellio.adapters.ffmpeg import duration, ffmpeg, part
 from tellio.media.subtitles import shift_srt
 
 
@@ -28,9 +26,10 @@ def ready(slug, numbers):
 
 
 def mp4_seconds(path):
-    info = subprocess.run([FFMPEG, "-i", str(path)], capture_output=True, text=True).stderr
-    h, m, sec = re.search(r"Duration: (\d+):(\d+):([\d.]+)", info).groups()
-    return int(h) * 3600 + int(m) * 60 + float(sec)
+    seconds = duration(path)
+    if seconds is None:
+        raise ValueError(f"{path}: ffmpeg finds no length")
+    return seconds
 
 
 def build_group(slug, chs, starts, reuse_video=False):

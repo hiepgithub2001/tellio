@@ -20,13 +20,12 @@ import argparse
 import ctypes
 import glob
 import os
-import shutil
-import subprocess
 import sys
 import time
 
 import numpy as np
 
+from tellio.adapters import ffmpeg, ytdlp
 from tellio.adapters.storage import story_dir
 
 
@@ -39,38 +38,22 @@ def load_cuda_libs():
             ctypes.CDLL(lib, mode=ctypes.RTLD_GLOBAL)
 
 
-def playlist_ids(url):
-    import yt_dlp
-    from urllib.parse import parse_qs, urlparse
-    list_id = parse_qs(urlparse(url).query).get("list")
-    if list_id:
-        url = f"https://www.youtube.com/playlist?list={list_id[0]}"
-    with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
-        info = ydl.extract_info(url, download=False)
-    return [e["id"] for e in info["entries"] if e]
-
-
 def downloaded(work, video_id):
     return [f for f in glob.glob(os.path.join(work, f"{video_id}.*")) if not f.endswith((".part", ".ytdl"))]
 
 
 def audio_16k(video_id, work):
     """(the video's audio as 16 kHz mono float32, the downloaded file: delete it once transcribed)"""
-    import yt_dlp
-    opts = {"format": "bestaudio", "quiet": True, "no_warnings": True, "noprogress": True,
-            "retries": 10, "fragment_retries": 10, "outtmpl": os.path.join(work, f"{video_id}.%(ext)s")}
     for attempt in range(5):  # YouTube sometimes answers 403 for a while
         if downloaded(work, video_id):
             break
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
-        except yt_dlp.utils.DownloadError as e:
+            ytdlp.audio(video_id, os.path.join(work, f"{video_id}.%(ext)s"))
+        except ytdlp.DownloadFailed as e:
             print(f"  download failed ({e}), retrying in a minute", flush=True)
             time.sleep(60)
     src = downloaded(work, video_id)[0]
-    pcm = subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-loglevel", "error", "-i", src,
-                          "-f", "s16le", "-ac", "1", "-ar", "16000", "-"], capture_output=True, check=True).stdout
+    pcm = ffmpeg.pipe("-i", src, "-f", "s16le", "-ac", "1", "-ar", "16000", "-")
     return np.frombuffer(pcm, np.int16).astype(np.float32) / 32768, src
 
 
@@ -117,7 +100,7 @@ def main():
 
     folder = story_dir(args.slug) / "subtitles"
     folder.mkdir(parents=True, exist_ok=True)
-    ids = playlist_ids(args.url)
+    ids = [video_id for video_id, _ in ytdlp.playlist(args.url)[1]]
     wanted = ([int(x) for x in args.videos.split(",")] if args.videos else
               [n for n, v in enumerate(ids, 1) if not list(folder.glob(f"{n:02d}-{v}.vi.*"))])
     print(f"{len(ids)} videos in the playlist; transcribing {wanted}", flush=True)

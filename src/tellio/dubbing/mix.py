@@ -16,15 +16,12 @@ The film's own file is only read, never changed.
 Everything streams through pipes, so a two-hour film needs little memory.
 """
 
-import re
-import subprocess
-
 import numpy as np
 
 from tellio.core.config import load_config
 
 from tellio.adapters.storage import load_json
-from tellio.dubbing.place import ffmpeg_exe
+from tellio.adapters import ffmpeg
 
 RATE = 48000
 # ffmpeg's own 5.1 -> stereo downmix (measured: L = FL + 0.7071 FC + 0.7071 BL, no LFE,
@@ -33,27 +30,6 @@ RATE = 48000
 SPLIT_51 = ("pan=4c|c0=c0+0.70710678*c4|c1=c1+0.70710678*c5"
             "|c2=0.70710678*c2|c3=0.70710678*c2")
 CHUNK = RATE * 10          # 10 s at a time
-
-
-def audio_tracks(video):
-    """-> [{'index': n (among audio streams), 'lang': 'eng', 'default': bool, 'desc': str}]"""
-    err = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", str(video)],
-                         capture_output=True, text=True, errors="replace").stderr
-    tracks = []
-    for line in err.splitlines():
-        m = re.match(r"\s*Stream #\d+:\d+(?:\[\w+\])?(?:\((\w+)\))?: Audio: (.*)", line)
-        if m:
-            tracks.append({"index": len(tracks), "lang": m.group(1) or "und",
-                           "default": "(default)" in line, "desc": m.group(2)[:60],
-                           "surround": bool(re.search(r", 5\.1(\(side\))?,", m.group(2)))})
-    return tracks
-
-
-def duration(video):
-    err = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", str(video)],
-                         capture_output=True, text=True, errors="replace").stderr
-    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
-    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
 
 
 def speech_spans(blocks, origin, cfg):
@@ -86,32 +62,30 @@ def duck_filter(t, spans, cfg):
 
 def mix(video, track_index, voice_wav, out_path, blocks, origin=0.0, length=None, cfg=None):
     cfg = cfg or load_config("dub.json")
-    ff = ffmpeg_exe()
     span = (["-ss", f"{origin:.3f}"] if origin else []) + (["-t", f"{length:.3f}"] if length else [])
-    centre = cfg.get("duck_mode", "centre") == "centre" and audio_tracks(video)[track_index]["surround"]
+    centre = cfg.get("duck_mode", "centre") == "centre" and ffmpeg.audio_tracks(video)[track_index]["surround"]
     chans = 4 if centre else 2
-    film = subprocess.Popen(
-        [ff, "-v", "error", *span, "-i", str(video), "-map", f"0:a:{track_index}", "-vn",
-         *(["-af", SPLIT_51] if centre else ["-ac", "2"]),
-         "-ar", str(RATE), "-f", "f32le", "pipe:"], stdout=subprocess.PIPE)
+    film = ffmpeg.reader(
+        *span, "-i", str(video), "-map", f"0:a:{track_index}", "-vn",
+        *(["-af", SPLIT_51] if centre else ["-ac", "2"]),
+        "-ar", str(RATE), "-f", "f32le", "pipe:")
     print(f"  mix: {'centre channel (dialogue) ducked, music and effects kept' if centre else 'whole film ducked'}"
           f" by {cfg['duck_db']} dB under the voice")
-    voice = subprocess.Popen(
-        [ff, "-v", "error", "-i", str(voice_wav), "-ac", "1", "-ar", str(RATE),
-         "-f", "f32le", "pipe:"], stdout=subprocess.PIPE)
-    enc = subprocess.Popen(
-        [ff, "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", "pipe:",
-         "-af", "alimiter=limit=0.89:level=false",
-         "-c:a", "aac", "-b:a", cfg["bitrate"],
-         "-metadata:s:a:0", f"language={cfg['track_language']}",
-         "-metadata:s:a:0", f"title={cfg['track_title']}",
-         # A cluster, and so a seek point, every 0.1 s. Jellyfin seeks the dub
-         # with the same -ss as the film and copies it from the seek point
-         # before; with ffmpeg's default clusters (~5 s) the voice started up to
-         # 4 s before the picture after every seek or resume, and the iPhone
-         # player showed the subtitles late against it. Costs ~2% in size.
-         "-cluster_time_limit", "100", "-cluster_size_limit", "65536",
-         "-f", "matroska", str(out_path)], stdin=subprocess.PIPE)
+    voice = ffmpeg.reader(
+        "-i", str(voice_wav), "-ac", "1", "-ar", str(RATE), "-f", "f32le", "pipe:")
+    enc = ffmpeg.writer(
+        "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", "pipe:",
+        "-af", "alimiter=limit=0.89:level=false",
+        "-c:a", "aac", "-b:a", cfg["bitrate"],
+        "-metadata:s:a:0", f"language={cfg['track_language']}",
+        "-metadata:s:a:0", f"title={cfg['track_title']}",
+        # A cluster, and so a seek point, every 0.1 s. Jellyfin seeks the dub
+        # with the same -ss as the film and copies it from the seek point
+        # before; with ffmpeg's default clusters (~5 s) the voice started up to
+        # 4 s before the picture after every seek or resume, and the iPhone
+        # player showed the subtitles late against it. Costs ~2% in size.
+        "-cluster_time_limit", "100", "-cluster_size_limit", "65536",
+        "-f", "matroska", str(out_path))
     spans = speech_spans(blocks, origin, cfg)
     gain = 10 ** (cfg["voice_gain_db"] / 20)
     pos = 0
@@ -146,7 +120,7 @@ def mix(video, track_index, voice_wav, out_path, blocks, origin=0.0, length=None
 
 def verify(path, expect_s):
     """The track must decode end to end and be as long as the film (or scene)."""
-    got = duration(path)
+    got = ffmpeg.duration(path)
     if got is None or abs(got - expect_s) > 1.0:
         raise SystemExit(f"{path.name}: {got} s long, expected {expect_s:.1f} s — not installed")
     return got
@@ -154,12 +128,12 @@ def verify(path, expect_s):
 
 def scene_video(video, track, origin, length, out_path):
     """A short mp4 to watch the scene with the new voice (video re-encoded, small)."""
-    subprocess.run(
-        [ffmpeg_exe(), "-v", "error", "-y", "-ss", f"{origin:.3f}", "-t", f"{length:.3f}",
-         "-i", str(video), "-i", str(track), "-map", "0:v:0", "-map", "1:a:0",
-         "-vf", "scale=-2:720,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
-         "-crf", "24", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
-         str(out_path)], check=True)
+    ffmpeg.ffmpeg(
+        "-ss", f"{origin:.3f}", "-t", f"{length:.3f}",
+        "-i", str(video), "-i", str(track), "-map", "0:v:0", "-map", "1:a:0",
+        "-vf", "scale=-2:720,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+        "-crf", "24", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+        str(out_path))
 
 
 if __name__ == "__main__":
@@ -167,4 +141,4 @@ if __name__ == "__main__":
     from tellio.adapters.storage import film_dir
     folder = film_dir(sys.argv[1])
     info = load_json(folder / "film.json")
-    print(audio_tracks(info["video"]))
+    print(ffmpeg.audio_tracks(info["video"]))

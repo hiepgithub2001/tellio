@@ -185,14 +185,17 @@ All code is in `src/tellio/`. Every command is `.venv/bin/tellio <command>` (or
 | `ingestion/` | Web, YouTube and PDF import |
 | `text/` | Text cleaning and script splitting |
 | `rendering/` | TTS, joining audio and packaging chapters |
+| `media/` | Subtitles and chapter video merging |
 | `publishing/` | YouTube uploads and metadata |
+| `dubbing/` | Film voice-over |
 | `kernel/` | job store, dependency walk, admission, locks, dispatcher and executor; knows no kind |
 | `kinds/` | one folder per job kind: a `Handler` registered by name |
-| `adapters/` | storage files, the GPU PC over SSH, ffmpeg, YouTube |
-| `infrastructure/` | Remote GPU execution and Wake-on-LAN |
-| `media/` | FFmpeg, subtitles and chapter video merging |
-| `core/` | Configuration, shared files and process locks |
-| `dubbing/` | Film voice-over |
+| `adapters/` | everything outside Tellio: storage files, the GPU PC over SSH, ffmpeg, yt-dlp, the web, the YouTube upload API, Jellyfin |
+| `infrastructure/` | Wake-on-LAN |
+| `core/` | Configuration and command-line arguments |
+
+The pipeline packages (`ingestion/` to `dubbing/`) call programs and services only through
+`adapters/`; `tests/test_kernel.py` checks this, and that the kernel never imports a kind.
 
 Use `PYTHONPATH=src .venv/bin/python -m tellio --help` from the repo root, or
 install the package with `.venv/bin/pip install -e . --no-deps`.

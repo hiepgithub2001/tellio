@@ -19,12 +19,12 @@ Usage:  tellio dub-place <film>
 """
 
 import json
-import subprocess
 import sys
 
 import numpy as np
 import soundfile as sf
 
+from tellio.adapters import ffmpeg
 from tellio.adapters.storage import film_dir, load_json, save_json
 
 from tellio.core.config import load_config
@@ -40,18 +40,12 @@ def speed_for(length, room, cap):
     return min(need, cap), need
 
 
-def ffmpeg_exe():
-    import imageio_ffmpeg
-    return imageio_ffmpeg.get_ffmpeg_exe()
-
-
 def speed_up(audio, sr, speed):
     if speed <= 1.0005:
         return audio
-    out = subprocess.run(
-        [ffmpeg_exe(), "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:",
-         "-af", f"atempo={speed:.4f}", "-f", "f32le", "pipe:"],
-        input=audio.astype(np.float32).tobytes(), capture_output=True, check=True).stdout
+    out = ffmpeg.pipe("-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:",
+                      "-af", f"atempo={speed:.4f}", "-f", "f32le", "pipe:",
+                      data=audio.astype(np.float32).tobytes())
     return np.frombuffer(out, dtype=np.float32)
 
 

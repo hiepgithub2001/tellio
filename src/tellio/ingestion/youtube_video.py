@@ -24,9 +24,9 @@ import re
 import shutil
 import time
 import unicodedata
-import urllib.request
 from pathlib import Path
 
+from tellio.adapters import web, ytdlp
 from tellio.adapters.storage import save_json, story_dir
 
 NUMBER_WORDS = {"một": 1, "hai": 2, "ba": 3, "bả": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7,
@@ -155,24 +155,12 @@ def slugify(text):
     return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
 
 
-def video_title(url):
-    import yt_dlp
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
-        info = ydl.extract_info(url, download=False, process=False)
-    return info["id"], info.get("title") or info["id"]
-
-
 def download_subtitles(video_id, folder, n):
     """folder/NN-<id>.vi.vtt; None when the video has no Vietnamese subtitles."""
     done = list(folder.glob(f"{n:02d}-{video_id}.vi.*"))
     if done:
         return done[0]
-    import yt_dlp  # only needed for downloads
-    opts = {"skip_download": True, "writesubtitles": True, "writeautomaticsub": True,
-            "subtitleslangs": ["vi"], "subtitlesformat": "vtt", "quiet": True, "no_warnings": True, "noprogress": True,
-            "outtmpl": str(folder / f"{n:02d}-{video_id}.%(ext)s")}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
+    ytdlp.subtitles(video_id, str(folder / f"{n:02d}-{video_id}.%(ext)s"))
     found = list(folder.glob(f"{n:02d}-{video_id}.vi.*"))
     return found[0] if found else None
 
@@ -184,7 +172,7 @@ def save_cover(video_id, folder):
         return
     for name, target in (("maxresdefault", "cover.jpg"), ("hqdefault", "cover-source.jpg")):
         try:
-            data = urllib.request.urlopen(f"https://i.ytimg.com/vi/{video_id}/{name}.jpg", timeout=20).read()
+            data = web.file(f"https://i.ytimg.com/vi/{video_id}/{name}.jpg", timeout=20)
         except Exception:
             continue
         (folder / target).write_bytes(data)
@@ -205,14 +193,14 @@ def main():
 
     files, links = [], [s for s in args.sources if s.startswith("http")]
     if links:
-        vid, vtitle = video_title(links[0])
+        vid, vtitle = ytdlp.video(links[0])
         args.title = args.title or re.split(r"\s*(?:\||\s-\s|\s–\s)\s*", vtitle)[0]
     if not args.title:
         raise SystemExit("--title is needed for subtitle files")
     args.slug = args.slug or slugify(args.title)
     folder = story_dir(args.slug)
     for n, link in enumerate(links, 1):
-        vid, _ = video_title(link)
+        vid, _ = ytdlp.video(link)
         (folder / "subtitles").mkdir(parents=True, exist_ok=True)
         if n == 1:
             save_cover(vid, folder)

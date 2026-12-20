@@ -5,6 +5,6 @@ vieneu
 imageio-ffmpeg
 soundfile
 numpy
-google-api-python-client   # upload.py only
-google-auth-oauthlib       # upload.py only
-yt-dlp                     # ytb_video_fetcher.py, ytb_playlist_fetcher.py: YouTube subtitles
+google-api-python-client   # tellio upload only
+google-auth-oauthlib       # tellio upload only
+yt-dlp                     # adapters/ytdlp.py: YouTube playlists, subtitles, audio
