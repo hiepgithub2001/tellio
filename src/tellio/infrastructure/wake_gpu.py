@@ -1,7 +1,7 @@
 """Wake the GPU PC with Wake-on-LAN and wait until it answers SSH.
 
-  python src/wake_gpu.py            # wake it (if needed) and wait, up to 5 minutes
-  python src/wake_gpu.py --no-wait  # only send the wake signal
+  tellio wake-gpu            # wake it (if needed) and wait, up to 5 minutes
+  tellio wake-gpu --no-wait  # only send the wake signal
 
 The magic packet is a UDP broadcast on the home network: 6 x FF, then the PC's MAC 16 times.
 Only a machine on the same network can send it (the NAS), not one over Tailscale.

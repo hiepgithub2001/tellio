@@ -10,7 +10,7 @@ One block per spoken subtitle, with three times:
 Lines that are not speech are dropped: music marks, sound notes in brackets,
 and credit or advert lines from whoever made the subtitle.
 
-Usage:  python src/srt_to_script.py <film>      (after dub.py has written film.json)
+Usage:  tellio dub-script <film>      (after tellio dub has written film.json)
 """
 
 import re

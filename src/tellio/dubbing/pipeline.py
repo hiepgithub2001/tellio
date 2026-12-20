@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Film voice-over: a film + its Vietnamese subtitle -> a Vietnamese voice track in Jellyfin
 
-    python src/dub.py "Infernal Affairs"                   the whole film
-    python src/dub.py "Infernal Affairs" --scene 10:00-13:00   a test scene: out/scene.mp4
+    tellio dub "Infernal Affairs"                   the whole film
+    tellio dub "Infernal Affairs" --scene 10:00-13:00   a test scene: out/scene.mp4
 
 Steps (each one is skipped when its result is already there):
   1. film.json      which video, subtitle and sound track to use       (this machine)
-  2. script.json    one line per subtitle, with its time slot           srt_to_script.py
-  3. segments/      each line voiced with `basic`                       voice.py, GPU PC
-  4. out/voice.wav  each line at its subtitle's time, sped up if needed place.py
+  2. script.json    one line per subtitle, with its time slot           tellio dub-script
+  3. segments/      each line voiced with `basic`                       tellio voice, GPU PC
+  4. out/voice.wav  each line at its subtitle's time, sped up if needed tellio dub-place
                     (lines needing over 1.5× are voiced once more first)
-  5. the track      dialogue (5.1 centre) down duck_db under the voice  mix.py
+  5. the track      dialogue (5.1 centre) down duck_db under the voice  tellio dub-mix
                     whole film: <film>.vie.mka next to the video, Jellyfin rescans
 
 Work files go to films/<film>/. The film's own files are never changed.

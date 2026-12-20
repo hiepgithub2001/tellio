@@ -5,7 +5,7 @@ One block per paragraph, dialogue line or the title. Each block gets the
 silence that follows it, from config/pauses.json. "spoken" shows exactly how
 VieNeu will read the block (numbers and abbreviations as words), for review.
 
-Usage:  python src/split.py <slug> [--chapters 1-2]
+Usage:  tellio split <slug> [--chapters 1-2]
 """
 
 from tellio.text import SCENE_MARK
@@ -78,7 +78,7 @@ def run(slug, chapters):
         folder = chapter_dir(slug, n)
         clean_path = folder / "clean.txt"
         if not clean_path.exists():
-            raise SystemExit(f"{clean_path} missing: run clean.py first")
+            raise SystemExit(f"{clean_path} missing: run tellio clean first")
         blocks = make_blocks(clean_path.read_text(encoding="utf-8"), pauses)
         save_json(folder / "script.json", {"chapter": n, "title": blocks[0]["text"], "blocks": blocks})
         set_status(slug, n, "split")

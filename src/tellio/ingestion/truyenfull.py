@@ -13,9 +13,9 @@ Owning the server is not the same as owning audio rights to the work: get the
 author's or translator's permission before you publish narrated audio.
 
 Usage:
-    python src/truyen_full_live_fetcher.py <listing_url> <slug> [--all] [--max N] [--delay SECONDS]
+    tellio fetch-truyenfull <listing_url> <slug> [--all] [--max N] [--delay SECONDS]
     (--all follows every page of the chapter list; saved chapters are skipped, so a rerun resumes)
-    python src/truyen_full_live_fetcher.py <listing_url> <slug> --inspect   # show page structure
+    tellio fetch-truyenfull <listing_url> <slug> --inspect   # show page structure
 """
 
 import argparse
@@ -210,7 +210,7 @@ def save_book(story_dir, book):
 
 
 def save_cover(listing_html, listing_url, story_dir, session):
-    """Save the site's cover (og:image) once as cover-source.jpg; package.py builds
+    """Save the site's cover (og:image) once as cover-source.jpg; tellio package builds
     the story's one thumbnail, cover.jpg, from it."""
     if any(story_dir.glob("cover-source.*")):
         return

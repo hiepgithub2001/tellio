@@ -14,15 +14,15 @@ Videos are marked as AI-made (YouTube's synthetic-media label), as the voice is.
 The chapters given become ONE video: their mp4s are joined (merged subtitles,
 chapter markers in the description). The quota counts uploads, not minutes, so
 --chapters 21-40 costs the same as one chapter. Over 15 min needs a phone-verified
-channel. txt_to_youtube.py runs the whole pipeline and then this.
+channel. tellio publish runs the whole pipeline and then this.
 
 Usage:
-  python src/upload.py <slug> --chapters 21-40 --dry-run    # show what would go up
-  python src/upload.py <slug> --chapters 21-40 [--privacy unlisted]
-  python src/upload.py <slug> --chapters 4                   # one chapter, one video
-  python src/upload.py <slug> --chapters 21-100 --group 20   # 4 videos of 20 chapters
-  python src/upload.py <slug> --login                        # only sign in
-  python src/upload.py <slug> --create-playlist "Quan Khí"     # make it (or find it), save its id for this story
+  tellio upload <slug> --chapters 21-40 --dry-run    # show what would go up
+  tellio upload <slug> --chapters 21-40 [--privacy unlisted]
+  tellio upload <slug> --chapters 4                   # one chapter, one video
+  tellio upload <slug> --chapters 21-100 --group 20   # 4 videos of 20 chapters
+  tellio upload <slug> --login                        # only sign in
+  tellio upload <slug> --create-playlist "Quan Khí"     # make it (or find it), save its id for this story
 """
 
 from tellio.core.arguments import chapter_parser
@@ -176,8 +176,8 @@ def _run(slug, chapters, privacy, dry_run, group):
               and not pending_playlists(chs, cfg) and not has_books_and_dedicated_target(chs, cfg)):
             print(f"  [{label}] already on YouTube: https://youtu.be/{chs[0]['youtube_id']}")
         elif missing and not chs[0].get("youtube_id"):
-            print(f"  [{label}] no mp4 for chapter(s) {missing[:5]}: run txt_to_youtube.py, "
-                  f"or  run.py {slug} --chapters {chapters[0]}-{chapters[-1]} --video-only  first")
+            print(f"  [{label}] no mp4 for chapter(s) {missing[:5]}: run tellio publish, "
+                  f"or  tellio render {slug} --chapters {chapters[0]}-{chapters[-1]} --video-only  first")
         else:
             starts, t = [], 0.0
             for c in chs:  # mp4 durations, so markers and subtitles line up with the joined video

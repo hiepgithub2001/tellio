@@ -6,14 +6,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from clean import clean_text  # noqa: E402
-from package import make_srt, pieces, stamp  # noqa: E402
-from split import make_blocks  # noqa: E402
-from truyen_full_live_fetcher import continuous_chapter_title, group_chapter_links  # noqa: E402
-from upload import clock, group_metadata, has_books_and_dedicated_target, metadata, pending_playlists, shift_srt  # noqa: E402
-from ytb_playlist_fetcher import book_title, chapter_titles
-from ytb_video_fetcher import slugify  # noqa: E402
-from ytb_video_fetcher import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
+from tellio.text.clean import clean_text  # noqa: E402
+from tellio.rendering.package import make_srt, pieces, stamp  # noqa: E402
+from tellio.text.split import make_blocks  # noqa: E402
+from tellio.ingestion.truyenfull import continuous_chapter_title, group_chapter_links  # noqa: E402
+from tellio.publishing.uploader import clock, group_metadata, has_books_and_dedicated_target, metadata, pending_playlists, shift_srt  # noqa: E402
+from tellio.ingestion.youtube_playlist import book_title, chapter_titles
+from tellio.ingestion.youtube_video import slugify  # noqa: E402
+from tellio.ingestion.youtube_video import find_chapters, paragraphs, subtitle_text, without_loops  # noqa: E402
 
 PAUSES = {"after_title": 1.5, "between_paragraphs": 0.7, "dialogue_edge": 0.5,
           "between_dialogue": 0.4, "scene_break": 1.5, "end_of_chapter": 2.0,
@@ -138,7 +138,7 @@ def test_group_short_divider_label():
 
 
 def test_channel_plugs_dropped():
-    from ytb_video_fetcher import paragraphs
+    from tellio.ingestion.youtube_video import paragraphs
     text = ("Anh đi viết đơn đi. Hết chương 279. Chuyện được đọc trên kênh youtube Galaxy Audio và website "
             "truyệnaudio.store. Ghé thăm website truyệnaudio.store để nghe nhiều chuyện hơn nhé. Cái vẻ văn nhân nặng quá.")
     out = " ".join(paragraphs(text, 45))

@@ -2,22 +2,22 @@
 """Story text -> one YouTube video, in one command.
 
   1. Every chapter in the range without an mp4 is cleaned, split, voiced, joined and
-     packaged (run.py --video-only). This runs on the GPU PC over ssh when
+     packaged (tellio render --video-only). This runs on the GPU PC over ssh when
      config/gpu.json names one, otherwise on this machine.
   2. The chapters are uploaded as ONE video: subtitles, chapter markers, thumbnail,
-     playlist (upload.py). With --group N, one video per N chapters, and each group
+     playlist (tellio upload). With --group N, one video per N chapters, and each group
      is uploaded as soon as it is made, before the next group is rendered. If YouTube
      refuses (daily quota), the remaining groups are still rendered.
 
-Chapters must be fetched first (truyen_full_live_fetcher.py, ytb_video_fetcher.py or ytb_playlist_fetcher.py). Every step skips finished work,
+Chapters must be fetched first (tellio fetch-truyenfull, tellio fetch-youtube-video or tellio fetch-youtube-playlist). Every step skips finished work,
 so after a crash, a dropped connection or a full quota just run it again.
 
 Usage:
-  python src/txt_to_youtube.py --chapters 21-40 --dry-run   # what would be made and uploaded
-  python src/txt_to_youtube.py --chapters 21-40             # make + upload: one video
-  python src/txt_to_youtube.py --chapters 21-100 --group 20 # 4 videos of 20 chapters
-  python src/txt_to_youtube.py --chapters 1-1730 --render-only   # only make the mp4s, upload later
-  python src/txt_to_youtube.py quan-khi --chapters 21-40 [--privacy unlisted]
+  tellio publish --chapters 21-40 --dry-run   # what would be made and uploaded
+  tellio publish --chapters 21-40             # make + upload: one video
+  tellio publish --chapters 21-100 --group 20 # 4 videos of 20 chapters
+  tellio publish --chapters 1-1730 --render-only   # only make the mp4s, upload later
+  tellio publish quan-khi --chapters 21-40 [--privacy unlisted]
   (the story name can be left out while stories/ holds only one story)
 """
 

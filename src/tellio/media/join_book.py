@@ -1,12 +1,12 @@
 """Join every chapter of a story into one video, for a whole-book upload or for Jellyfin.
 
-  python src/join_book.py <slug>
+  tellio join-book <slug>
 
 Writes, in stories/<slug>/:
   <slug>.mp4            all chapter mp4s end to end (no re-encoding)
   <slug>.srt            the chapter subtitles, each shifted to its place in the long video
   <slug>-chapters.txt   one "time title" line per chapter (YouTube turns these into chapter markers)
-Every chapter needs its mp4 first (run.py ... --video-only).
+Every chapter needs its mp4 first (tellio render ... --video-only).
 """
 import shutil
 import sys
@@ -25,7 +25,7 @@ def main():
         c.pop("youtube_id", None)  # build_group skips the join for chapters already on YouTube
     missing = [c["n"] for c in chs if not mp4_path(slug, c["n"]).exists()]
     if missing:
-        sys.exit(f"no mp4 for chapter(s) {missing[:10]}: run  run.py {slug} --video-only  first")
+        sys.exit(f"no mp4 for chapter(s) {missing[:10]}: run  tellio render {slug} --video-only  first")
     starts, t = [], 0.0
     for c in chs:
         starts.append(t)

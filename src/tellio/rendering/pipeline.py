@@ -2,13 +2,13 @@
 """Run the pipeline: clean -> split -> voice -> join -> package
 
 Usage:
-  python src/run.py <slug> [--chapters 1-2] [--from clean] [--to package] [--voice basic] [--video | --video-only] [--keep-wav]
+  tellio render <slug> [--chapters 1-2] [--from clean] [--to package] [--voice basic] [--video | --video-only] [--keep-wav]
 
 clean and split run for all chapters first. voice, join and package then run one
 chapter at a time, and package deletes that chapter's wavs, so wav files never
 pile up on disk (use --keep-wav to keep them).
 
-Each step can also be run alone (src/clean.py, src/split.py, …).
+Each step can also be run alone (tellio clean, tellio split, …).
 """
 
 import time

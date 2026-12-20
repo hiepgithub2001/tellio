@@ -4,16 +4,16 @@
 Downloads every video's Vietnamese subtitles (made by the channel, or YouTube's
 automatic ones) into stories/<slug>/subtitles/, the first video's thumbnail as
 the cover, then writes each chapter's raw.txt, clean.txt and script.json, ready
-for run.py. A rerun downloads only what is missing.
+for tellio render. A rerun downloads only what is missing.
 
 Chapter titles are the video titles without the parts every video shares
 (" - Truyện Audio", "| Sách Nói Hay", the book's name). If a video plays the
 same reading several times over, one copy is kept.
 
 Usage:
-  python src/ytb_playlist_fetcher.py "https://www.youtube.com/playlist?list=..." [--slug x] [--title "..."]
-  python src/ytb_playlist_fetcher.py URL --reverse      # the playlist lists the last part first
-  python src/ytb_playlist_fetcher.py URL --dry-run      # show the chapters, download nothing
+  tellio fetch-youtube-playlist "https://www.youtube.com/playlist?list=..." [--slug x] [--title "..."]
+  tellio fetch-youtube-playlist URL --reverse      # the playlist lists the last part first
+  tellio fetch-youtube-playlist URL --dry-run      # show the chapters, download nothing
 """
 
 import argparse
@@ -104,7 +104,7 @@ def main():
     numbers = list(range(1, len(chapters) + 1))
     clean.run(slug, numbers)
     split.run(slug, numbers)
-    print(f"next: python src/run.py {slug} --chapters 1-{len(chapters)} --video-only   (on the GPU PC)")
+    print(f"next: tellio render {slug} --chapters 1-{len(chapters)} --video-only   (on the GPU PC)")
 
 
 if __name__ == "__main__":

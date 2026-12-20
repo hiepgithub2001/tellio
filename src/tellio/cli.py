@@ -27,6 +27,9 @@ COMMANDS = {
     "publish": "tellio.publishing.pipeline",
     "join-book": "tellio.media.join_book",
     "dub": "tellio.dubbing.pipeline",
+    "dub-script": "tellio.dubbing.srt_to_script",
+    "dub-place": "tellio.dubbing.place",
+    "dub-mix": "tellio.dubbing.mix",
     "wake-gpu": "tellio.infrastructure.wake_gpu",
 }
 

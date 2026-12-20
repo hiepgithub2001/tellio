@@ -2,7 +2,7 @@
 """Convert a PDF with selectable text into a Tellio story.
 
 Install the optional dependency with: python -m pip install pymupdf
-Run: python src/pdf_to_story.py book.pdf --slug my-book
+Run: tellio import-pdf book.pdf --slug my-book
 Each chapter gets raw.txt, clean.txt, and script.json.
 """
 

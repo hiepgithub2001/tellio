@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """whisper_subtitles: transcribe YouTube videos that have no Vietnamese subtitles, on the GPU PC.
 
-Writes stories/<slug>/subtitles/NN-<id>.vi.vtt, the same names ytb_playlist_fetcher.py
+Writes stories/<slug>/subtitles/NN-<id>.vi.vtt, the same names tellio fetch-youtube-playlist
 downloads to, so rerunning the fetcher then builds the story from every video.
 Model: Whisper large-v3 (faster-whisper, batched, voice-activity filter), ~50x real time on
 the RTX 4080, fed in 30-minute pieces. Tested against
@@ -12,7 +12,7 @@ Runs in its own venv on the GPU PC (VieNeu's venv stays untouched):
   ln -s <any ffmpeg> ~/whisper-venv/bin/ffmpeg
 
 Usage (on the GPU PC):
-  ~/whisper-venv/bin/python src/whisper_subtitles.py <slug> <playlist url> [--videos 5,9] [--prompt "Names, ..."]
+  ~/whisper-venv/bin/python -m tellio transcribe <slug> <playlist url> [--videos 5,9] [--prompt "Names, ..."]
   (no --videos: every video of the playlist that has no subtitle file yet)
 """
 

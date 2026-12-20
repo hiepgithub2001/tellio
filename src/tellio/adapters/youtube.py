@@ -104,7 +104,7 @@ def login(interactive=True):
         creds.refresh(Request())
     if not creds or not creds.valid:
         if not interactive:
-            raise RuntimeError("YouTube authentication needs attention. Run src/upload.py --login manually.")
+            raise RuntimeError("YouTube authentication needs attention. Run `tellio upload <slug> --login` by hand.")
         if not CLIENT.exists():
             raise SystemExit(f"Missing {CLIENT}: download the OAuth client JSON (Desktop app) there. See README.")
         flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT), SCOPES, redirect_uri=REDIRECT)

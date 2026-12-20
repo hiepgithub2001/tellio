@@ -6,7 +6,7 @@ block's pause_after (varied by ±jitter, with a fixed seed per chapter so a reru
 gives the same result). Writes each block's start and end time into
 script.json, which the packager uses for subtitles.
 
-Usage:  python src/join.py <slug> [--chapters 1-2]
+Usage:  tellio join <slug> [--chapters 1-2]
 """
 
 import random
@@ -40,7 +40,7 @@ def run(slug, chapters):
         script = load_json(script_path)
         missing = [b["id"] for b in script["blocks"] if not (folder / b.get("wav", "-")).exists()]
         if missing:
-            raise SystemExit(f"[{n:04d}] blocks without audio: {missing[:10]}… run voice.py first")
+            raise SystemExit(f"[{n:04d}] blocks without audio: {missing[:10]}… run tellio voice first")
 
         rng = random.Random(n)
         pieces, t, sr = [], 0.0, None

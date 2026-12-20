@@ -10,9 +10,9 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from mix import duck_filter, speech_spans  # noqa: E402
-from place import Track, speed_for, speed_up  # noqa: E402
-from srt_to_script import clean_cue, make_blocks, parse_srt  # noqa: E402
+from tellio.dubbing.mix import duck_filter, speech_spans  # noqa: E402
+from tellio.dubbing.place import Track, speed_for, speed_up  # noqa: E402
+from tellio.dubbing.srt_to_script import clean_cue, make_blocks, parse_srt  # noqa: E402
 
 CFG = {"duck_db": 14, "duck_attack_s": 0.1, "duck_release_s": 0.2,
        "duck_pad_before_s": 0.0, "duck_pad_after_s": 0.0}

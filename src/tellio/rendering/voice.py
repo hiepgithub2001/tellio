@@ -10,11 +10,11 @@ block is generated only once: rerun after a crash and it continues; change one
 paragraph and only that block is generated again.
 
 Usage:
-  python src/voice.py <slug> [--chapters 1] [--voice "Thanh Bình"]
-  python src/voice.py <slug> --voices-test [--blocks 4]   # same text, every candidate voice
-  python src/voice.py <slug> --voices-test --voices north_male,north_female
-  python src/voice.py <slug> --voices-test --voices "my-voice"   # cloned from voices/my-voice.wav
-  python src/voice.py <slug> --whole --chapters 1         # whole clean.txt in one call (experiment)
+  tellio voice <slug> [--chapters 1] [--voice "Thanh Bình"]
+  tellio voice <slug> --voices-test [--blocks 4]   # same text, every candidate voice
+  tellio voice <slug> --voices-test --voices north_male,north_female
+  tellio voice <slug> --voices-test --voices "my-voice"   # cloned from voices/my-voice.wav
+  tellio voice <slug> --whole --chapters 1         # whole clean.txt in one call (experiment)
 """
 
 import hashlib

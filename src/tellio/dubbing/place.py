@@ -13,9 +13,9 @@ more, it plays at speed_cap and runs a little into the next line's time.
 The silence VieNeu leaves at both ends is cut first (join.trim), or every line
 would look longer than it is.
 
-Returns the ids that need another take; dub.py then voices them and runs this again.
+Returns the ids that need another take; tellio dub then voices them and runs this again.
 
-Usage:  python src/place.py <film>
+Usage:  tellio dub-place <film>
 """
 
 import json

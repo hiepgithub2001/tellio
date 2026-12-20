@@ -6,15 +6,15 @@ The default audiobook narrator is `cdwhy`, loaded from `voices/cdwhy.wav` by
 VieNeu-TTS v3 Turbo. No LLM in the pipeline.
 
 ```
-truyen_full_live_fetcher.py → clean.py → split.py → voice.py → join.py → package.py → upload.py
-               (txt_to_youtube.py runs clean … upload in one command)
-   (other sources: ytb_video_fetcher.py, ytb_playlist_fetcher.py, pdf_to_story.py;
-    whisper_subtitles.py transcribes videos that have no subtitles)
+fetch-truyenfull → clean   →  split      →  voice    →  join      →  package         →  upload
+             (tellio publish runs clean … upload in one command)
+   (other sources: fetch-youtube-video, fetch-youtube-playlist, import-pdf;
+    transcribe makes subtitles for videos that have none)
    raw.txt       clean.txt  script.json  segments/   out/*.wav   out/*.mp4 .srt        YouTube
                                          (wavs are deleted once the mp4 is made)
 ```
 
-Only `voice.py` is heavy: it runs on the GPU PC (RTX 4080 SUPER, about 50-70× real time);
+Only `tellio voice` is heavy: it runs on the GPU PC (RTX 4080 SUPER, about 50-70× real time);
 the NAS CPU manages about 1.2×. Measured: one 9-minute chapter goes from web page to a
 playable YouTube video in about 90 s; voicing 10 min of audio peaks at 2.9 GB of VRAM.
 
@@ -132,12 +132,12 @@ playlist (steps 2 and 4 below) first.
 
 | Kind | Payload (JSON; `?` = optional) | Same as by hand |
 | --- | --- | --- |
-| `fetch_truyenfull` | `url`, `slug`, `all?`, `max?`, `delay?`, `refetch?` | `truyen_full_live_fetcher.py <url> <slug> --all` |
-| `fetch_youtube` | `playlist` or `video` (a link), `slug?`, `title?`, `reverse?` (playlist only) | `ytb_playlist_fetcher.py` / `ytb_video_fetcher.py` |
-| `whisper_subtitles` | `slug`, `url` (the playlist), `videos?` (e.g. `"5,9"`), `model?` | `whisper_until_done.sh <slug> <url>` |
-| `audiobook_render` | `story`, `chapters` (a list) | `run.py <story> --chapters … --video-only` |
-| `youtube_upload` | `story`, `chapters` (a list: one video) | `upload.py <story> --chapters …` |
-| `film_dubbing` | `film` (folder name, or part of it, or the video's path), `audio?`, `srt?` | `src/dub.py "<film>"` |
+| `fetch_truyenfull` | `url`, `slug`, `all?`, `max?`, `delay?`, `refetch?` | `tellio fetch-truyenfull <url> <slug> --all` |
+| `fetch_youtube` | `playlist` or `video` (a link), `slug?`, `title?`, `reverse?` (playlist only) | `tellio fetch-youtube-playlist` / `tellio fetch-youtube-video` |
+| `whisper_subtitles` | `slug`, `url` (the playlist), `videos?` (e.g. `"5,9"`), `model?` | `tellio transcribe <slug> <url>` (on the GPU PC) |
+| `audiobook_render` | `story`, `chapters` (a list) | `tellio render <story> --chapters … --video-only` |
+| `youtube_upload` | `story`, `chapters` (a list: one video) | `tellio upload <story> --chapters …` |
+| `film_dubbing` | `film` (folder name, or part of it, or the video's path), `audio?`, `srt?` | `tellio dub "<film>"` |
 
 `audiobook_render` and `youtube_upload` are normally added by `jobs plan`, which also
 chains them. Options: `--priority N` (higher starts first), `--depends-on 12,13` (start
@@ -177,8 +177,8 @@ upload session links). The old queue `state/tasks.sqlite3` was copied once with
 
 ### Source layout
 
-`src/tellio/` contains the implementation. Existing scripts under `src/` are
-compatibility entry points.
+All code is in `src/tellio/`. Every command is `.venv/bin/tellio <command>` (or
+`PYTHONPATH=src python -m tellio <command>`, as on the GPU PC); `tellio --help` lists them.
 
 | Package | Responsibility |
 | --- | --- |
@@ -200,8 +200,8 @@ install the package with `.venv/bin/pip install -e . --no-deps`.
 ## Use: end to end
 
 Two machines share one copy of the project. The **NAS** (`/mnt/ssd/tellio`) fetches
-and uploads. The **GPU PC** (WSL, reached from the NAS as `lehiep@100.69.57.57` over
-Tailscale) voices and packages; it sees the same folder at `/mnt/nas-ssd/tellio` over
+and uploads. The **GPU PC** (WSL, reached from the NAS over Tailscale with the SSH
+target in `config/gpu.json`) voices and packages; it sees the same folder at `/mnt/nas-ssd/tellio` over
 NFS, so nothing is copied back and forth. Each machine has its own venv:
 `/mnt/ssd/tellio/.venv` on the NAS, `~/tellio/.venv` on the GPU PC.
 Use the IP, not the name `wsl-rtx4080`: the SSH host key is saved under the IP.
@@ -212,7 +212,7 @@ can simply be run again after a crash, a dropped connection or a full quota.
 For long stories, fetch the chapters, prepare the thumbnail and dedicated playlist,
 then add its jobs with `tellio jobs plan`. The NAS dispatcher above renders and uploads them.
 For manual processing, steps 3 and 5 can be run individually or combined through
-`src/txt_to_youtube.py`.
+`tellio publish`.
 
 ### 0. Once: verify the YouTube channel
 
@@ -222,8 +222,8 @@ Verify it by phone at youtube.com/verify. Without this YouTube refuses videos ov
 ### 1. Fetch the story (NAS)
 
 ```bash
-cd /mnt/ssd/tellio/src
-../.venv/bin/python truyen_full_live_fetcher.py https://truyenfull.live/quan-khi/ quan-khi --all
+cd /mnt/ssd/tellio
+.venv/bin/tellio fetch-truyenfull https://truyenfull.live/quan-khi/ quan-khi --all
 ```
 
 Writes `stories/quan-khi/chapters/NNNN/raw.txt`, `book.json` and the site's cover as
@@ -236,8 +236,8 @@ thumbnail, finds the chapters, and makes every `script.json`. A `.vtt`/`.srt` fi
 already have works the same way (then `--title` is needed):
 
 ```bash
-../.venv/bin/python ytb_video_fetcher.py "https://www.youtube.com/watch?v=9dIdjVy4-dw"
-../.venv/bin/python ytb_video_fetcher.py "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
+.venv/bin/tellio fetch-youtube-video "https://www.youtube.com/watch?v=9dIdjVy4-dw"
+.venv/bin/tellio fetch-youtube-video "Tâm Lý Học Về Tiền.vi.vtt" --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
 ```
 
 ### Join a whole book into one video
@@ -245,12 +245,12 @@ already have works the same way (then `--title` is needed):
 For a short book uploaded as a single video (the Books playlist) or watched in Jellyfin:
 
 ```bash
-.venv/bin/python src/join_book.py luoc-su-thoi-gian
+.venv/bin/tellio join-book luoc-su-thoi-gian
 ```
 
 It joins every chapter mp4 without re-encoding and writes `stories/<slug>/<slug>.mp4`, `<slug>.srt`
 (subtitles shifted into place) and `<slug>-chapters.txt` (YouTube chapter markers). Every chapter
-needs its mp4 first. Long stories go up in groups instead (`upload.py --chapters A-B`), which use
+needs its mp4 first. Long stories go up in groups instead (`tellio upload --chapters A-B`), which use
 the same join.
 
 ### Wake the GPU PC (Wake-on-LAN)
@@ -258,7 +258,7 @@ the same join.
 When the GPU PC is off or asleep, the NAS can switch it on (same home network only):
 
 ```bash
-.venv/bin/python src/wake_gpu.py    # sends the magic packet to config/gpu.json "mac", waits for SSH
+.venv/bin/tellio wake-gpu    # sends the magic packet to config/gpu.json "mac", waits for SSH
 ```
 
 Needs, once: BIOS → Advanced → APM Configuration → Power On By PCI-E = Enabled, ErP Ready =
@@ -268,21 +268,21 @@ Fast Startup off; a wired connection.
 ### Transcribe service (videos with no subtitles)
 
 YouTube makes no captions for some videos (often very long ones), and some captions stop
-early. `whisper_subtitles.py` transcribes those videos on the GPU PC, then the playlist
+early. `tellio transcribe` transcribes those videos on the GPU PC, then the playlist
 fetcher builds the story from all of them:
 
 ```bash
 # on the GPU PC (its own venv, so VieNeu's stays untouched)
 cd /mnt/nas-ssd/tellio/src
-./whisper_until_done.sh <slug> "<playlist url>"      # every video with no subtitle file yet
-PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python whisper_subtitles.py <slug> "<playlist url>" --videos 9   # redo one (e.g. captions that stop early)
+PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python -m tellio transcribe <slug> "<playlist url>"               # every video with no subtitle file yet
+PATH=~/whisper-venv/bin:$PATH ~/whisper-venv/bin/python -m tellio transcribe <slug> "<playlist url>" --videos 9    # redo one (e.g. captions that stop early)
 # then on the NAS
-../.venv/bin/python ytb_playlist_fetcher.py "<playlist url>"
+.venv/bin/tellio fetch-youtube-playlist "<playlist url>"
 ```
 
 As jobs, the same three steps are a chain of `fetch_youtube` → `whisper_subtitles` →
 `fetch_youtube` (example in "Add and follow jobs"). The `whisper_subtitles` job halves
-its batch when the GPU runs out of memory, as `whisper_until_done.sh` does.
+its batch and runs again when the GPU runs out of memory (exit 3).
 
 - **Model:** Whisper large-v3 (faster-whisper, batched, with a voice-activity filter). Tried
   against PhoWhisper-large on this narration: closer to YouTube's captions, and punctuated
@@ -294,7 +294,7 @@ its batch when the GPU runs out of memory, as `whisper_until_done.sh` does.
   transcript is written. A rerun reuses a download that is still there.
 - **GPU memory:** audio goes in 30-minute pieces cut at pauses. When Whisper gets stuck
   repeating itself, a batch can spike past the 16 GB, and that breaks CUDA for the whole
-  process, so the script stops (exit 3) and `whisper_until_done.sh` restarts it with half the
+  process, so the script stops (exit 3) and the `whisper_subtitles` job restarts it with half the
   batch (8 → 4 → 2 → 1). Finished videos and the download are kept; the video restarts.
 - **Names:** Whisper mishears some names ("hậu vệ đông" for "Hầu Vệ Đông", "tiểu dai" for
   "Tiểu Giai"). Fix them with a find-and-replace in the `.vtt` files before running the
@@ -304,16 +304,16 @@ its batch when the GPU runs out of memory, as `whisper_until_done.sh` does.
   `python3 -m venv ~/whisper-venv && ~/whisper-venv/bin/pip install faster-whisper yt-dlp nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"`,
   then link any ffmpeg into `~/whisper-venv/bin/ffmpeg`.
 
-Fetchers, by source: `truyen_full_live_fetcher.py` (truyenfull.live), `ytb_video_fetcher.py`
-(one YouTube video or subtitle files), `ytb_playlist_fetcher.py` (a YouTube playlist), and
-`pdf_to_story.py` (a text-based PDF).
+Fetchers, by source: `tellio fetch-truyenfull` (truyenfull.live), `tellio fetch-youtube-video`
+(one YouTube video or subtitle files), `tellio fetch-youtube-playlist` (a YouTube playlist), and
+`tellio import-pdf` (a text-based PDF).
 
 **From a YouTube playlist, one chapter per video** (downloads the Vietnamese subtitles,
 the first video's thumbnail as the cover, then makes every `script.json`):
 
 ```bash
-../.venv/bin/python ytb_playlist_fetcher.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr" --dry-run
-../.venv/bin/python ytb_playlist_fetcher.py "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr"
+.venv/bin/tellio fetch-youtube-playlist "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr" --dry-run
+.venv/bin/tellio fetch-youtube-playlist "https://www.youtube.com/playlist?list=PLJfA7T6T-YRl4LchBLYhALY2b926aCjLr"
 ```
 
 `--dry-run` shows the book, folder and chapter titles first. `--reverse` when the playlist lists
@@ -327,7 +327,7 @@ so they sort in reading order (`00-…vtt`, `01-…vtt`), and pass the folder:
 ```bash
 ../.venv/bin/yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs vi --sub-format vtt \
   -o "00-%(id)s.%(ext)s" "https://www.youtube.com/watch?v=<id>"
-../.venv/bin/python ytb_video_fetcher.py ../stories/deep-work/subtitles --slug deep-work --title "Deep Work"
+.venv/bin/tellio fetch-youtube-video stories/deep-work/subtitles --slug deep-work --title "Deep Work"
 ```
 
 New chapters start where the text says "Bài học N", "Chương N", "Phần N" or "Quy tắc N", in
@@ -342,7 +342,7 @@ and import the book into a new story folder.
 
 ```bash
 .venv/bin/python -m pip install pymupdf
-.venv/bin/python src/pdf_to_story.py book.pdf --slug my-book
+.venv/bin/tellio import-pdf book.pdf --slug my-book
 ```
 
 Each bookmark at the selected level starts a chapter on its own page. Use
@@ -360,7 +360,7 @@ picture" below for automatic cover generation from a source image.
 ### 3. Voice and make the mp4s (GPU PC, started from the NAS)
 
 ```bash
-tmux new -s render "ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python run.py quan-khi --chapters 24-83 --video-only'"
+tmux new -s render "ssh $(jq -r .ssh config/gpu.json) 'cd /mnt/nas-ssd/tellio && PYTHONPATH=src ~/tellio/.venv/bin/python -m tellio render quan-khi --chapters 24-83 --video-only'"
 ```
 
 Runs clean → split → voice → join → package, about 1 min per chapter, and leaves
@@ -369,7 +369,7 @@ drops: `Ctrl-b d` to leave it, `tmux attach -t render` to look again.
 One chapter without tmux:
 
 ```bash
-ssh lehiep@100.69.57.57 'cd /mnt/nas-ssd/tellio/src && ~/tellio/.venv/bin/python run.py quan-khi --chapters 4 --video-only'
+ssh "$(jq -r .ssh config/gpu.json)" 'cd /mnt/nas-ssd/tellio && PYTHONPATH=src ~/tellio/.venv/bin/python -m tellio render quan-khi --chapters 4 --video-only'
 ```
 
 ### 4. Create a dedicated playlist for the story (NAS)
@@ -378,8 +378,8 @@ Books is the fallback for uploads without another channel playlist. To give a
 story its own playlist, run this once for that story.
 
 ```bash
-cd /mnt/ssd/tellio/src
-../.venv/bin/python upload.py quan-khi --create-playlist "Quan Khí"
+cd /mnt/ssd/tellio
+.venv/bin/tellio upload quan-khi --create-playlist "Quan Khí"
 ```
 
 The command finds or creates the playlist and saves `playlist_id` under that story
@@ -389,9 +389,9 @@ is reserved for videos that have no other channel playlist.
 ### 5. Upload the chapters as one video (NAS)
 
 ```bash
-cd /mnt/ssd/tellio/src
-../.venv/bin/python upload.py quan-khi --chapters 4-23 --dry-run   # title, length, chapter markers; sends nothing
-../.venv/bin/python upload.py quan-khi --chapters 4-23             # one video
+cd /mnt/ssd/tellio
+.venv/bin/tellio upload quan-khi --chapters 4-23 --dry-run   # title, length, chapter markers; sends nothing
+.venv/bin/tellio upload quan-khi --chapters 4-23             # one video
 ```
 
 For unattended publishing, use the NAS dispatcher described above. The upload command
@@ -411,19 +411,19 @@ PYTHONPATH=src .venv/bin/python -m tellio jobs list --story quan-khi
 ### Other commands
 
 ```bash
-cd /mnt/ssd/tellio/src
+cd /mnt/ssd/tellio
 # compare narrators: the same text in every candidate voice → voice_test/
-../.venv/bin/python voice.py quan-khi --chapters 1 --voices-test --blocks 4
+.venv/bin/tellio voice quan-khi --chapters 1 --voices-test --blocks 4
 #   then set "voice" in config/voice.json (default: cdwhy)
 
 # one step alone, or a range of steps
-../.venv/bin/python run.py quan-khi --chapters 4 --from voice --to join   # stops before package, so the wavs stay
+.venv/bin/tellio render quan-khi --chapters 4 --from voice --to join   # stops before package, so the wavs stay
 
 # sign in to YouTube again (the token expires every 7 days while the Google app is in Testing)
-../.venv/bin/python upload.py quan-khi --login
+.venv/bin/tellio upload quan-khi --login
 ```
 
-`run.py` takes `--from` / `--to` (clean, split, voice, join, package), `--voice NAME`,
+`tellio render` takes `--from` / `--to` (clean, split, voice, join, package), `--voice NAME`,
 `--video` (mp3 and mp4) or `--video-only` (mp4 only), and `--keep-wav`.
 A block whose text, voice and settings did not change is never generated again
 while its wav still exists.
@@ -431,8 +431,8 @@ while its wav still exists.
 ## Disk space
 
 The wav files are large (about 140 MB a chapter) and only feed the packager, so
-`package.py` deletes `segments/` and `out/chuong-NNNN.wav` once the mp3/mp4 is made.
-A packaged chapter keeps only its mp4 (or mp3) and srt, about 10 MB. `run.py` voices,
+`tellio package` deletes `segments/` and `out/chuong-NNNN.wav` once the mp3/mp4 is made.
+A packaged chapter keeps only its mp4 (or mp3) and srt, about 10 MB. `tellio render` voices,
 joins and packages one chapter at a time, so wavs never pile up. Pass `--keep-wav`
 to keep them, for example to listen to single blocks. Re-voicing a chapter after its
 wavs are gone generates every block again (about a minute on the GPU).
@@ -448,13 +448,13 @@ as it is, save it as `cover.jpg` yourself (16:9, 1280x720 is best).
 
 Custom YouTube thumbnails need a phone-verified channel (youtube.com/verify). Until
 then the upload skips the thumbnail; YouTube picks a frame of the video, which shows
-the same picture. A rerun of `upload.py` sets the thumbnail once the channel is verified.
+the same picture. A rerun of `tellio upload` sets the thumbnail once the channel is verified.
 
 ## Upload to YouTube
 
-`upload.py` sends `out/chuong-NNNN.mp4` with its subtitles (`.srt`), the cover as
+`tellio upload` sends `out/chuong-NNNN.mp4` with its subtitles (`.srt`), the cover as
 thumbnail, and the title and description from `config/youtube.json`. It is a separate
-command on purpose: `run.py` never publishes anything.
+command on purpose: `tellio render` never publishes anything.
 
 One-time setup (about 10 minutes):
 1. In [Google Cloud Console](https://console.cloud.google.com/) create a project and
@@ -462,14 +462,14 @@ One-time setup (about 10 minutes):
 2. **OAuth consent screen**: type External, add your own Google account as a test user.
 3. **Credentials → Create credentials → OAuth client ID → Desktop app**. Download the
    JSON to `secrets/youtube_client.json` (`secrets/` is gitignored).
-4. `../.venv/bin/python upload.py quan-khi --login`: open the link it prints, allow
+4. `.venv/bin/tellio upload quan-khi --login`: open the link it prints, allow
    access, then paste back the localhost address the browser ends on (works over SSH).
 
 ```bash
-../.venv/bin/python upload.py quan-khi --create-playlist "Quan Khí"  # once; saves playlist_id
-../.venv/bin/python upload.py quan-khi --chapters 1-2 --dry-run   # check titles, send nothing
-../.venv/bin/python upload.py quan-khi --chapters 1-2             # public by default (config/youtube.json)
-../.venv/bin/python upload.py quan-khi --chapters 1-2 --privacy private   # override for one run
+.venv/bin/tellio upload quan-khi --create-playlist "Quan Khí"  # once; saves playlist_id
+.venv/bin/tellio upload quan-khi --chapters 1-2 --dry-run   # check titles, send nothing
+.venv/bin/tellio upload quan-khi --chapters 1-2             # public by default (config/youtube.json)
+.venv/bin/tellio upload quan-khi --chapters 1-2 --privacy private   # override for one run
 ```
 
 - Each video id is saved in `book.json` (`youtube_id`, status `uploaded`), so a rerun
@@ -497,7 +497,7 @@ planning and migration). GitHub Actions (`.github/workflows/ci.yml`) runs them a
 ```
 stories/<slug>/
   source.txt, book.json          from the fetcher; book.json has a status per chapter
-  source.vtt                     the subtitles, when ytb_video_fetcher.py made the story
+  source.vtt                     the subtitles, when fetch-youtube-video made the story
   cover-source.jpg               the story's picture (yours, or the site's cover the fetcher saved)
   cover.jpg                      finished original or generated 1280x720 story cover, used in
                                  every mp4 and as every video's YouTube thumbnail
@@ -510,16 +510,15 @@ stories/<slug>/
     segments/NNNN-<hash>.wav     one file per block (deleted after packaging)
     out/chuong-NNNN.wav          the joined chapter (deleted after packaging)
     out/chuong-NNNN.mp3 .srt .mp4
-voice_test/<voice>.wav           from voice.py --voices-test (one folder for every story), text.txt = what they read
+voice_test/<voice>.wav           from tellio voice --voices-test (one folder for every story), text.txt = what they read
 config/
   youtube.json                   video metadata and dedicated playlist IDs by story slug
   jobs.json                      dispatcher probes; per kind: enabled, max_concurrent, retry_after_min, peak
-  gpu.json                       where txt_to_youtube.py renders: ssh user@host, folder, python
+  gpu.json                       where tellio publish/render send work: ssh user@host, folder, python
   voice.json                     narrator voice, candidates, temperature, batch size
   pauses.json                    silence after each kind of block (seconds), jitter
   abbreviations.json             words to rewrite before speaking
-src/                             compatibility commands
-src/tellio/                      pipeline, services and CLI
+src/tellio/                      all code: pipeline, kernel, kinds, adapters and the CLI
 state/jobs.sqlite3               the NAS job database (gitignored)
 state/jobs/<id>.lock             held by each running job's executor
 state/tasks.sqlite3              the old task queue, kept as a backup
@@ -550,8 +549,8 @@ the `basic` voice. The film's own files are never changed: the track is a separa
 `<film>.vie.mka` next to the video, which Jellyfin lists as an extra audio track.
 
 ```bash
-.venv/bin/python src/dub.py "Infernal Affairs" --scene 10:00-13:00   # test: films/<film>/out/scene.mp4
-.venv/bin/python src/dub.py "Infernal Affairs"                       # whole film → Jellyfin
+.venv/bin/tellio dub "Infernal Affairs" --scene 10:00-13:00   # test: films/<film>/out/scene.mp4
+.venv/bin/tellio dub "Infernal Affairs"                       # whole film → Jellyfin
 # or as a job: the dispatcher starts it when the GPU PC has room, and retries it if it fails
 PYTHONPATH=src .venv/bin/python -m tellio jobs add film_dubbing --payload '{"film": "Infernal Affairs"}'
 ```

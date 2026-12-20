@@ -11,7 +11,7 @@ Numbers, money, dates, times and common abbreviations (UBND, TP.HCM) are NOT
 converted here: VieNeu's own normalizer already reads them correctly. Add a word
 to abbreviations.json only when you hear VieNeu read it wrongly.
 
-Usage:  python src/clean.py <slug> [--chapters 1-2]
+Usage:  tellio clean <slug> [--chapters 1-2]
 """
 
 import re

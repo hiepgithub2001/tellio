@@ -10,7 +10,7 @@
 
 ffmpeg comes bundled with the imageio-ffmpeg package, on Linux and Windows.
 
-Usage:  python src/package.py <slug> [--chapters 1-2] [--video | --video-only]
+Usage:  tellio package <slug> [--chapters 1-2] [--video | --video-only]
         --video-only: mp4 and srt, no mp3 (audio evened the same way)
 """
 
@@ -105,7 +105,7 @@ def run(slug, chapters, video=False, video_only=False, keep_wav=False):
         folder = chapter_dir(slug, n)
         script = load_json(folder / "script.json")
         if "start" not in script["blocks"][-1]:
-            raise SystemExit(f"[{n:04d}] no timings: run join.py first")
+            raise SystemExit(f"[{n:04d}] no timings: run tellio join first")
         out = folder / "out"
         wav, mp3 = out / f"chuong-{n:04d}.wav", out / f"chuong-{n:04d}.mp3"
 

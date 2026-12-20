@@ -2,7 +2,7 @@
 """ytb_video_fetcher: a YouTube video of a book reading (or its subtitle files) -> a Tellio story.
 
 Downloads the video's Vietnamese subtitles and thumbnail (cover) into stories/<slug>/,
-then writes book.json and chapters/NNNN/raw.txt, clean.txt and script.json, ready for run.py.
+then writes book.json and chapters/NNNN/raw.txt, clean.txt and script.json, ready for tellio render.
 Local .vtt/.srt files (or a folder of them, read in name order as one book) work too.
 
 Chapters start at headings such as "Bài học 3" / "Chương 3" / "Phần 3" (digits or
@@ -13,9 +13,9 @@ speech recognition garbled) is cut too, and its extra parts are titled "Phần N
 Paragraphs are ~--para words.
 
 Usage:
-  python src/ytb_video_fetcher.py "https://www.youtube.com/watch?v=9dIdjVy4-dw" [--slug x] [--title "..."]
-  python src/ytb_video_fetcher.py book.vi.vtt --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
-  python src/ytb_video_fetcher.py stories/deep-work/subtitles --slug deep-work --title "Deep Work"
+  tellio fetch-youtube-video "https://www.youtube.com/watch?v=9dIdjVy4-dw" [--slug x] [--title "..."]
+  tellio fetch-youtube-video book.vi.vtt --slug tam-ly-hoc-ve-tien --title "Tâm Lý Học Về Tiền"
+  tellio fetch-youtube-video stories/deep-work/subtitles --slug deep-work --title "Deep Work"
 """
 
 import argparse
@@ -179,7 +179,7 @@ def download_subtitles(video_id, folder, n):
 
 def save_cover(video_id, folder):
     """The first video's thumbnail. Full-size (1280x720) is used as it is; a smaller one
-    becomes cover-source.jpg, which package.py frames into a 1280x720 cover."""
+    becomes cover-source.jpg, which tellio package frames into a 1280x720 cover."""
     if (folder / "cover.jpg").exists() or (folder / "cover-source.jpg").exists():
         return
     for name, target in (("maxresdefault", "cover.jpg"), ("hqdefault", "cover-source.jpg")):
@@ -243,7 +243,7 @@ def main():
     numbers = list(range(1, len(chapters) + 1))
     clean.run(args.slug, numbers)
     split.run(args.slug, numbers)
-    print(f"next: python src/run.py {args.slug} --chapters 1-{len(chapters)} --video-only   (on the GPU PC)")
+    print(f"next: tellio render {args.slug} --chapters 1-{len(chapters)} --video-only   (on the GPU PC)")
 
 
 def write_story(slug, title, chapters, source, para=45):
