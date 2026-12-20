@@ -463,7 +463,7 @@ class ImportRuleTests(unittest.TestCase):
 
     def test_only_these_packages(self):
         folders = sorted(p.name for p in (SRC / "tellio").iterdir() if p.is_dir() and p.name != "__pycache__")
-        self.assertEqual(folders, ["adapters", "kernel", "kinds", "shared"])
+        self.assertEqual(folders, ["adapters", "film", "kernel", "kinds", "shared"])
 
 
 if __name__ == "__main__":

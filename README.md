@@ -609,3 +609,95 @@ It plays at normal speed when it fits; otherwise it is sped up just enough (pitc
 A line that would need over 1.5× is voiced once more and the shorter take is kept.
 `films/<film>/report.json` counts the lines per speed. Settings: `config/dub.json`.
 Tests: `.venv/bin/python tests/test_dub.py`.
+
+## Original AI film production
+
+The original-film pipeline uses the same dispatcher, `state/jobs.sqlite3`, job states,
+resource probes and retry command as the audiobook and dubbing features. The
+[approved creative workflow](docs/quan-khi-ai-film/index.html) and
+[technical design](docs/quan-khi-ai-film/technical.html) describe the Chapter 1 pilot.
+
+### GPU setup (WSL)
+
+The `workflows/film/models.json` manifest pins ComfyUI, model revisions and model checksums.
+The installer downloads the FLUX.2 Klein 4B FP8 and Wan 2.2 TI2V 5B checkpoints into
+`~/ai-film/ComfyUI/models/` and uses a separate CUDA Python environment. Allow at
+least 70 GiB of actual backing-disk space for installation and scratch. On the GPU PC's WSL:
+
+```bash
+bash /mnt/nas-ssd/tellio/workflows/film/install.sh
+cd ~/ai-film/ComfyUI
+.venv/bin/python main.py --listen 127.0.0.1 --port 8188 --lowvram
+```
+
+Production runs the loopback ComfyUI process as a user systemd service using
+`workflows/film/tellio-comfyui.service` (copy into `~/.config/systemd/user/`, then
+`systemctl --user daemon-reload` and `systemctl --user enable --now tellio-comfyui.service`). The NAS accesses
+it over an SSH tunnel that holds the existing exclusive GPU render lock. `config/film.json`
+controls dimensions, frame rate, model API port, default narrator and retention.
+`config/jobs.json` sets provisional peak memory requirements and concurrency for each kind.
+The existing 10-minute dispatch schedule applies. The engineering smoke test on the
+RTX 4080 SUPER on 20 December 2026 produced a 1280×704 reference in 35 s, a
+reference-conditioned 1280×704 keyframe in 31 s, and a 640×352, 25-frame video in 55 s.
+The video test sampled 15,637 MiB total GPU memory use and 2.04 GiB minimum available
+WSL RAM. These are low-duration smoke results; the three approved production shots
+will establish 1280×704, six-second peak memory and render times. Dedicated film runs can disable the
+other GPU job kinds in `config/jobs.json` after active jobs finish.
+
+### Plan and review on the NAS
+
+```bash
+.venv/bin/pip install -r requirements.txt
+.venv/bin/tellio film plan quan-khi 0001 ai-films/quan-khi/episodes/0001/codex-draft.json
+.venv/bin/tellio film status quan-khi 0001
+.venv/bin/tellio film sync quan-khi 0001
+```
+
+The draft is a Codex-authored JSON document (`title`, `style`, `summary`, `assets`, `scenes`).
+Each scene has an ID, title and shot list. Shots include `id`, `seconds`, `still`, `motion`,
+`assets`, `dialogue`, `voice` and `pilot`. Exactly three representative shots have `pilot: true`.
+Visual prompts and the review interface use English; dialogue, narration and subtitles use Vietnamese.
+The planning job freezes the source text hash and shot specifications. Before screenplay
+approval, submit a changed draft with `--revision v002` to preserve the previous plan. All seven film kinds
+register with the existing kernel.
+
+| Job | Output and gate |
+| --- | --- |
+| `film_plan` | Versioned episode screenplay, series settings and shot specifications |
+| `film_reference` | FLUX reference images, after screenplay approval |
+| `film_voice` | Vietnamese VieNeu-TTS audio, after reference approval |
+| `film_keyframe` | Reference-conditioned FLUX storyboard stills, with measured voice timing |
+| `film_clip` | Wan generated take, after approval of its exact still |
+| `film_check` | FFmpeg validation, H.264 review proxy, poster and Vietnamese captions |
+| `film_merge` | Immutable selection of approved takes, 1080p export and Vietnamese subtitle files |
+
+Approve the screenplay, review cast/location references, and batch-approve the valid stills
+in each scene. Three approved representative video takes unlock the remaining videos. Review
+individual generated takes before the merge. An approved final export is recorded separately.
+Storyboard revisions create new specification versions. Retakes preserve earlier candidates
+and use a new take ID. If a local clip needs an alternative provider, import the manually
+obtained video into the current approved waiting/failed take, then the normal check and
+human review process continues:
+
+```bash
+.venv/bin/tellio film import-take quan-khi 0001 001 003 /path/to/clip.mp4 --provider Seedance
+```
+
+For the private NAS dashboard, set `TELLIO_FILM_OWNER` to the owner's Tailscale login in a
+private service environment (`~/.config/tellio/film-review.env`), run `tellio film serve`
+(or install `workflows/film/tellio-film-review.service` as a user systemd service), and expose its loopback port with
+Tailscale Serve. The NAS service runs on port 8100 and validates the Tailscale identity header
+on every request. The browser can play and seek generated media over HTTP range responses.
+State-changing requests require the review request header. The review app is responsive
+for use on a phone or computer. See [Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers).
+
+The model workflows derive from the [FLUX.2 Klein guide](https://docs.comfy.org/tutorials/flux/flux-2-klein)
+and [Wan 2.2 guide](https://docs.comfy.org/tutorials/video/wan/wan2_2). Automatic lip synchronization
+and additional cinematic sound design are future pilot refinements.
+
+The generated files and private plans are under `ai-films/<story>/`; this directory is gitignored.
+The series, plan, specs, keyframes, voice, takes, reviews and exports retain their versioned IDs.
+The daily `tellio film maintain` command verifies and archives approved exports/provenance to
+`/mnt/hdd/tellio-ai-films/`. It removes unreferenced rejected media after 14 days from final
+approval and retains the approved media and metadata. `tellio film cleanup STORY EPISODE`
+can also run the retention policy explicitly. No cloud generation or paid API is invoked automatically.

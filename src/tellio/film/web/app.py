@@ -1,0 +1,174 @@
+"""FastAPI review API. Bind to loopback behind Tailscale Serve."""
+
+import os
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from tellio.adapters.config import ROOT
+from tellio.film import review
+from tellio.film.project import Project, object_hash, read
+from tellio.kernel.paths import DATABASE
+from tellio.kernel.store import JobStore
+
+
+class Decision(BaseModel):
+    expected_revision: int = Field(ge=0)
+    verdict: str = "approve"
+    feedback: str = Field(default="", max_length=2000)
+    scene: str | None = None
+    shot: str | None = None
+    asset: str | None = None
+    version: str | None = None
+    seconds: float | None = Field(default=None, ge=1, le=10)
+    dialogue: str | None = None
+    motion: str | None = None
+
+
+class AssetBatch(BaseModel):
+    expected_revision: int = Field(ge=0)
+    assets: list[str]
+
+
+class StillDecision(Decision):
+    shot: str
+
+
+class Batch(BaseModel):
+    reviews: list[StillDecision]
+
+
+def create_app(root=None, database=None, owner=None):
+    root = Path(root or ROOT / "ai-films")
+    database = Path(database or DATABASE)
+    owner = owner or os.environ.get("TELLIO_FILM_OWNER")
+    app = FastAPI(title="Tellio Film Review", docs_url=None, redoc_url=None, openapi_url=None)
+
+    def authenticate(request: Request):
+        if not owner or request.headers.get("Tailscale-User-Login") != owner:
+            raise HTTPException(403, "Only the configured Tailscale owner can review films")
+        if request.method == "POST" and request.headers.get("X-Tellio-Review") != "1":
+            raise HTTPException(403, "Missing review request header")
+
+    auth = [Depends(authenticate)]
+
+    def project(story, episode):
+        try:
+            result = Project(story, episode, root)
+            if not (result.folder / "episode.json").is_file():
+                raise FileNotFoundError()
+            return result
+        except (ValueError, FileNotFoundError):
+            raise HTTPException(404, "Episode not found") from None
+
+    def execute(operation, *args):
+        try:
+            with JobStore(database) as store:
+                operation(args[0], store, *args[1:])
+        except (ValueError, KeyError, StopIteration, FileNotFoundError) as error:
+            raise HTTPException(409, str(error)) from None
+        return {"ok": True}
+
+    @app.get("/", dependencies=auth)
+    def home():
+        return FileResponse(Path(__file__).with_name("index.html"), media_type="text/html")
+
+    @app.get("/api/episodes", dependencies=auth)
+    def episodes():
+        return [{"story": path.parents[2].name, "episode": path.parent.name} for path in sorted(root.glob("*/episodes/*/episode.json"))]
+
+    @app.get("/api/episodes/{story}/{episode}", dependencies=auth)
+    def overview(story: str, episode: str):
+        p = project(story, episode)
+        with JobStore(database) as store, p.lock():
+            state = p.state()
+            plan = p.plan()
+            shots = {f"{scene}/{shot['id']}": p.selection(scene, shot["id"]) for scene, shot in p.shots()}
+            for scene in plan["scenes"]:
+                scene["shots"] = [p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"])
+                                  for shot in scene["shots"]]
+            jobs = []
+            for job in store.all().values():
+                if not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
+                    continue
+                item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
+                        "error": job.last_error, "blocked": job.blocked_reason}
+                if job.status == "done" and job.checkpoint.get("manifest"):
+                    manifest = read(p.path(job.checkpoint["manifest"]))
+                    item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
+                                     for m in [manifest["artifact"], *manifest.get("extras", [])]]
+                    item["duration"] = manifest.get("duration")
+                    item["warnings"] = manifest.get("warnings", [])
+                jobs.append(item)
+            return {"plan": plan, "state": state, "shots": shots, "jobs": jobs}
+
+    @app.get("/api/episodes/{story}/{episode}/artifacts/{artifact_id}", dependencies=auth)
+    def artifact(story: str, episode: str, artifact_id: str):
+        p = project(story, episode)
+        with JobStore(database) as store:
+            item = review.artifact_paths(p, store).get(artifact_id)
+            if not item:
+                raise HTTPException(404, "Artifact not found")
+            path = p.path(item["path"])
+            if not path.is_file():
+                raise HTTPException(404, "Artifact was removed")
+            return FileResponse(path, headers={"Cache-Control": "private, no-store"})
+
+    @app.post("/api/episodes/{story}/{episode}/plan", dependencies=auth)
+    def approve_plan(story: str, episode: str, action: Decision):
+        return execute(review.approve_plan, project(story, episode), action.expected_revision)
+
+    @app.post("/api/episodes/{story}/{episode}/assets", dependencies=auth)
+    def asset_review(story: str, episode: str, action: Decision):
+        return execute(review.review_asset, project(story, episode), action.asset, action.expected_revision,
+                       action.verdict, action.feedback)
+
+    @app.post("/api/episodes/{story}/{episode}/assets/approve", dependencies=auth)
+    def asset_batch(story: str, episode: str, action: AssetBatch):
+        return execute(review.approve_assets, project(story, episode), action.expected_revision, action.assets)
+
+    @app.post("/api/episodes/{story}/{episode}/scenes/{scene}/approve-stills", dependencies=auth)
+    def stills(story: str, episode: str, scene: str, batch: Batch):
+        return execute(review.review_stills, project(story, episode), scene, [item.model_dump() for item in batch.reviews])
+
+    @app.post("/api/episodes/{story}/{episode}/takes", dependencies=auth)
+    def take(story: str, episode: str, action: Decision):
+        return execute(review.review_take, project(story, episode), action.scene, action.shot, action.expected_revision,
+                       action.verdict, action.feedback)
+
+    @app.post("/api/episodes/{story}/{episode}/revise", dependencies=auth)
+    def revise(story: str, episode: str, action: Decision):
+        changes = {field: getattr(action, field) for field in ("seconds", "dialogue", "motion") if getattr(action, field) is not None}
+        return execute(review.revise_still, project(story, episode), action.scene, action.shot, action.expected_revision,
+                       action.feedback, changes)
+
+    @app.post("/api/episodes/{story}/{episode}/export", dependencies=auth)
+    def export(story: str, episode: str, action: Decision):
+        return execute(review.approve_export, project(story, episode), action.expected_revision, action.version)
+
+    @app.post("/api/episodes/{story}/{episode}/jobs/{job_id}/retry", dependencies=auth)
+    def retry(story: str, episode: str, job_id: int):
+        p = project(story, episode)
+        with JobStore(database) as store:
+            job = store.get(job_id)
+            if not job or not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
+                raise HTTPException(404, "Job not found")
+            try:
+                store.retry(job_id)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+        return {"ok": True}
+
+    @app.post("/api/episodes/{story}/{episode}/sync", dependencies=auth)
+    def reconcile(story: str, episode: str):
+        p = project(story, episode)
+        with JobStore(database) as store, p.lock():
+            review.sync(p, store)
+        return {"ok": True}
+
+    return app
+
+
+app = create_app()

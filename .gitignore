@@ -34,3 +34,6 @@ vpn/
 # test coverage data (tests/run.py --coverage)
 .coverage
 .coverage.*
+
+# Generated original films (media, review state and local creative plans)
+ai-films/

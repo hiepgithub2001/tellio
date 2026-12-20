@@ -1,0 +1,358 @@
+"""Human approvals and deterministic scheduling through the existing JobStore."""
+
+import time
+from pathlib import Path
+
+from tellio.adapters.config import load_config
+from tellio.film.project import immutable, next_id, object_hash, read, save
+
+
+def key(kind, payload):
+    parts = [payload[name] for name in ("story", "episode", "scene", "shot", "asset", "version", "keyframe", "take") if name in payload]
+    return ":".join([kind, *parts])
+
+
+def enqueue(store, kind, payload, depends=()):
+    job_id, _ = store.add(kind, payload, depends_on=depends, key=key(kind, payload))
+    if store.get(job_id).payload != payload:
+        raise ValueError(f"Job input changed for {key(kind, payload)}")
+    return job_id
+
+
+def base(project):
+    return {"story": project.story, "episode": project.episode}
+
+
+def shot_payload(project, scene, shot, sel):
+    return {**base(project), "scene": scene, "shot": shot, "version": sel["version"]}
+
+
+def asset_payload(project, asset, selected):
+    return {**base(project), "asset": asset["id"], "version": selected["version"], "feedback": selected["feedback"]}
+
+
+def candidate(project, scene, shot, sel):
+    return {**shot_payload(project, scene, shot, sel), "keyframe": sel["keyframe"]}
+
+
+def take_payload(project, scene, shot, sel):
+    return {**candidate(project, scene, shot, sel), "take": sel["take"]}
+
+
+def completed(store, kind, payload):
+    wanted = key(kind, payload)
+    return next((j for j in store.all().values() if j.key == wanted and j.status == "done"), None)
+
+
+def result(store, kind, payload, project):
+    job = completed(store, kind, payload)
+    if not job or "manifest" not in job.checkpoint:
+        raise ValueError(f"{kind} has not finished")
+    manifest = read(project.path(job.checkpoint["manifest"]))
+    project.verify(manifest["artifact"])
+    return manifest, job.id
+
+
+def replay(state, expected, verdict, feedback):
+    for record in state["reviews"]:
+        if record["expected_revision"] == expected:
+            if (record["verdict"], record["feedback"]) == (verdict, feedback):
+                return True
+            raise ValueError("Review revision already used")
+    if state["revision"] != expected:
+        raise ValueError("Stale review. Refresh the page before approving.")
+    return False
+
+
+def materialize_reviews(path, state):
+    for event in state["reviews"]:
+        immutable(path.parent / "reviews" / f"{event['expected_revision'] + 1:04d}.json", event)
+
+
+def record(path, state, verdict, feedback, target=None):
+    event = {"expected_revision": state["revision"], "verdict": verdict, "feedback": feedback, "at": time.time(),
+             "target": target or {"version": state["version"]}}
+    state["revision"] += 1
+    state["reviews"].append(event)
+    save(path, state)
+    materialize_reviews(path, state)
+    return event
+
+
+def sync(project, store):
+    """Run with the episode lock. Replaying a saved review repairs interrupted submissions."""
+    state = project.state()
+    materialize_reviews(project.folder / "episode.json", state)
+    if not state["approved"]:
+        return
+    plan = project.plan()
+    assets = state["assets"]
+    asset_jobs = {}
+    for asset in plan["assets"]:
+        selected = assets[asset["id"]]
+        payload = asset_payload(project, asset, selected)
+        asset_jobs[asset["id"]] = enqueue(store, "film_reference", payload)
+    if not all(a["approved"] for a in assets.values()):
+        return
+    pilot_done = all(project.selection(scene, shot["id"])["take_approved"] for scene, shot in project.shots() if shot.get("pilot"))
+    selected = []
+    for scene, shot in project.shots():
+        sid = shot["id"]
+        sel = project.selection(scene, sid)
+        materialize_reviews(project.selection_path(scene, sid), sel)
+        payload = shot_payload(project, scene, sid, sel)
+        spec = project.spec(scene, sid, sel["version"])
+        voice = enqueue(store, "film_voice", payload)
+        refs = [assets[aid]["approved"] for aid in spec["assets"]]
+        frame = {**candidate(project, scene, sid, sel), "references": refs, "feedback": sel.get("still_feedback", "")}
+        still = enqueue(store, "film_keyframe", frame, [voice, *[asset_jobs[aid] for aid in spec["assets"]]])
+        if sel["still_approved"] and (pilot_done or shot.get("pilot")):
+            take = {**take_payload(project, scene, sid, sel), "approval": sel["still_approved"], "feedback": sel["feedback"]}
+            clip = enqueue(store, "film_clip", take, [still, voice])
+            check = enqueue(store, "film_check", take, [clip])
+            if sel["take_approved"]:
+                manifest = read(project.path(store.get(check).checkpoint["manifest"]))
+                selected.append({"scene": scene, "shot": sid, "take": sel["take_approved"], "check_job": check,
+                                 "seconds": spec["seconds"], "voice_seconds": manifest.get("voice_duration", spec["seconds"]),
+                                 "dialogue": spec.get("dialogue", "")})
+    if len(selected) != sum(1 for _ in project.shots()):
+        return
+    freeze_export(project, store, state, selected)
+
+
+def freeze_export(project, store, state, selected):
+    fingerprint = object_hash(selected)
+    current = state.get("export")
+    if current and current["input_hash"] == fingerprint:
+        rev = current["version"]
+    else:
+        rev = next_id(current["version"]) if current else "v001"
+        state["export"] = {"version": rev, "input_hash": fingerprint, "approved": False}
+        save(project.folder / "episode.json", state)
+    manifest = {"shots": selected, "input_hash": fingerprint}
+    immutable(project.export_dir(rev) / "selection.json", manifest)
+    enqueue(store, "film_merge", {**base(project), "version": rev, "input_hash": fingerprint}, [s["check_job"] for s in selected])
+
+
+def approve_plan(project, store, expected):
+    with project.lock():
+        state = project.state()
+        if not replay(state, expected, "approve-plan", ""):
+            if state["approved"]:
+                raise ValueError("Plan already approved")
+            pending = project.folder / "pending_plan.json"
+            if pending.exists() and read(pending)["version"] != state["version"]:
+                raise ValueError("A new screenplay revision is being prepared. Refresh after planning finishes.")
+            if not completed(store, "film_plan", {**base(project), "version": state["version"]}):
+                raise ValueError("Planning job has not finished")
+            state["approved"] = True
+            record(project.folder / "episode.json", state, "approve-plan", "")
+        sync(project, store)
+
+
+def review_asset(project, store, asset_id, expected, verdict, feedback=""):
+    with project.lock():
+        state = project.state()
+        asset = next(a for a in project.plan()["assets"] if a["id"] == asset_id)
+        action = f"asset:{asset_id}:{verdict}"
+        if not replay(state, expected, action, feedback):
+            selected = state["assets"][asset_id]
+            if selected["approved"]:
+                raise ValueError("Asset already approved for this episode")
+            item, _ = result(store, "film_reference", asset_payload(project, asset, selected), project)
+            if verdict == "approve":
+                selected["approved"] = item["artifact"]
+                with project.series_lock():
+                    save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
+                         {"asset_hash": object_hash(asset), "selection": selected})
+            elif verdict == "reject" and feedback.strip():
+                with project.series_lock():
+                    selected.update(version=project.reserve_asset(asset), feedback=feedback)
+            else:
+                raise ValueError("Choose approve or reject with feedback")
+            record(project.folder / "episode.json", state, action, feedback, {"asset": asset_id, "artifact": item["artifact"]})
+        sync(project, store)
+
+
+def approve_assets(project, store, expected, asset_ids):
+    asset_ids = sorted(set(asset_ids))
+    if not asset_ids:
+        raise ValueError("Select references for approval")
+    action = "approve-assets:" + ",".join(asset_ids)
+    with project.lock(), project.series_lock():
+        state = project.state()
+        if not replay(state, expected, action, ""):
+            assets = {a["id"]: a for a in project.plan()["assets"]}
+            targets = []
+            for asset_id in asset_ids:
+                asset = assets[asset_id]
+                selected = state["assets"][asset_id]
+                if selected["approved"]:
+                    raise ValueError("Reference already approved")
+                manifest, _ = result(store, "film_reference", asset_payload(project, asset, selected), project)
+                for extra in manifest.get("extras", []):
+                    project.verify(extra)
+                targets.append((asset, selected, manifest["artifact"]))
+            for asset, selected, artifact in targets:
+                selected["approved"] = artifact
+                save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
+                     {"asset_hash": object_hash(asset), "selection": selected})
+            record(project.folder / "episode.json", state, action, "", {"assets": asset_ids})
+        sync(project, store)
+
+
+def prepare_still(project, store, scene, shot, expected, verdict, feedback):
+    sel = project.selection(scene, shot)
+    action = f"still:{verdict}"
+    if replay(sel, expected, action, feedback):
+        return None
+    if sel["still_approved"]:
+        raise ValueError("Use storyboard revision to change an approved shot")
+    payload = candidate(project, scene, shot, sel)
+    item, _ = result(store, "film_keyframe", payload, project)
+    if verdict == "approve":
+        audio, _ = result(store, "film_voice", shot_payload(project, scene, shot, sel), project)
+        if audio["duration"] > project.spec(scene, shot, sel["version"])["seconds"] + 0.1:
+            raise ValueError("Voice exceeds shot duration. Revise timing or dialogue before approving the storyboard.")
+        sel["still_approved"] = {"artifact": item["artifact"], "input_hash": item["input_hash"], "revision": expected + 1}
+    elif verdict == "reject" and feedback.strip():
+        sel.update(keyframe=next_id(sel["keyframe"]), still_feedback=feedback)
+    else:
+        raise ValueError("Choose approve or reject with feedback")
+    return sel, {**payload, "artifact": item["artifact"]}
+
+
+def review_stills(project, store, scene, reviews):
+    with project.lock():
+        pending = []
+        for item in reviews:
+            shot, expected, verdict, feedback = item["shot"], item["expected_revision"], item["verdict"], item.get("feedback", "")
+            prepared = prepare_still(project, store, scene, shot, expected, verdict, feedback)
+            if prepared is not None:
+                sel, target = prepared
+                pending.append((shot, sel, verdict, feedback, target))
+        if len({p[0] for p in pending}) != len(pending):
+            raise ValueError("Duplicate shot in scene approval")
+        for shot, sel, verdict, feedback, target in pending:
+            record(project.selection_path(scene, shot), sel, f"still:{verdict}", feedback, target)
+        sync(project, store)
+
+
+def review_take(project, store, scene, shot, expected, verdict, feedback=""):
+    with project.lock():
+        sel = project.selection(scene, shot)
+        action = f"take:{verdict}"
+        if not replay(sel, expected, action, feedback):
+            if sel["take_approved"]:
+                raise ValueError("Take already approved. Revise the storyboard to change it.")
+            payload = take_payload(project, scene, shot, sel)
+            item, _ = result(store, "film_check", payload, project)
+            if verdict == "approve":
+                sel["take_approved"] = item["artifact"]
+            elif verdict == "reject" and feedback.strip():
+                extra = sum(sum(event["verdict"] == "take:reject" for event in project.selection(s, sh["id"])["reviews"])
+                            for s, sh in project.shots())
+                if extra >= load_config("film.json")["max_extra_takes"]:
+                    raise ValueError("Retake budget reached. Increase the approved budget in film.json.")
+                sel.update(take=next_id(sel["take"]), feedback=feedback)
+            else:
+                raise ValueError("Choose approve or reject with feedback")
+            record(project.selection_path(scene, shot), sel, action, feedback, {**payload, "artifact": item["artifact"]})
+        sync(project, store)
+
+
+def revise_still(project, store, scene, shot, expected, feedback, changes=None):
+    if not feedback.strip():
+        raise ValueError("Describe the storyboard change")
+    with project.lock():
+        sel = project.selection(scene, shot)
+        if not replay(sel, expected, "revise-storyboard", feedback):
+            spec = project.spec(scene, shot, sel["version"])
+            target = take_payload(project, scene, shot, sel)
+            rev = next_id(sel["version"])
+            spec["version"] = rev
+            spec["still"] += "\nRevision: " + feedback
+            for field, value in (changes or {}).items():
+                if field not in ("seconds", "dialogue", "motion"):
+                    raise ValueError("Unsupported shot revision")
+                if field == "seconds" and not 1 <= value <= 10:
+                    raise ValueError("Shot must be 1–10 seconds")
+                spec[field] = value
+            immutable(project.shot_dir(scene, shot) / "specs" / f"{rev}.json", spec)
+            sel.update(version=rev, keyframe="k001", take="t001", still_approved=None, take_approved=None,
+                       feedback="", still_feedback="")
+            record(project.selection_path(scene, shot), sel, "revise-storyboard", feedback, target)
+            state = project.state()
+            if state.get("export"):
+                state["export"]["approved"] = False
+                save(project.folder / "episode.json", state)
+        sync(project, store)
+
+
+def approve_export(project, store, expected, export_version):
+    with project.lock():
+        state = project.state()
+        if not replay(state, expected, f"export:{export_version}", ""):
+            export = state.get("export")
+            if not export or export["version"] != export_version or not all(
+                    project.selection(s, sh["id"])["take_approved"] for s, sh in project.shots()):
+                raise ValueError("Export is out of date")
+            item, _ = result(store, "film_merge", {**base(project), "version": export_version}, project)
+            export.update(approved=True, approved_at=time.time())
+            record(project.folder / "episode.json", state, f"export:{export_version}", "", item["artifact"])
+
+
+def artifact_paths(project, store):
+    """Only media declared in completed film jobs for this episode may be served."""
+    paths = {}
+    for job in store.all().values():
+        if not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in base(project).items()):
+            continue
+        if job.status != "done" or "manifest" not in job.checkpoint:
+            continue
+        manifest = read(project.path(job.checkpoint["manifest"]))
+        for item in [manifest.get("artifact"), *manifest.get("extras", [])]:
+            if item:
+                paths[object_hash(item["path"])] = item
+    return paths
+
+
+def cleanup(project, store, now=None):
+    """14-day retention after final approval; keep current selections and export provenance."""
+    now = now or time.time()
+    with project.lock():
+        export = project.state().get("export")
+        if not export or not export.get("approved") or now - export["approved_at"] < load_config("film.json")["retention_days"] * 86400:
+            return []
+        keep = set()
+        for export_manifest in project.folder.glob("out/v*/selection.json"):
+            for shot in read(export_manifest)["shots"]:
+                keep.add(project.path(shot["take"]["path"]).parent)
+        for scene, shot in project.shots():
+            sel = project.selection(scene, shot["id"])
+            keep.add(project.take_dir(take_payload(project, scene, shot["id"], sel)))
+            keep.add(project.keyframe(candidate(project, scene, shot["id"], sel)))
+            for event in sel["reviews"]:
+                if event["verdict"] not in ("still:approve", "take:approve") or not event.get("target", {}).get("artifact"):
+                    continue
+                approved = project.path(event["target"]["artifact"]["path"])
+                keep.add(approved.parent if event["verdict"] == "take:approve" else approved)
+        for episode_state in project.series.glob("episodes/*/episode.json"):
+            for asset in read(episode_state)["assets"].values():
+                if asset["approved"]:
+                    keep.add(project.path(asset["approved"]["path"]).parent)
+        for asset in project.plan()["assets"]:
+            keep.add(project.asset_dir(asset, project.state()["assets"][asset["id"]]["version"]))
+        removed = []
+        for job in store.all().values():
+            if job.kind not in ("film_clip", "film_check", "film_keyframe", "film_reference") or job.status != "done":
+                continue
+            if any(job.payload.get(k) != v for k, v in base(project).items()) or not job.checkpoint.get("manifest"):
+                continue
+            manifest = read(project.path(job.checkpoint["manifest"]))
+            for item in [manifest["artifact"], *manifest.get("extras", [])]:
+                path = project.path(item["path"])
+                if path not in keep and path.parent not in keep and path.suffix in (".mp4", ".png", ".jpg") and path.exists():
+                    path.unlink()
+                    removed.append(str(Path(item["path"])))
+        return removed

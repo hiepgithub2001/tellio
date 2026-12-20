@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Tellio · Film Review</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #111318;
+        --panel: #1b1e25;
+        --line: #343944;
+        --text: #f2f0eb;
+        --muted: #aeb6c4;
+        --accent: #e5b778;
+        --green: #8ed1a6;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        background: #15181e;
+        position: sticky;
+        top: 0;
+        z-index: 3;
+      }
+      main,
+      .bar {
+        max-width: 1280px;
+        margin: auto;
+        padding: 18px 24px;
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .brand {
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        color: var(--accent);
+        margin-right: auto;
+      }
+      h1 {
+        font-size: clamp(1.7rem, 4vw, 2.8rem);
+        line-height: 1.1;
+        margin: 0.35em 0;
+      }
+      h2 {
+        font-size: 1.45rem;
+      }
+      h3 {
+        font-size: 1.05rem;
+        margin: 0.25em 0;
+      }
+      .muted,
+      small {
+        color: var(--muted);
+      }
+      .status {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .good {
+        color: var(--green);
+      }
+      button,
+      select,
+      textarea {
+        font: inherit;
+      }
+      button,
+      select {
+        border: 1px solid #606773;
+        border-radius: 8px;
+        background: #252a33;
+        color: var(--text);
+        padding: 0.62rem 0.85rem;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--accent);
+        color: #17130e;
+        border-color: var(--accent);
+        font-weight: 650;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      textarea {
+        width: 100%;
+        resize: vertical;
+        background: #101219;
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0.6rem;
+        min-height: 56px;
+      }
+      label {
+        display: block;
+        cursor: pointer;
+      }
+      .section {
+        margin: 22px 0;
+      }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 16px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+        gap: 14px;
+      }
+      .shot {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .shot p {
+        margin: 0;
+      }
+      .media {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16/9;
+        object-fit: contain;
+        background: #0d0f12;
+        border-radius: 8px;
+      }
+      .media-placeholder {
+        display: grid;
+        place-items: center;
+        min-height: 100px;
+        border: 1px dashed var(--line);
+        border-radius: 8px;
+        color: var(--muted);
+      }
+      audio {
+        width: 100%;
+        max-width: 100%;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .stats {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .metric {
+        flex: 1;
+        min-width: 130px;
+        border: 1px solid var(--line);
+        padding: 12px;
+        border-radius: 10px;
+        background: var(--panel);
+      }
+      .metric strong {
+        font-size: 1.5rem;
+        display: block;
+      }
+      .scene {
+        margin: 20px 0;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      .scene-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .tabs {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .tabs button.active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      details {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px;
+        margin: 6px 0;
+      }
+      summary {
+        cursor: pointer;
+      }
+      .error {
+        color: #ffb4a4;
+      }
+      .toast {
+        position: fixed;
+        bottom: 16px;
+        right: 16px;
+        max-width: calc(100% - 32px);
+        z-index: 5;
+        background: #282d36;
+        border: 1px solid var(--line);
+        padding: 14px;
+        border-radius: 9px;
+        box-shadow: 0 5px 30px #0008;
+      }
+      .job {
+        border-bottom: 1px solid var(--line);
+        padding: 10px 0;
+      }
+      .job:last-child {
+        border: 0;
+      }
+      a {
+        color: var(--accent);
+      }
+      img.zoom {
+        cursor: zoom-in;
+      }
+      dialog {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        color: var(--text);
+        max-width: 95vw;
+        width: 1000px;
+      }
+      dialog::backdrop {
+        background: #000c;
+      }
+      dialog img {
+        width: 100%;
+        max-height: 78vh;
+        object-fit: contain;
+      }
+      .comparison {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      @media (max-width: 600px) {
+        main,
+        .bar {
+          padding: 14px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .bar select {
+          max-width: 100%;
+        }
+        .comparison {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <span class="brand">Tellio · Film</span
+        ><select id="episode" aria-label="Select episode"></select
+        ><button id="refresh">Refresh</button>
+      </div>
+    </header>
+    <main id="main"><p>Loading episode…</p></main>
+    <dialog id="zoom">
+      <button id="closeZoom">Close</button><img alt="Full-size reference" />
+    </dialog>
+    <div id="toast" hidden class="toast" role="status"></div>
+    <script>
+      const labels = {
+        inbox: "Review inbox",
+        plan: "Plan",
+        references: "References",
+        jobs: "Jobs",
+        final: "Final episode",
+        pending: "Pending",
+        running: "Running",
+        done: "Done",
+        failed: "Failed",
+        approve: "Approve",
+        reject: "Reject",
+      };
+      const $ = (s) => document.querySelector(s),
+        esc = (v) =>
+          String(v ?? "").replace(
+            /[&<>"']/g,
+            (x) =>
+              ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;",
+              })[x],
+          );
+      let base = "",
+        data = null,
+        previous = "",
+        tab = "inbox",
+        busy = false,
+        editing = false;
+      function notice(message) {
+        $("#toast").textContent = message;
+        $("#toast").hidden = false;
+        clearTimeout(window.noticeTimer);
+        window.noticeTimer = setTimeout(
+          () => ($("#toast").hidden = true),
+          7000,
+        );
+      }
+      async function get(url, opts) {
+        const r = await fetch(url, { ...opts, cache: "no-store" });
+        if (!r.ok) {
+          const e = await r.json().catch(() => ({ detail: r.statusText }));
+          throw Error(
+            typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail),
+          );
+        }
+        return r.json();
+      }
+      async function post(route, body = {}) {
+        if (busy) return;
+        busy = true;
+        try {
+          await get(base + route, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Tellio-Review": "1",
+            },
+            body: JSON.stringify(body),
+          });
+          editing = false;
+          notice("Review saved");
+          await refresh(true);
+        } catch (e) {
+          notice(e.message);
+        } finally {
+          busy = false;
+        }
+      }
+      function btn(label, action, attrs = "", primary = false) {
+        return `<button ${primary ? 'class="primary"' : ""} data-action="${action}" ${attrs}>${esc(label)}</button>`;
+      }
+      function job(kind, criteria) {
+        return data.jobs
+          .filter(
+            (j) =>
+              j.kind === kind &&
+              Object.entries(criteria).every(([k, v]) => j.payload[k] === v),
+          )
+          .at(-1);
+      }
+      function media(j, ext) {
+        const m = j?.media?.find((m) => m.available && m.name.endsWith(ext));
+        if (!m) return "";
+        const url = base + "/artifacts/" + m.id;
+        if (ext === ".mp4") {
+          const captions = j?.media?.find(
+            (m) => m.available && m.name.endsWith(".vtt"),
+          );
+          const track = captions
+            ? `<track kind="subtitles" srclang="vi" label="Vietnamese" src="${base}/artifacts/${captions.id}" default>`
+            : "";
+          return `<video class="media" controls playsinline loop preload="metadata" src="${url}">${track}</video>`;
+        }
+        if (ext === ".wav")
+          return `<audio controls preload="none" src="${url}"></audio>`;
+        if (ext === ".srt")
+          return `<a href="${url}" download>Vietnamese subtitles</a>`;
+        return `<img class="media zoom" src="${url}" alt="Generated reference or storyboard candidate" loading="lazy">`;
+      }
+      function waiting(j) {
+        return `<div class="media-placeholder">${esc(labels[j?.status] || "Waiting for approval")}</div>${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+      }
+      function reviewIds(scene, shot, sel) {
+        return `data-scene="${scene}" data-shot="${shot}" data-revision="${sel.revision}"`;
+      }
+      function textInput(id, placeholder) {
+        return `<textarea id="${id}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"></textarea>`;
+      }
+      function refCard(asset) {
+        const s = data.state.assets[asset.id],
+          j = job("film_reference", { asset: asset.id, version: s.version }),
+          img = media(j, ".png");
+        return `<article class="panel shot"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${s.approved ? "good" : ""}">${s.approved ? "Approved" : s.version}</span>${img || waiting(j)}<p class="muted">${esc(asset.prompt)}</p>${media(j, "profile.png")}${img && !s.approved ? `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>${textInput("asset-" + asset.id, "Describe a reference correction")}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn("Regenerate", "asset-reject", `data-asset="${asset.id}"`)}` : ""}</article>`;
+      }
+      function shotCard(scene, shot) {
+        const sel = data.shots[scene.id + "/" + shot.id],
+          ids = reviewIds(scene.id, shot.id, sel),
+          key = { scene: scene.id, shot: shot.id, version: sel.version };
+        const k = job("film_keyframe", { ...key, keyframe: sel.keyframe }),
+          v = job("film_check", {
+            ...key,
+            keyframe: sel.keyframe,
+            take: sel.take,
+          }),
+          c = job("film_clip", {
+            ...key,
+            keyframe: sel.keyframe,
+            take: sel.take,
+          }),
+          a = job("film_voice", key),
+          img = media(k, ".png"),
+          video = media(v, ".mp4");
+        const tag = sel.take_approved
+          ? "Video approved"
+          : sel.still_approved
+            ? "Storyboard approved"
+            : k?.status === "done"
+              ? "Storyboard review"
+              : "Preparing";
+        const id = `${scene.id}-${shot.id}`;
+        return `<article class="panel shot"><h3>Shot ${shot.id} · ${shot.seconds}s${shot.pilot ? " · Pilot test" : ""}</h3><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}</span>${img || waiting(k)}<p>${esc(shot.still)}</p><p class="muted">${esc(shot.motion)}</p>${shot.dialogue ? `<p>Dialogue · ${esc(shot.dialogue)}</p>` : ""}${media(a, ".wav")}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}${img && !sel.still_approved ? `<label><input type="checkbox" class="still-check" ${ids}> Select still for approval</label>${textInput("still-" + id, "Describe changes to this still")}${btn("Request still change", "still-reject", ids)}` : ""}${sel.still_approved ? `<h3>Generated take</h3>${video || waiting(v || c)}${video && !sel.take_approved ? `${textInput("take-" + id, "Reason or improved motion for retake")}${btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}` : ""}${textInput("revise-" + id, "Change the storyboard for this shot")}${btn("Revise storyboard", "revise", ids)}` : `<details><summary>Revise duration or dialogue</summary>${textInput("revise-" + id, "Reason for revision")}<label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" id="seconds-${id}" value="${shot.seconds}"></label><label>Dialogue<textarea id="dialogue-${id}">${esc(shot.dialogue || "")}</textarea></label>${btn("Save revision", "revise", ids)}</details>`}${
+          sel.reviews.length
+            ? `<details><summary>Review history (${sel.reviews.length})</summary>${sel.reviews.map((r) => `<p><b>${esc(labels[r.verdict.split(":").at(-1)] || r.verdict)}</b> ${esc(r.feedback)} <small>${new Date(r.at * 1000).toLocaleString()}</small></p>`).join("")}${data.jobs
+                .filter(
+                  (j) =>
+                    j.kind === "film_check" &&
+                    j.payload.scene === scene.id &&
+                    j.payload.shot === shot.id &&
+                    j.status === "done" &&
+                    j !== v,
+                )
+                .map(
+                  (j) =>
+                    `<h3>${esc(j.payload.version + "/" + j.payload.take)}</h3>${media(j, ".mp4")}`,
+                )
+                .join("")}</details>`
+            : ""
+        }</article>`;
+      }
+      function render() {
+        if (!data) return;
+        const { plan, state, shots, jobs } = data;
+        const values = Object.values(shots),
+          refs = Object.values(state.assets),
+          count = (a, k) => a.filter((x) => x[k]).length;
+        const waitingJobs = jobs.filter(
+          (j) => j.status === "pending" || j.status === "running",
+        ).length;
+        const exportJob =
+          state.export && job("film_merge", { version: state.export.version });
+        const exportVideo = media(exportJob, ".mp4");
+        let body = `<div class="status">${esc(plan.story)} / Episode ${esc(plan.episode)}</div><h1>${esc(plan.title)}</h1><p class="muted">${esc(plan.style)}</p><div class="stats"><div class="metric"><span class="muted">References approved</span><strong>${count(refs, "approved")}/${refs.length}</strong></div><div class="metric"><span class="muted">Stills approved</span><strong>${count(values, "still_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Video approved</span><strong>${count(values, "take_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Active jobs</span><strong>${waitingJobs}</strong></div></div><div class="section tabs">${["inbox", "plan", "references", "jobs", "final"].map((t) => `<button class="${tab === t ? "active" : ""}" data-action="tab" data-tab="${t}">${labels[t]}</button>`).join("")}</div>`;
+        if (tab === "plan" || (!state.approved && tab === "inbox")) {
+          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((sh) => `<p><b>${sh.id}</b> ${esc(sh.still)} — ${esc(sh.motion)}<br><span class="muted">${esc(sh.dialogue || "")}</span></p>`).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay and start references", "plan", "", true)}</section>`;
+        }
+        if (
+          tab === "references" ||
+          (tab === "inbox" && state.approved && !refs.every((a) => a.approved))
+        ) {
+          body += `<div class="scene-head"><h2>Cast and locations</h2>${btn("Approve selected references", "assets-batch", "", true)}</div><div class="grid">${plan.assets.map(refCard).join("")}</div>`;
+        }
+        if (
+          tab === "inbox" &&
+          refs.every((a) => a.approved) &&
+          state.approved
+        ) {
+          body += `<p class="muted">Approve stills as a scene batch. Approve the first three pilot clips before the remaining video queue opens.</p>${plan.scenes.map((s) => `<section class="scene"><div class="scene-head"><h2>${esc(s.id)} · ${esc(s.title)}</h2>${btn("Approve selected stills", "batch", `data-scene="${s.id}"`, true)}</div><div class="grid">${s.shots.map((x) => shotCard(s, x)).join("")}</div></section>`).join("")}`;
+        }
+        if (tab === "jobs") {
+          body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile approvals", "sync")}${jobs.map((j) => `<div class="job"><b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br><small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}${["failed", "pending"].includes(j.status) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}</div>`).join("")}</section>`;
+        }
+        if (tab === "final") {
+          body += `<section class="panel"><h2>Final episode</h2>${exportVideo || waiting(exportJob)}${media(exportJob, ".srt")} ${exportVideo ? (state.export.approved ? '<p class="good">Final episode approved</p>' : btn("Approve full episode", "final", "", true)) : ""}<p class="muted">The export contains only individually approved video takes. Return to the scene to revise a shot.</p></section>`;
+        }
+        $("#main").innerHTML = body;
+      }
+      async function refresh(force = false) {
+        if (!base) return;
+        if (
+          !force &&
+          (editing ||
+            [...document.querySelectorAll("video,audio")].some(
+              (v) => !v.paused,
+            ))
+        )
+          return;
+        try {
+          const d = await get(base);
+          const s = JSON.stringify(d);
+          if (force || s !== previous) {
+            previous = s;
+            data = d;
+            render();
+          }
+        } catch (e) {
+          notice(e.message);
+        }
+      }
+      async function init() {
+        try {
+          const episodes = await get("/api/episodes");
+          $("#episode").innerHTML = episodes
+            .map(
+              (x) =>
+                `<option value="${esc(x.story + "/" + x.episode)}">${esc(x.story)} · ${esc(x.episode)}</option>`,
+            )
+            .join("");
+          if (!episodes.length) {
+            $("#main").innerHTML = "<p>No planned episodes yet.</p>";
+            return;
+          }
+          base = "/api/episodes/" + $("#episode").value;
+          await refresh(true);
+        } catch (e) {
+          $("#main").textContent = e.message;
+        }
+      }
+      $("#episode").onchange = () => {
+        base = "/api/episodes/" + $("#episode").value;
+        editing = false;
+        refresh(true);
+      };
+      $("#refresh").onclick = () => {
+        editing = false;
+        refresh(true);
+      };
+      $("#closeZoom").onclick = () => $("#zoom").close();
+      document.addEventListener("input", () => (editing = true));
+      $("#main").onclick = (e) => {
+        const image = e.target.closest("img.zoom");
+        if (image) {
+          $("#zoom img").src = image.src;
+          $("#zoom").showModal();
+          return;
+        }
+        const b = e.target.closest("button[data-action]");
+        if (!b) return;
+        const d = b.dataset,
+          id = `${d.scene}-${d.shot}`,
+          detail = {
+            scene: d.scene,
+            shot: d.shot,
+            expected_revision: Number(d.revision),
+          };
+        switch (d.action) {
+          case "tab":
+            tab = d.tab;
+            editing = false;
+            render();
+            break;
+          case "plan":
+            post("/plan", { expected_revision: data.state.revision });
+            break;
+          case "assets-batch": {
+            const assets = [
+              ...document.querySelectorAll(".asset-check:checked"),
+            ].map((x) => x.dataset.asset);
+            if (!assets.length) {
+              notice("Select references for approval");
+              break;
+            }
+            post("/assets/approve", {
+              expected_revision: data.state.revision,
+              assets,
+            });
+            break;
+          }
+          case "asset-approve":
+          case "asset-reject":
+            post("/assets", {
+              asset: d.asset,
+              expected_revision: data.state.revision,
+              verdict: d.action.split("-")[1],
+              feedback: $("#asset-" + d.asset).value,
+            });
+            break;
+          case "batch": {
+            const reviews = [
+              ...document.querySelectorAll(
+                `.still-check[data-scene="${d.scene}"]:checked`,
+              ),
+            ].map((x) => ({
+              shot: x.dataset.shot,
+              expected_revision: Number(x.dataset.revision),
+              verdict: "approve",
+            }));
+            if (!reviews.length) {
+              notice("Select at least one still.");
+              break;
+            }
+            post(`/scenes/${d.scene}/approve-stills`, { reviews });
+            break;
+          }
+          case "still-reject":
+            post(`/scenes/${d.scene}/approve-stills`, {
+              reviews: [
+                {
+                  ...detail,
+                  verdict: "reject",
+                  feedback: $("#still-" + id).value,
+                },
+              ],
+            });
+            break;
+          case "take-approve":
+          case "take-reject":
+            post("/takes", {
+              ...detail,
+              verdict: d.action.split("-")[1],
+              feedback: $("#take-" + id).value,
+            });
+            break;
+          case "revise":
+            post("/revise", {
+              ...detail,
+              feedback: $("#revise-" + id).value,
+              seconds: $("#seconds-" + id)
+                ? Number($("#seconds-" + id).value)
+                : null,
+              dialogue: $("#dialogue-" + id)?.value ?? null,
+            });
+            break;
+          case "final":
+            post("/export", {
+              expected_revision: data.state.revision,
+              version: data.state.export.version,
+            });
+            break;
+          case "retry":
+            post("/jobs/" + d.job + "/retry");
+            break;
+          case "sync":
+            post("/sync");
+            break;
+        }
+      };
+      document.addEventListener("keydown", (e) => {
+        if (e.code === "Escape") editing = false;
+      });
+      init();
+      setInterval(() => refresh(false), 5000);
+    </script>
+  </body>
+</html>

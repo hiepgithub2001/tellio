@@ -169,7 +169,12 @@ def deploy(argv):
     deploying.main()
 
 
-NATIVE = {"wake-gpu": wake_gpu, "deploy": deploy}
+def film(argv):
+    from tellio.film.cli import main
+    return main(argv)
+
+
+NATIVE = {"wake-gpu": wake_gpu, "deploy": deploy, "film": film}
 
 
 def main(argv=None):

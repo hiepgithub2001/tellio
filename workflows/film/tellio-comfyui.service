@@ -1,0 +1,12 @@
+[Unit]
+Description=Tellio ComfyUI loopback service
+ConditionPathExists=%h/ai-film/install.complete
+
+[Service]
+WorkingDirectory=%h/ai-film/ComfyUI
+ExecStart=%h/ai-film/ComfyUI/.venv/bin/python -u main.py --listen 127.0.0.1 --port 8188 --lowvram
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

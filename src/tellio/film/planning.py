@@ -1,0 +1,106 @@
+"""Import a Codex-authored creative plan and freeze the source and shot contracts."""
+
+from tellio.adapters.config import ROOT
+from tellio.film.project import Project, digest, identifier, immutable, next_id, number, object_hash, read, save, version
+
+
+def validate(plan):
+    assets = plan["assets"]
+    ids = set()
+    for asset in assets:
+        identifier(asset["id"])
+        if asset["category"] not in ("characters", "locations") or asset["id"] in ids or not asset["prompt"].strip():
+            raise ValueError("Invalid or duplicate series asset")
+        ids.add(asset["id"])
+    scenes, pilots = set(), 0
+    for scene in plan["scenes"]:
+        sid = number(scene["id"])
+        if sid in scenes or not scene["shots"]:
+            raise ValueError("Duplicate or empty scene")
+        scenes.add(sid)
+        shots = set()
+        for shot in scene["shots"]:
+            shot_id = number(shot["id"])
+            if shot_id in shots or not 1 <= shot["seconds"] <= 10:
+                raise ValueError("Duplicate shot or unsupported duration")
+            shots.add(shot_id)
+            if not shot["still"].strip() or not shot["motion"].strip() or not shot["assets"] or set(shot["assets"]) - ids:
+                raise ValueError("Shot needs still, motion and valid asset references")
+            identifier(shot.get("voice", "cdwhy"), r"[\w -]{1,80}")
+            pilots += bool(shot.get("pilot"))
+    if pilots != 3:
+        raise ValueError("Select exactly three representative pilot shots")
+    return plan
+
+
+def stage(project, plan, rev="v001"):
+    validate(plan)
+    with project.lock():
+        state_path = project.folder / "episode.json"
+        if state_path.exists():
+            state = project.state()
+            if rev != state["version"] and (state["approved"] or rev != next_id(state["version"])):
+                raise ValueError("Only the next revision of an unapproved screenplay can be submitted")
+        elif rev != "v001":
+            raise ValueError("The first plan must be v001")
+        immutable(project.plan_dir(rev) / "draft.json", plan)
+        if not state_path.exists() or project.state()["version"] != rev:
+            save(project.folder / "pending_plan.json", {"version": rev})
+
+
+def build(project, rev):
+    plan = validate(read(project.plan_dir(rev) / "draft.json"))
+    source = ROOT / "stories" / project.story / "chapters" / project.episode / "clean.txt"
+    plan = {**plan, "story": project.story, "episode": project.episode, "version": version(rev), "source_sha256": digest(source)}
+    with project.lock(), project.series_lock():
+        state_path = project.folder / "episode.json"
+        old = read(state_path) if state_path.exists() else None
+        if old and old["version"] == rev:
+            (project.folder / "pending_plan.json").unlink(missing_ok=True)
+            return object_hash(project.plan())
+        if old and (old["approved"] or rev != next_id(old["version"])):
+            raise ValueError("Screenplay revision is no longer eligible")
+        immutable(project.plan_dir(rev) / "episode.json", plan)
+        library = project.series / "series"
+        versions = sorted(library.glob("v[0-9][0-9][0-9]/series.json"))
+        previous = read(versions[-1]) if versions else {"assets": [], "style": plan["style"]}
+        assets = {asset["id"]: asset for asset in previous["assets"]}
+        for asset in plan["assets"]:
+            if asset["id"] in assets and asset != assets[asset["id"]]:
+                raise ValueError(f"Series asset {asset['id']} changed. Use a new asset ID for a new design.")
+            assets[asset["id"]] = asset
+        current = {"assets": list(assets.values()), "style": plan["style"]}
+        if not versions or current != previous:
+            library_version = next_id(versions[-1].parent.name) if versions else "v001"
+            immutable(library / library_version / "series.json", current)
+        for scene in plan["scenes"]:
+            for shot in scene["shots"]:
+                folder = project.shot_dir(scene["id"], shot["id"])
+                spec = {**shot, "scene": scene["id"], "version": rev}
+                immutable(folder / "specs" / f"{rev}.json", spec)
+                path = folder / "selection.json"
+                save(path, {"revision": 0, "version": rev, "keyframe": "k001", "take": "t001", "reviews": [],
+                            "still_approved": None, "take_approved": None, "feedback": ""})
+        selections = {}
+        for asset in plan["assets"]:
+            pointer = project.asset_dir(asset, "v001").parent / "approved.json"
+            known = read(pointer) if pointer.exists() else None
+            if known and known["asset_hash"] == object_hash(asset):
+                project.verify(known["selection"]["approved"])
+                selections[asset["id"]] = known["selection"]
+            elif old and asset["id"] in old["assets"]:
+                selections[asset["id"]] = old["assets"][asset["id"]]
+            else:
+                selections[asset["id"]] = {"version": project.reserve_asset(asset), "approved": False, "feedback": ""}
+        revision = old["revision"] + 1 if old else 0
+        save(state_path, {"revision": revision, "version": rev, "approved": False, "assets": selections,
+                          "reviews": old["reviews"] if old else [], "export": None})
+        (project.folder / "pending_plan.json").unlink(missing_ok=True)
+    return object_hash(plan)
+
+
+def submit(store, story, episode, draft, root=None, revision="v001"):
+    project = Project(story, episode, root)
+    stage(project, draft, revision)
+    payload = {"story": story, "episode": episode, "version": revision}
+    return store.add("film_plan", payload, key=f"film_plan:{story}:{episode}:{revision}")[0]

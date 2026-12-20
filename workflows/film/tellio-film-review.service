@@ -1,0 +1,13 @@
+[Unit]
+Description=Tellio private film review
+After=network-online.target
+
+[Service]
+WorkingDirectory=/mnt/ssd/tellio
+EnvironmentFile=%h/.config/tellio/film-review.env
+ExecStart=/mnt/ssd/tellio/.venv/bin/tellio film serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,266 @@
+"""Film jobs and review gates with real SQLite, versioned media, and local FFmpeg."""
+
+import json
+from contextlib import nullcontext
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from PIL import Image  # noqa: E402
+from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
+from tellio.film import archive, assembly, generation, import_take, planning, review  # noqa: E402
+from tellio.film.project import Project, read, save  # noqa: E402
+from tellio.film.web.app import create_app  # noqa: E402
+from tellio.kernel.context import Context  # noqa: E402
+from tellio.kernel.job import Done  # noqa: E402
+from tellio.kernel.registry import HANDLERS, load_kinds  # noqa: E402
+from tellio.kernel.store import JobStore  # noqa: E402
+
+
+def draft():
+    return {"title": "Test scene", "style": "Drama", "assets": [{"category": "characters", "id": "actor", "prompt": "A man"}],
+            "scenes": [{"id": "001", "title": "Scene", "shots": [
+                {"id": f"{n:03d}", "seconds": 1, "still": "Portrait", "motion": "Slow pan", "assets": ["actor"],
+                 "dialogue": "", "pilot": n < 4} for n in range(1, 5)]}]}
+
+
+class FilmTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.project = Project("story", "0001", self.root / "ai-films")
+        source = self.root / "stories/story/chapters/0001/clean.txt"
+        source.parent.mkdir(parents=True)
+        source.write_text("A scene")
+        self.store = JobStore(self.root / "jobs.sqlite3")
+        self.addCleanup(self.store.close)
+        self.plan_id = planning.submit(self.store, "story", "0001", draft(), self.project.root)
+        with patch.object(planning, "ROOT", self.root):
+            planning.build(self.project, "v001")
+        self.store.claim(self.plan_id)
+        self.store.finish(self.plan_id, Done())
+
+    def jobs(self, kind):
+        return [j for j in self.store.all().values() if j.kind == kind]
+
+    def complete(self, job, path, **extra):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_bytes(b"media")
+        manifest = path.with_suffix(".json")
+        save(manifest, {"artifact": self.project.manifest(path), "input_hash": "test", **extra})
+        self.store.save_checkpoint(job.id, {"manifest": self.project.relative(manifest)})
+        self.store.claim(job.id)
+        self.store.finish(job.id, Done())
+
+    def prepare(self):
+        p = self.project
+        review.approve_plan(p, self.store, 0)
+        review.approve_plan(p, self.store, 0)  # repeated request is safe
+        self.assertEqual(len(self.jobs("film_reference")), 1)
+        asset = p.plan()["assets"][0]
+        self.complete(self.jobs("film_reference")[0], p.asset_dir(asset, "v001") / "front.png")
+        review.review_asset(p, self.store, "actor", 1, "approve")
+        self.assertEqual(len(self.jobs("film_keyframe")), 4)
+        for job in self.jobs("film_voice"):
+            self.complete(job, p.audio(job.payload), duration=1)
+        for job in self.jobs("film_keyframe"):
+            self.complete(job, p.keyframe(job.payload))
+
+    def approve_stills(self):
+        review.review_stills(self.project, self.store, "001", [{"shot": f"{n:03d}", "expected_revision": 0,
+                                                                "verdict": "approve"} for n in range(1, 5)])
+
+    def complete_take(self, shot, take="t001"):
+        job = next(j for j in self.jobs("film_check") if j.payload["shot"] == shot and j.payload["take"] == take)
+        clip = self.store.get(job.depends_on[0])
+        self.store.claim(clip.id)
+        self.store.finish(clip.id, Done())
+        self.complete(job, self.project.take_dir(job.payload) / "preview.mp4")
+        return job
+
+    def test_approval_retake_pilot_gate_and_final_export(self):
+        p = self.project
+        self.assertFalse(self.jobs("film_clip"))
+        self.prepare()
+        self.approve_stills()
+        self.assertEqual(len(self.jobs("film_clip")), 3)
+        self.assertEqual(len(self.jobs("film_check")), 3)
+        self.complete_take("001")
+        review.review_take(p, self.store, "001", "001", 1, "reject", "Face drift")
+        review.review_take(p, self.store, "001", "001", 1, "reject", "Face drift")
+        self.assertEqual(len(self.jobs("film_clip")), 4)
+        self.complete_take("001", "t002")
+        review.review_take(p, self.store, "001", "001", 2, "approve")
+        for shot in ("002", "003"):
+            self.complete_take(shot)
+            review.review_take(p, self.store, "001", shot, 1, "approve")
+        self.assertEqual(len(self.jobs("film_clip")), 5)
+        self.assertFalse(self.jobs("film_merge"))
+        self.complete_take("004")
+        review.review_take(p, self.store, "001", "004", 1, "approve")
+        merge = self.jobs("film_merge")[0]
+        self.assertEqual(len(merge.depends_on), 4)
+        frozen = read(p.export_dir("v001") / "selection.json")
+        self.assertIn("t002", frozen["shots"][0]["take"]["path"])
+        self.complete(merge, p.export_dir("v001") / "episode.mp4")
+        review.approve_export(p, self.store, p.state()["revision"], "v001")
+        self.assertTrue(p.state()["export"]["approved"])
+        path = p.export_dir("v001") / "manifest.json"
+        manifest = read(p.export_dir("v001") / "episode.json")
+        save(path, {**manifest, "shots": frozen["shots"]})
+        archived = archive.archive(p, self.root / "archive")
+        self.assertTrue((archived / "archive.json").is_file())
+        self.assertEqual(archive.archive(p, self.root / "archive"), archived)
+        removed = review.cleanup(p, self.store, p.state()["export"]["approved_at"] + 15 * 86400)
+        self.assertTrue(any("t001/preview.mp4" in path for path in removed))
+        with self.assertRaises(ValueError):
+            review.review_take(p, self.store, "001", "001", 1, "approve")
+        review.revise_still(p, self.store, "001", "001", 3, "Different composition", {"seconds": 2})
+        self.assertFalse(p.state()["export"]["approved"])
+        self.assertIsNone(p.selection("001", "001")["still_approved"])
+        self.assertEqual(p.spec("001", "001", "v002")["seconds"], 2)
+
+    def test_still_rejection_and_recovery(self):
+        self.prepare()
+        review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0,
+                                                                "verdict": "reject", "feedback": "Wardrobe"}])
+        self.assertFalse(self.jobs("film_clip"))
+        self.assertEqual(self.project.selection("001", "001")["keyframe"], "k002")
+        self.assertEqual(len(self.jobs("film_keyframe")), 5)
+        with self.project.lock():
+            review.sync(self.project, self.store)
+        self.assertEqual(len(self.jobs("film_keyframe")), 5)
+        with self.assertRaises(ValueError):
+            review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+
+    def test_api_auth_and_media_path(self):
+        self.prepare()
+        app = create_app(self.project.root, self.store.path, "owner@example.test")
+        client = TestClient(app)
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        self.assertEqual(client.get("/api/episodes").status_code, 403)
+        self.assertEqual(client.get("/api/episodes", headers=headers).json(), [{"story": "story", "episode": "0001"}])
+        url = "/api/episodes/story/0001"
+        overview = client.get(url, headers=headers).json()
+        ref = next(j for j in overview["jobs"] if j["kind"] == "film_reference")
+        self.assertEqual(client.get(url + "/artifacts/" + ref["media"][0]["id"], headers=headers).content, b"media")
+        self.assertEqual(client.get(url + "/artifacts/unknown", headers=headers).status_code, 404)
+        self.assertEqual(client.post(url + "/sync", headers=headers).status_code, 403)
+        self.assertEqual(client.post(url + "/sync", headers={**headers, "X-Tellio-Review": "1"}).status_code, 200)
+        self.assertEqual(client.get("/", headers=headers).status_code, 200)
+        self.assertRaises(ValueError, self.project.path, "../secrets/token")
+
+    def test_workflow_templates_and_registry(self):
+        kinds = ["film_plan", "film_reference", "film_voice", "film_keyframe", "film_clip", "film_check", "film_merge"]
+        load_kinds(kinds)
+        self.assertTrue(all(k in HANDLERS for k in kinds))
+        values = {"prompt": "test", "width": 1280, "height": 704, "seed": 1, "prefix": "test", "image": "ref.png", "frames": 25, "fps": 24}
+        graph = generation.workflow("flux-klein.api.json", values, ["a.png", "b.png"])
+        self.assertEqual(graph["10"]["inputs"]["positive"], ["28", 0])
+        self.assertNotIn('"$', json.dumps(graph))
+        self.assertEqual(generation.workflow("wan-ti2v.api.json", values)["7"]["inputs"]["length"], 25)
+
+    def test_plan_revision_blocks_stale_screenplay_approval(self):
+        changed = draft()
+        changed["scenes"][0]["shots"][0]["dialogue"] = "A revised line"
+        job_id = planning.submit(self.store, "story", "0001", changed, self.project.root, revision="v002")
+        with self.assertRaises(ValueError):
+            review.approve_plan(self.project, self.store, 0)
+        with patch.object(planning, "ROOT", self.root):
+            planning.build(self.project, "v002")
+        self.store.claim(job_id)
+        self.store.finish(job_id, Done())
+        self.assertEqual(self.project.selection("001", "001")["version"], "v002")
+        self.assertEqual(self.project.spec("001", "001", "v002")["dialogue"], "A revised line")
+        with self.assertRaises(ValueError):
+            review.approve_plan(self.project, self.store, 0)
+        review.approve_plan(self.project, self.store, 1)
+        self.assertEqual(len(self.jobs("film_reference")), 1)
+
+    def test_reference_checkpoint_resume(self):
+        review.approve_plan(self.project, self.store, 0)
+        job = self.jobs("film_reference")[0]
+
+        class FakeComfy:
+            def __init__(self):
+                self.prompts = 0
+
+            def find(self, token):
+                return None
+
+            def post(self, route, data):
+                if route == "prompt":
+                    self.prompts += 1
+                    return {"prompt_id": str(self.prompts)}
+                return {}
+
+            def wait(self, prompt_id, timeout):
+                return {"filename": prompt_id + ".png"}
+
+            def download(self, item, target):
+                Image.new("RGB", (32, 32), "blue").save(target)
+
+            def upload(self, path, prefix):
+                return prefix + "/" + path.name
+
+        client = FakeComfy()
+        with patch.object(generation.comfyui, "connection", return_value=nullcontext(client)):
+            generation.reference(self.project, job, Context(self.store, job))
+            self.assertEqual(client.prompts, 2)
+            resumed = self.store.get(job.id)
+            generation.reference(self.project, resumed, Context(self.store, resumed))
+        self.assertEqual(client.prompts, 2)
+        manifest = read(self.project.path(self.store.get(job.id).checkpoint["manifest"]))
+        self.assertTrue(manifest["extras"][0]["path"].endswith("profile.png"))
+
+    def test_manual_alternative_keeps_review_gate(self):
+        self.prepare()
+        self.approve_stills()
+        source = self.root / "alternative.mp4"
+        ffmpeg("-f", "lavfi", "-i", "color=red:s=64x64:r=24", "-t", "1", "-c:v", "libx264", str(source))
+        job_id = import_take.adopt(self.project, self.store, "001", "001", source, "Example")
+        job = self.store.get(job_id)
+        self.assertEqual(job.status, "done")
+        self.assertEqual(read(self.project.path(job.checkpoint["manifest"]))["provider"], "Example")
+        self.assertIsNone(self.project.selection("001", "001")["take_approved"])
+        self.assertEqual(self.jobs("film_check")[0].status, "pending")
+        with self.assertRaises(ValueError):
+            import_take.adopt(self.project, self.store, "001", "004", source, "Example")
+
+    def test_real_check_and_assembly(self):
+        p = self.project
+        self.prepare()
+        self.approve_stills()
+        for shot in ("001", "002", "003", "004"):
+            job = next(j for j in self.jobs("film_check") if j.payload["shot"] == shot)
+            directory = p.take_dir(job.payload)
+            directory.mkdir(parents=True)
+            clip = directory / "clip.mp4"
+            ffmpeg("-f", "lavfi", "-i", "color=blue:s=64x64:r=24", "-t", "1", "-c:v", "libx264", str(clip))
+            save(directory / "result.json", {"artifact": p.manifest(clip)})
+            audio = p.audio(job.payload)
+            ffmpeg("-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "1", str(audio))
+            save(audio.with_suffix(".json"), {"artifact": p.manifest(audio)})
+            cfg = {"width": 64, "height": 64, "fps": 24, "export_width": 64, "export_height": 64}
+            with patch.object(assembly, "load_config", return_value=cfg):
+                assembly.check(p, job, Context(self.store, job))
+            self.store.claim(job.id)
+            self.store.finish(job.id, Done())
+            review.review_take(p, self.store, "001", shot, 1, "approve")
+        merge = self.jobs("film_merge")[0]
+        with patch.object(assembly, "load_config", return_value=cfg):
+            assembly.merge(p, merge, Context(self.store, merge))
+        result = read(p.export_dir("v001") / "manifest.json")
+        self.assertAlmostEqual(result["duration"], 4, delta=0.2)
+        self.assertTrue(p.verify(result["artifact"]).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
