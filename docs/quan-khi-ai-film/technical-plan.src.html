@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en" data-register="blueprint">
+<head>
+<title>Tellio Film Architecture</title>
+<meta name="description" content="Technical brainstorm for a local-first Quan Khí film pipeline: NAS orchestration and SQLite checkpoints, WSL model and media storage, ComfyUI integration, and a mobile review interface.">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+main{max-width:980px;padding-top:var(--s-5)}
+.hero{margin-top:calc(var(--s-3) - var(--s-8))}
+.hero .frame{max-width:570px;padding:var(--s-3)}
+.hero .frame svg{max-width:100%}
+.lead a{color:var(--accent)}
+.fact-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-3);padding:var(--s-3) 0;border-block:1px solid var(--border-bright)}
+.fact-strip div+div{border-left:1px solid var(--border);padding-left:var(--s-3)}
+.fact-strip b{display:block;font-size:clamp(22px,3vw,32px);font-variant-numeric:tabular-nums;line-height:1.15}
+.fact-strip span{display:block;margin-top:var(--s-1);font-size:14px;color:var(--text-dim)}
+.structure{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--s-4)}
+.structure > *{min-width:0}
+.structure pre{margin:0;white-space:pre;overflow-x:auto;font-size:13px;line-height:1.65}
+.structure h3{font-size:17px;margin:0 0 var(--s-2)}
+.structure p{font-size:14px}
+.structure dd code{overflow-wrap:anywhere}
+.detail-list{margin:0;border-top:1px solid var(--border-bright)}
+.detail-list div{border-bottom:1px solid var(--border);padding:var(--s-3) 0}
+.detail-list dt{font-size:15px;font-weight:600}
+.detail-list dd{font-size:14px;margin:var(--s-1) 0 0;color:var(--text-dim);line-height:1.45}
+.rows{border-top:1px solid var(--border-bright)}
+.row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.75fr) minmax(0,1.5fr);gap:var(--s-3);padding:var(--s-3) 0;border-bottom:1px solid var(--border);font-size:14px;line-height:1.45}
+.row strong{font-size:15px;font-weight:600}
+.row span{min-width:0;overflow-wrap:anywhere}
+.row .dim{color:var(--text-dim)}
+.row.head{font-size:13px;font-weight:600;color:var(--text-dim)}
+.row .ml{display:none}
+.state-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3) var(--s-5);border-block:1px solid var(--border);padding:var(--s-3) 0}
+.state-list b{display:block;font-family:var(--font-mono,monospace);font-size:14px}
+.state-list span{font-size:14px;color:var(--text-dim)}
+.gates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-3)}
+.gates div{border-top:2px solid var(--border-bright);padding-top:var(--s-2)}
+.gates div:first-child{border-color:var(--accent)}
+.gates b{display:block;font-size:16px}
+.gates span{font-size:14px;color:var(--text-dim)}
+.check-list li{margin:var(--s-2) 0}
+.ui-samples{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-4);align-items:start}
+.review-mock{border:1px solid var(--border-bright);border-radius:var(--r-2);background:var(--surface);overflow:hidden}
+.review-mock .bar{border-bottom:1px solid var(--border-bright);padding:var(--s-3);display:flex;justify-content:space-between;gap:var(--s-2);align-items:center}
+.review-mock .bar strong{font-size:15px}
+.review-mock .bar span{font-size:13px;color:var(--text-dim)}
+.review-mock .inner{padding:var(--s-3)}
+.review-mock .scene-title{font-size:16px;font-weight:600}
+.review-mock .muted{font-size:13px;color:var(--text-dim)}
+.review-mock .shot-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-2);margin:var(--s-3) 0}
+.review-mock .shot{border:1px solid var(--border);padding:var(--s-2);border-radius:var(--r-1);min-width:0}
+.review-mock .shot.selected{border-color:var(--accent);background:var(--accent-dim)}
+.review-mock .preview{aspect-ratio:16/9;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-1);display:flex;justify-content:center;align-items:center;text-align:center;color:var(--text-dim);font-size:12px;padding:var(--s-1)}
+.review-mock .shot b{display:block;font-size:13px;margin-top:var(--s-1)}
+.review-mock .shot .state{font-size:12px;line-height:1.25;color:var(--text-dim);display:block}
+.review-mock .actions{display:flex;gap:var(--s-2);padding-top:var(--s-3);border-top:1px solid var(--border);flex-wrap:wrap}
+.review-mock .action{display:inline-block;padding:var(--s-2) var(--s-3);font-size:14px;font-weight:600;border:1px solid var(--border-bright);border-radius:var(--r-1)}
+.review-mock .action.primary{border-color:var(--accent);background:var(--accent-dim);color:var(--text)}
+.review-mock .player{margin:var(--s-3) 0}
+.review-mock .player .preview{font-size:14px}
+.review-mock .seek{height:3px;background:var(--border-bright);margin:var(--s-2) 0;position:relative}
+.review-mock .seek:before{content:"";position:absolute;width:48%;height:3px;background:var(--accent)}
+.review-mock .info{border-top:1px solid var(--border);padding:var(--s-2) 0;font-size:14px}
+.review-mock .info b{display:block;font-size:13px}
+.review-mock .info span{color:var(--text-dim)}
+.phase-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-4)}
+.phase-list article{border-top:1px solid var(--border-bright);padding-top:var(--s-3)}
+.phase-list h3{font-size:16px}
+.phase-list p{font-size:14px;color:var(--text-dim);margin:var(--s-2) 0}
+@media(max-width:620px){
+ main{padding-inline:16px}
+ .hero .frame{margin-inline:-10px;padding:1px}
+ .hero .frame svg{max-width:none}
+ .fact-strip{grid-template-columns:1fr 1fr}
+ .fact-strip div:first-child{grid-column:1/-1;border-bottom:1px solid var(--border);padding-bottom:var(--s-2)}
+ .fact-strip div:nth-child(2){padding-left:0;border-left:0}
+ .structure,.gates,.ui-samples,.phase-list{grid-template-columns:minmax(0,1fr)}
+ .row{grid-template-columns:1fr 1fr;gap:var(--s-2)}
+ .row strong,.row .basis{grid-column:1/-1}
+ .row .ml{display:block;font-size:12px;color:var(--text-dim)}
+ .row.head{display:none}
+ .state-list{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<nav class="ve-toc" aria-label="Sections"><div><a href="index.html">Film plan</a><a href="#architecture">Architecture</a><a href="#code">Code</a><a href="#storage">Storage</a><a href="#queue">Jobs</a><a href="#review">Review UI</a><a href="#delivery">Build phases</a><a href="#decisions">Decisions</a></div><span class="pos"></span></nav>
+<main>
+<header>
+<p class="eyebrow">Technical brainstorm · Quan Khí Chapter 1</p>
+<h1>Tellio film production</h1>
+<p class="lead">The NAS owns episode state and human review. The existing Tellio dispatcher executes AI-film job kinds through its handler registry and checkpoint system.</p>
+<p class="meta">Proposal · <a href="index.html">Agreed creative workflow</a> · 3–4 min realistic live-action pilot</p>
+</header>
+<figure id="architecture" class="hero">
+<ve-flow label="A phone browser reviews storyboards and video takes on the NAS. The NAS web application saves approvals and submits jobs to the existing SQLite job store. The Tellio dispatcher launches a film handler that runs the ComfyUI workflow on the GPU PC. The GPU writes completed artifacts to the shared NAS media folder, which the web application serves to the reviewer.">
+  <ve-node id="phone" at="1 1" sub="Phone / desktop" data-ref="ui">Reviewer</ve-node>
+  <ve-node id="app" at="1 2" sub="FastAPI · NAS" data-ref="ui">Review app</ve-node>
+  <ve-node id="db" at="2 2" shape="db" sub="jobs.sqlite3" data-ref="db">Job store</ve-node>
+  <ve-node id="worker" at="2 3" key sub="Tellio kernel" data-ref="worker">Dispatcher</ve-node>
+  <ve-node id="gpu" at="2 4" sub="WSL · RTX 4080" data-ref="gpu">ComfyUI / TTS</ve-node>
+  <ve-node id="media" at="1 4" shape="db" sub="NAS SSD" data-ref="media">Film artifacts</ve-node>
+  <ve-edge from="phone" to="app" label="review"/>
+  <ve-edge from="app" to="db" label="submit"/>
+  <ve-edge from="db" to="worker" label="claim"/>
+  <ve-edge from="worker" to="gpu" label="SSH / API" hot/>
+  <ve-edge from="gpu" to="media" label="save"/>
+  <ve-edge from="media" to="app" label="stream"/>
+</ve-flow>
+<figcaption>Versioned approval files and the existing job store live on the NAS. The browser receives media previews, while the dispatcher starts eligible registered film handlers.</figcaption>
+</figure>
+
+<section id="code">
+<div class="sec-head"><p class="ve-label">Code</p><h2>Extend Tellio with a film module</h2></div>
+<p>Tellio's refactor at <code>3099ea6</code> introduced the generic <code>kernel/</code>, <code>kinds/</code> and <code>adapters/</code> architecture. AI film generation can use its extension points directly.</p>
+<figure>
+<div class="structure">
+<div>
+<h3>Proposed source tree</h3>
+<pre><code>src/tellio/
+  kernel/                    existing dispatcher
+  adapters/
+    gpu.py                   existing GPU/SSH
+    storage.py               existing files
+    comfyui.py               new API adapter
+  kinds/
+    film_plan/
+    film_reference/
+    film_voice/
+    film_keyframe/
+    film_clip/
+    film_check/
+    film_merge/
+  film/
+    planning.py              creative JSON
+    generation.py            media generation
+    review.py                approvals + jobs
+    assembly.py              merge/export
+    web/
+      app.py                 FastAPI
+      templates/
+      static/
+config/
+  jobs.json                  register film kinds
+  film.json                  creative settings
+workflows/film/
+  flux-klein.api.json
+  wan-ti2v.api.json
+  models.json
+state/
+  jobs.sqlite3               existing job store</code></pre>
+</div>
+<div>
+<h3>Responsibilities</h3>
+<dl class="detail-list">
+<div><dt>Kernel</dt><dd>Reuse JobStore, dependency walk, admission, detached executor, locks, retry outcomes and Context.save checkpoints.</dd></div>
+<div><dt>Job kinds</dt><dd>One registered Handler per film operation. Validate payload, run domain functions, checkpoint progress and return Done, Retry, Cooldown or Fatal. Add configuration in jobs.json.</dd></div>
+<div><dt>Film module</dt><dd>Domain functions for plans, versioned inputs, output manifests, review decisions and assembly. Adapt existing TTS and FFmpeg helpers.</dd></div>
+<div><dt>Review app and CLI</dt><dd>Act on user approvals, create jobs using the existing JobStore API, show progress and serve videos. Existing dispatcher commands remain the operational entry points.</dd></div>
+</dl>
+</div>
+</div>
+<figcaption>Register film handlers the same way existing audiobook_render and film_dubbing handlers are registered. Reference: Tellio README, kernel/registry.py, kernel/store.py and kernel/context.py.</figcaption>
+</figure>
+</section>
+
+<section id="storage">
+<div class="sec-head"><p class="ve-label">Storage</p><h2>Keep model weights near the GPU and checkpoints on the NAS</h2></div>
+<div class="fact-strip" aria-label="Read-only disk check on December 20">
+<div><b>519 GiB</b><span>NAS SSD free, shared NFS</span></div>
+<div><b>187 GiB</b><span>Windows E: physical free (WSL backing disk)</span></div>
+<div><b>3.3 TiB</b><span>NAS HDD free for archive</span></div>
+</div>
+<p>Measured on 20 December 2026. WSL reports 825 GiB of virtual capacity, but its real backing disk is E:. The separate D: drive has about 354 GiB free. Budget against the physical disk when installing and generating.</p>
+<figure>
+<div class="structure">
+<div>
+<h3>GPU PC · WSL filesystem</h3>
+<pre><code>~/ai-film/
+  ComfyUI/                 pinned Git checkout
+    .venv/                 isolated Python env
+    models/
+      diffusion_models/    FLUX + Wan
+      text_encoders/       Qwen + UMT5
+      vae/                 FLUX + Wan VAE
+    input/                 job-scoped inputs
+    output/                job-scoped staging
+  work/
+    &lt;job-id&gt;/              working files
+    &lt;job-id&gt;/result.json    completion record</code></pre>
+</div>
+<div>
+<h3>Installation plan</h3>
+<dl class="detail-list">
+<div><dt>FLUX.2 klein 4B FP8</dt><dd><code>flux-2-klein-4b-fp8.safetensors</code>, <code>qwen_3_4b.safetensors</code> and <code>flux2-vae.safetensors</code>. Start with distilled image editing and approved references.</dd></div>
+<div><dt>Wan 2.2 TI2V-5B</dt><dd><code>wan2.2_ti2v_5B_fp16.safetensors</code>, <code>umt5_xxl_fp8_e4m3fn_scaled.safetensors</code> and <code>wan2.2_vae.safetensors</code>.</dd></div>
+<div><dt>VieNeu-TTS</dt><dd>Reuse the existing GPU TTS environment and model cache. Start with the established narrator voice plus approved character voices.</dd></div>
+<div><dt>Space allowance</dt><dd>Reserve 50–70 GiB for the pinned models, Python environment and dependencies, and 10–20 GiB for scratch work. Confirm exact download sizes and E: free space before installing. Consider D: for later variants if needed.</dd></div>
+</dl>
+</div>
+</div>
+<figcaption>Use a separate ComfyUI environment so the current CUDA TTS environment remains compatible. Source model files and workflow templates from the <a href="https://docs.comfy.org/tutorials/flux/flux-2-klein">FLUX.2 Klein</a> and <a href="https://docs.comfy.org/tutorials/video/wan/wan2_2">Wan 2.2</a> official ComfyUI guides.</figcaption>
+</figure>
+<figure>
+<div class="structure">
+<div>
+<h3>Durable NAS output tree</h3>
+<pre><code>/mnt/ssd/tellio/
+  stories/quan-khi/chapters/0001/
+    clean.txt                 input source
+  ai-films/quan-khi/
+    series/v001/series.json
+    assets/
+      characters/vuong-trach-vinh/v001/
+        front.png
+        profile.png
+        voice.wav
+        manifest.json
+      locations/hospital/v001/
+    episodes/0001/
+      plans/v001/episode.json
+      scenes/001/
+        audio/
+        shots/001/
+          specs/v001.json
+          keyframes/v001/k001.png
+          takes/v001/t001/
+            clip.mp4
+            preview.mp4
+            poster.jpg
+            result.json
+          takes/v001/t002/
+          reviews/
+          selection.json
+      out/v001/
+        episode.mp4
+        episode.srt
+        manifest.json
+  state/jobs.sqlite3</code></pre>
+</div>
+<div>
+<h3>Retention and durability</h3>
+<dl class="detail-list">
+<div><dt>Shared source and references</dt><dd>Reuse existing chapter text. The series library is versioned, reusable across episodes and preserved.</dd></div>
+<div><dt>Temporary vs durable</dt><dd>Use WSL local scratch while generating. Copy finished files to the NAS with a temporary suffix, verify them, then rename on the target filesystem and record its path, hash and result manifest in the job checkpoint.</dd></div>
+<div><dt>Reviewable results</dt><dd>Keep every candidate take and its feedback through final approval. Record the selected version, input hashes, review history and generation settings in versioned JSON files. A retry creates a new take.</dd></div>
+<div><dt>Archive</dt><dd>After final approval, retain the final master, approved references and provenance. Confirmed: keep rejected candidates for 14 days after final approval, then clean only unreferenced media by policy. NAS archives completed episodes to HDD after verification.</dd></div>
+</dl>
+</div>
+</div>
+<figcaption>The existing <code>films/</code> directory is used by Tellio's film voice-over feature. <code>ai-films/</code> is a proposed gitignored directory for original film generation. The GPU sees it through <code>/mnt/nas-ssd/tellio/ai-films/</code>.</figcaption>
+</figure>
+<p>Illustrative storage budget for the 35-shot pilot: reserve 3–5 GiB of durable NAS space for approved and rejected media, previews, audio and the final export. At a 10 Mb/s video bitrate a 6-second clip is about 7.5 MB, and 53 takes are about 400 MB before extra intermediates. Plan for archive and cleanup before scaling to hundreds of chapters.</p>
+</section>
+
+<section id="queue">
+<div class="sec-head"><p class="ve-label">Jobs</p><h2>Use Tellio’s existing generic job table</h2></div>
+<p>The current dispatcher already manages a single <code>state/jobs.sqlite3</code> database. Each film stage becomes a new registered kind. Store operational state in the existing <code>jobs</code> rows, and store the film’s episode, scene, shot, media and review metadata in its versioned JSON files.</p>
+<figure>
+<div class="rows" role="table" aria-label="Film job kinds">
+ <div class="row head" role="row"><span>Job kind</span><span>Unit / resource</span><span>Output and prerequisite</span></div>
+ <div class="row" role="row"><strong>film_plan</strong><span><span class="ml">Unit</span>Episode · Codex / NAS</span><span class="basis">Versioned episode plan, scene and shot specifications.</span></div>
+ <div class="row" role="row"><strong>film_reference</strong><span><span class="ml">Unit</span>Asset candidate · GPU</span><span class="basis">Character or location reference still and manifest.</span></div>
+ <div class="row" role="row"><strong>film_voice</strong><span><span class="ml">Unit</span>Scene or dialogue · GPU</span><span class="basis">Audio cached by text and approved voice version.</span></div>
+ <div class="row" role="row"><strong>film_keyframe</strong><span><span class="ml">Unit</span>Shot candidate · GPU</span><span class="basis">Generate a still from the approved reference versions and shot spec.</span></div>
+ <div class="row" role="row"><strong>film_clip</strong><span><span class="ml">Unit</span>One take · GPU</span><span class="basis">Video generation after specific human storyboard approval.</span></div>
+ <div class="row" role="row"><strong>film_check</strong><span><span class="ml">Unit</span>One take · NAS CPU</span><span class="basis">Depends on film_clip. Validate playback and prepare preview for individual human review.</span></div>
+ <div class="row" role="row"><strong>film_merge</strong><span><span class="ml">Unit</span>Episode · NAS CPU</span><span class="basis">Merge the exact human-approved takes, with dependencies on their check jobs.</span></div>
+</div>
+<figcaption>Use the current four job statuses. Human approvals are explicit UI actions that submit the relevant jobs. Each job handler executes its own operation and checkpoints its progress.</figcaption>
+</figure>
+<h3>Existing job schema</h3>
+<div class="structure">
+<div><pre><code>jobs (existing)
+  id, kind, key UNIQUE
+  payload JSON
+  status, priority, run_after
+  depends_on JSON
+  attempts, pid, started_at
+  checkpoint JSON
+  blocked_reason, last_error
+  created_at, updated_at</code></pre></div>
+<div>
+<dl class="detail-list">
+<div><dt>Payload</dt><dd>Stable story, episode, scene, shot, specification version, keyframe candidate and take identifiers. Include approval and input version when required.</dd></div>
+<div><dt>Checkpoint</dt><dd>Use Context.save() to persist the external ComfyUI prompt ID, output path, input hash, validation result and finished step. Reuse completed artifacts on retry.</dd></div>
+<div><dt>Unique key</dt><dd>Use a deterministic key such as film_clip:quan-khi:0001:001:003:v001:k001:t002. Duplicate submissions reuse the job ID.</dd></div>
+<div><dt>Dependencies</dt><dd>Use depends_on to chain planned operations. Create the clip and check jobs together after the user's storyboard approval.</dd></div>
+</dl>
+</div>
+</div>
+<h3>Film-specific metadata on disk</h3>
+<p>Keep the existing v001, k001 and t001 directory convention. The versioned episode plan lists scenes and shots. Each shot stores its specifications, stills, takes, append-only review events and an atomically written selection.json with the current approved specification, keyframe and video take. Final assembly uses an immutable manifest of approved takes. Maintain one file lock per shot or episode review; verify the expected version on every approval.</p>
+<details><summary>Example payload and checkpoint</summary>
+<div class="structure"><pre><code>payload for film_clip
+{
+  "story": "quan-khi",
+  "episode": "0001",
+  "scene": "001",
+  "shot": "003",
+  "version": "v001",
+  "keyframe": "k001",
+  "take": "t002"
+}</code></pre>
+<pre><code>checkpoint
+{
+  "approval_id": "review-009",
+  "prompt_id": "…",
+  "input_hash": "…",
+  "stage": "copied",
+  "output": "…/t002/clip.mp4",
+  "manifest": "…/t002/result.json"
+}</code></pre></div>
+<p>These are proposed fields for existing JSON columns. The approval itself is a durable review record beside the media. A replay uses the checkpoint and output manifest to reconcile existing results.</p>
+</details>
+<h3>Existing worker states</h3>
+<div class="state-list">
+<div><b>pending</b><span>Ready when dependencies are done, run_after has passed and resources fit. blocked_reason explains delays.</span></div>
+<div><b>running</b><span>The kernel claims the row and the detached executor holds its job lock.</span></div>
+<div><b>done</b><span>The operation completed and its output manifest is registered in the checkpoint.</span></div>
+<div><b>failed</b><span>Fatal outcome, requires an operator retry or resolution.</span></div>
+</div>
+<p>Retry and Cooldown return the row to pending with a future run_after. Human review is recorded in the separate file metadata. A technically successful clip can be a done job while its video take is rejected by the reviewer.</p>
+<figure>
+<div class="ve-table"><table>
+<thead><tr><th>Job</th><th>Kind</th><th>Target</th><th>Status</th><th>Depends on</th></tr></thead>
+<tbody>
+<tr><td>201</td><td>film_plan</td><td>Episode 0001</td><td>done</td><td>—</td></tr>
+<tr><td>202</td><td>film_keyframe</td><td>S01/003/v001/k001</td><td>done</td><td>201</td></tr>
+<tr><td>203</td><td>film_clip</td><td>S01/003/v001/t001</td><td>done</td><td>202</td></tr>
+<tr><td>204</td><td>film_check</td><td>S01/003/v001/t001</td><td>done</td><td>203</td></tr>
+<tr><td>205</td><td>film_clip</td><td>S01/003/v001/t002</td><td>pending</td><td>202</td></tr>
+<tr><td>206</td><td>film_check</td><td>S01/003/v001/t002</td><td>pending</td><td>205</td></tr>
+</tbody></table></div>
+<figcaption>Illustrative jobs. A human approved k001 and then rejected video t001. Their retake request submits a new clip and check chain, preserving both original job checkpoints.</figcaption>
+</figure>
+<h3>Reuse the dispatcher and locks</h3>
+<figure>
+<div class="gates">
+<div><b>Register kinds</b><span>Use the existing jobs.json resources, max_concurrent, retry_after_min and Handler.can_start checks.</span></div>
+<div><b>Claim and run</b><span>The dispatcher already has its admission lock, transactional claim and per-job executor lock. Reuse the remote GPU job lock and configure film kinds with measured peak resource estimates.</span></div>
+<div><b>Recover</b><span>Context.save checkpoints survive restart. Reconcile the remote prompt and validated output manifest before submitting a new GPU render.</span></div>
+</div>
+<figcaption>One existing dispatcher and one job store serve audiobook, dubbing, ingestion and AI film work. Film handlers add domain-specific admission and idempotency.</figcaption>
+</figure>
+<ul class="check-list">
+<li><b>Schedule.</b> Keep the confirmed 10-minute dispatch cron interval initially. Measure the idle gap between shot jobs during the pilot. The dispatcher remains the only job admission path.</li>
+<li><b>GPU coordination.</b> Film jobs use ordinary resource admission: each dispatcher tick reads available VRAM and RAM and compares them with the pending kind’s configured peak. The owner intends to disable other GPU job kinds during film production, then allow active jobs to finish. Keep each film GPU kind at max_concurrent = 1 initially. Avoid holding GPU resources during human review.</li>
+<li><b>ComfyUI API.</b> Access the loopback service via SSH. Submit a pinned workflow, checkpoint its prompt_id, check queue/history and stage results on the NAS. <a href="https://docs.comfy.org/development/comfyui-server/comms_routes">ComfyUI routes</a></li>
+<li><b>Human actions.</b> Under the shot lock, save the approval and submit the next chain with deterministic job keys. If a UI action is interrupted between the file write and job submission, retry the same approval and reconcile missing jobs idempotently. The existing rule that a handler does not enqueue other jobs is preserved.</li>
+<li><b>Merge gate.</b> The owner’s final shot approval action can submit the merge job once all shots have selected approved takes. The handler verifies the frozen manifest again before assembly. If a shot selection changes, enqueue a new export version.</li>
+</ul>
+<h3>Provisional GPU resource admission estimates</h3>
+<div class="rows" role="table" aria-label="Estimated free capacity per GPU job kind">
+ <div class="row head" role="row"><span>Job kind</span><span>Initial free VRAM target</span><span>Free WSL RAM target</span></div>
+ <div class="row" role="row"><strong>film_reference / film_keyframe</strong><span><span class="ml">VRAM</span>13 GiB</span><span class="basis"><span class="ml">WSL RAM</span>8 GiB</span></div>
+ <div class="row" role="row"><strong>film_clip (Wan 2.2 5B)</strong><span><span class="ml">VRAM</span>14 GiB</span><span class="basis"><span class="ml">WSL RAM</span>10 GiB</span></div>
+ <div class="row" role="row"><strong>film_voice (VieNeu-TTS)</strong><span><span class="ml">VRAM</span>4 GiB</span><span class="basis"><span class="ml">WSL RAM</span>3 GiB</span></div>
+ <div class="row" role="row"><strong>audiobook_render</strong><span><span class="ml">VRAM</span>4 GiB</span><span class="basis"><span class="ml">WSL RAM</span>3 GiB · existing configuration</span></div>
+</div>
+<p>These numbers are proposed conservative <code>peak</code> admission thresholds, pending a local benchmark. A third-party RTX 4080 cold FLUX.2 Klein 4B test reported about 12.1 GiB peak VRAM. Wan 2.2 5B supports native memory offloading, and the intentionally conservative threshold budgets headroom for our 720p production workflow. <a href="https://noxengine.dev/benchmarks/benchmark4080/">RTX 4080 FLUX benchmark</a> · <a href="https://docs.comfy.org/tutorials/video/wan/wan2_2">Wan 2.2 workflow</a></p>
+<p>Measure peak GPU memory and WSL available RAM through model loading, denoising, decoding and preview export on the three representative test shots. Update jobs.json from observed peaks plus margin. Since probes are snapshots and a running job can allocate more memory later, manually dedicate the GPU during pilot production. The dispatcher still checks real free resources when any other GPU kind is enabled.</p>
+</section>
+<section id="review">
+<div class="sec-head"><p class="ve-label">Review experience</p><h2>One review inbox, with approvals grouped by scene</h2></div>
+<p>The confirmed approach is a lightweight responsive FastAPI web application running on the NAS with templates and ordinary browser JavaScript. Tailscale Serve can expose the interface privately via HTTPS to your phone, tablet and desktop. The NAS streams video using HTTP range responses for seeking. <a href="https://tailscale.com/docs/reference/tailscale-cli/serve">Tailscale Serve</a> · <a href="https://www.starlette.io/responses/">Starlette file responses</a></p>
+<figure>
+<div class="ui-samples">
+<div class="review-mock" aria-label="Illustrative storyboard review interface">
+<div class="bar"><strong>Storyboard</strong><span>Scene 1 / 5</span></div>
+<div class="inner">
+<div class="scene-title">Hospital awakening</div><span class="muted">Illustrative layout · 4 candidate stills</span>
+<div class="shot-list">
+<div class="shot selected"><div class="preview">Keyframe<br>wide shot</div><b>01 · 6 s</b><span class="state">Selected for approval</span></div>
+<div class="shot selected"><div class="preview">Keyframe<br>close-up</div><b>02 · 5 s</b><span class="state">Selected for approval</span></div>
+<div class="shot"><div class="preview">Keyframe<br>reaction</div><b>03 · 6 s</b><span class="state">Request change</span></div>
+<div class="shot selected"><div class="preview">Keyframe<br>medium shot</div><b>04 · 5 s</b><span class="state">Selected for approval</span></div>
+</div>
+<div class="actions"><span class="action primary">Approve 3 selected</span><span class="action">Revise shot 03</span></div>
+</div></div>
+<div class="review-mock" aria-label="Illustrative individual video review interface">
+<div class="bar"><strong>Video review</strong><span>2 / 7 reviewed</span></div>
+<div class="inner">
+<div class="scene-title">Hospital · Shot 03 · Take 2</div><span class="muted">Illustrative layout · 6 s clip</span>
+<div class="player"><div class="preview">▶<br>Generated video preview</div><div class="seek"></div><span class="muted">0:03 / 0:06</span></div>
+<div class="info"><b>Approved intent</b><span>Slow reaction close-up, maintain wardrobe and eyeline.</span></div>
+<div class="info"><b>Review aids</b><span>Keyframe comparison · candidate history · technical warnings</span></div>
+<div class="actions"><span class="action primary">Approve &amp; next</span><span class="action">Request retake</span></div>
+</div></div>
+</div>
+<figcaption>Illustrative UI wireframes. Actual generated stills and video clips will populate the review screens. A scene storyboard is approved as a batch, while every rendered video requires its own explicit approval.</figcaption>
+</figure>
+<div class="structure">
+<div>
+<h3>Human workflow</h3>
+<dl class="detail-list">
+<div><dt>Inbox and dashboard</dt><dd>Show pending cast, storyboard, video and final film approvals. Scene cards show approved, rendering and awaiting-review counts. Open the next item directly.</dd></div>
+<div><dt>Storyboard</dt><dd>Contact sheet, tap to zoom, reference comparison, scene duration and motion prompts. Batch approve selected valid shots and add feedback directly on each rejected shot.</dd></div>
+<div><dt>Generated clip</dt><dd>One video player with scrubbing, full-screen, loop, reference still and original instruction. Approve or request retake with a short reason. Move to the next shot after saving. Keyboard shortcuts for desktop.</dd></div>
+<div><dt>Final approval</dt><dd>Watch the assembled episode with subtitles, identify any affected shot by timestamp, rework it and review the revised final export before publishing.</dd></div>
+</dl>
+</div>
+<div>
+<h3>API contract (proposal)</h3>
+<pre><code>GET  /api/episodes
+GET  /api/episodes/{id}/scenes
+GET  /api/review/inbox
+GET  /api/artifacts/{id}/preview
+POST /api/reviews
+     artifact_id, expected_revision,
+     verdict, feedback
+POST /api/scenes/{id}/approve-stills
+     approved_artifact_ids
+GET  /api/jobs?episode_id=...
+POST /api/jobs/{id}/retry</code></pre>
+<p>Use a signed-in private user session, restrict access to the owner, validate every media path through its database artifact record and protect state-changing requests. Store review decisions in versioned JSON files and submit authorized job chains through JobStore before returning success. The worker can continue processing approved shots while a phone is offline.</p>
+<p>For the MVP, poll the job overview every few seconds. Serve H.264/AAC MP4 review proxies or an inline compatible source with seek support. Generate thumbnails and proxies on the NAS after render completion.</p>
+</div>
+</div>
+</section>
+
+<section id="delivery">
+<div class="sec-head"><p class="ve-label">Delivery plan</p><h2>Build a three-shot vertical slice before scaling</h2></div>
+<div class="phase-list">
+<article><h3>1. Reproducible GPU setup</h3><p>Verify actual physical-disk free space, pin ComfyUI and model revisions. Generate a face reference, a reference-conditioned keyframe and a short local clip. Measure time, VRAM, system RAM and quality.</p></article>
+<article><h3>2. Durable jobs and approvals</h3><p>Register film kinds with the existing job kernel, define versioned file contracts and test checkpoint recovery. Simulate worker interruption, duplicate claim, stale approval and a rejected take. Expose CLI status and retry.</p></article>
+<article><h3>3. Review UI and 3-shot scene</h3><p>Build the NAS review inbox and media player. Generate three representative approved storyboard shots. Test per-take rejection, retake, whole scene approval, reboot recovery and final merge.</p></article>
+<article><h3>4. Chapter 1 pilot</h3><p>Complete the 3–4 minute episode after validating the review process and resource admission. Calibrate timings and retention, then plan the next chapter using the reusable cast.</p></article>
+</div>
+<figcaption>The architecture choices are recorded. The proposed implementation phases will be validated during the Chapter 1 pilot.</figcaption>
+</section>
+
+<section id="decisions">
+<div class="sec-head"><p class="ve-label">Confirmed</p><h2>Agreed technical decisions</h2></div>
+<p><b>Confirmed:</b> reuse the existing state/jobs.sqlite3 jobs table and dispatcher, with no additional database table. Preserve the v001/k001/t001 directory structure.</p>
+<p><b>Confirmed review interface:</b> NAS FastAPI app with Tailscale Serve. <b>Confirmed retention:</b> 14 days after final approval, then clean unreferenced files.</p>
+<p><b>GPU scheduling feedback:</b> estimate each film kind's resource peak and use the existing dispatcher to check live free resources. In practice the owner intends to dedicate the GPU manually by disabling other GPU job kinds and letting existing work finish. Exact peak thresholds remain subject to measurement.</p>
+<p><b>Dispatcher interval:</b> keep the existing 10-minute cron tick initially. Measure queue delay during the pilot before considering changes.</p>
+
+</section>
+<section class="sources" aria-label="Sources">
+<p class="ve-label">Sources</p>
+<p>Tellio README at 5704333, <code>kernel/store.py</code>, <code>kernel/dispatcher.py</code>, <code>kernel/context.py</code>, <code>kernel/registry.py</code>, <code>adapters/gpu.py</code>, <code>config/jobs.json</code> and read-only NAS/GPU checks from 20 December 2026. Models and paths for the new film pipeline are proposed.</p>
+<p><a href="https://docs.comfy.org/tutorials/flux/flux-2-klein">FLUX.2 Klein</a> · <a href="https://docs.comfy.org/tutorials/video/wan/wan2_2">Wan 2.2</a> · <a href="https://docs.comfy.org/development/comfyui-server/comms_routes">ComfyUI local server</a> · <a href="https://tailscale.com/docs/reference/tailscale-cli/serve">Tailscale Serve</a> · <a href="https://www.starlette.io/responses/">Starlette responses</a></p>
+<p><a href="index.html">Return to the agreed creative workflow</a></p>
+</section>
+</main>
+</body>
+</html>

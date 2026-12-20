@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en" data-register="blueprint">
+<head>
+<title>Quan Khí AI Film</title>
+<meta name="description" content="A local-first production plan for a cinematic adaptation of Quan Khí, with reusable characters, shot generation and a quality review workflow.">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+body{font-size:16px}
+main{max-width:920px;padding-top:var(--s-5)}
+header .lead{max-width:57ch}
+header{margin-bottom:var(--s-3)}
+header .lead{margin-bottom:var(--s-2)}
+header .pilot-meta{font-size:14px;color:var(--text-dim);margin:var(--s-2) 0}
+.hero{margin-top:calc(var(--s-3) - var(--s-8))}
+.hero .frame{background:var(--surface);max-width:580px;padding:var(--s-3)}
+.hero .ve-player{margin-top:var(--s-2);max-width:580px}
+.hero .frame svg{max-width:100%;height:auto}
+.asset-system{display:grid;grid-template-columns:minmax(0,1.2fr) 50px minmax(0,1fr);gap:var(--s-3);align-items:center}
+.asset-library{border:1px solid var(--border-bright);border-radius:var(--r-2);padding:var(--s-4);background:var(--surface)}
+.asset-library h3,.shot-sample h3{margin:0 0 var(--s-3);font-size:17px}
+.asset-row{border-top:1px solid var(--border);padding:var(--s-3) 0}
+.asset-row:last-child{padding-bottom:0}
+.asset-row b{display:block;font-size:15px;font-weight:600}
+.asset-row span{display:block;color:var(--text-dim);font-size:14px;line-height:1.45}
+.asset-arrow{display:block;width:100%;height:18px;color:var(--accent)}
+.asset-arrow .down{display:none}
+.shot-sample{border:1px solid var(--accent);border-radius:var(--r-2);background:var(--accent-dim);padding:var(--s-4);min-width:0}
+.shot-sample dl{display:grid;grid-template-columns:1fr;gap:var(--s-3);margin:0;font-size:14px}
+.shot-sample dt{font-size:13px;color:var(--text-dim);font-weight:500}
+.shot-sample dd{margin:0;color:var(--text)}
+.route{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-4);align-items:stretch}
+.route-step{border-top:2px solid var(--border-bright);padding:var(--s-4) 0;min-width:0}
+.route-step.primary{border-color:var(--accent)}
+.route-step h3{margin:var(--s-2) 0;font-size:18px;line-height:1.25}
+.route-step p{font-size:14px;line-height:1.5;color:var(--text-dim);margin:var(--s-2) 0 0}
+.route-step .route-condition{font-size:13px;font-weight:600;color:var(--text);min-height:2.4em}
+.service-list{border-block:1px solid var(--border-bright)}
+.service-row{display:grid;grid-template-columns:1.05fr 1.35fr 1.2fr;gap:var(--s-4);align-items:start;padding:var(--s-3) var(--s-2);border-bottom:1px solid var(--border);min-width:0}
+.service-row:last-child{border-bottom:none}
+.service-row strong{font-size:15px;font-weight:600;line-height:1.35}
+.service-row span{font-size:14px;line-height:1.45;min-width:0;overflow-wrap:anywhere}
+.service-row span.alt{color:var(--text-dim)}
+.service-head{font-size:13px;color:var(--text-dim);font-weight:600}
+.service-mobile{display:none}
+.timeline{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--s-3);padding-top:var(--s-3);border-top:1px solid var(--border-bright)}
+.scene{position:relative;min-width:0}
+.scene:before{content:"";display:block;width:8px;height:8px;border:1px solid var(--accent);background:var(--bg);position:absolute;top:calc(-1 * var(--s-3) - 4px);left:0;border-radius:50%}
+.scene time{display:block;margin-bottom:var(--s-2);font-size:13px;color:var(--text-dim);font-variant-numeric:tabular-nums}
+.scene h3{font-size:15px;line-height:1.25;margin:0 0 var(--s-2)}
+.scene p{font-size:14px;color:var(--text-dim);line-height:1.45;margin:0}
+.review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3) var(--s-6);border-top:1px solid var(--border-bright);padding-top:var(--s-3)}
+.review-item{display:grid;grid-template-columns:18px 1fr;align-items:start;gap:var(--s-2);padding:var(--s-2) 0}
+.review-item i{display:block;border:1.5px solid var(--accent);width:13px;height:13px;margin-top:4px;position:relative}
+.review-item i:after{content:"";width:6px;height:3px;position:absolute;top:2px;left:2px;border-bottom:1.5px solid var(--accent);border-left:1.5px solid var(--accent);transform:rotate(-45deg)}
+.review-item b{display:block;font-size:15px}
+.review-item span{display:block;font-size:14px;color:var(--text-dim)}
+.next-gates{display:flex;gap:var(--s-2);flex-wrap:wrap;margin-top:var(--s-3)}
+.next-gates span{border:1px solid var(--border-bright);border-radius:var(--r-1);padding:var(--s-2) var(--s-3);font-size:14px}
+.sources p{font-size:14px;line-height:1.6}
+@media(max-width:620px){
+  main{padding-inline:16px}
+  .hero .frame{margin-inline:-10px;padding:1px}
+  .hero .frame svg{max-width:none}
+  .asset-system{grid-template-columns:minmax(0,1fr);gap:var(--s-2)}
+  .asset-arrow{height:34px;width:20px;margin:auto}
+  .asset-arrow .across{display:none}.asset-arrow .down{display:inline}
+  .route{grid-template-columns:minmax(0,1fr);gap:var(--s-2)}
+  .route-step{padding:var(--s-3) 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:var(--s-2) var(--s-3);align-items:start}
+  .route-step .route-condition{min-height:auto;grid-column:1/-1}
+  .route-step h3,.route-step p{margin:0}
+  .service-head{display:none}
+  .service-row{grid-template-columns:minmax(0,1fr);gap:var(--s-1);padding:var(--s-3) 0}
+  .service-mobile{display:inline;color:var(--text-dim);font-size:13px}
+  .timeline{grid-template-columns:minmax(0,1fr);border-top:none;border-left:1px solid var(--border-bright);padding:0 0 0 var(--s-4);margin-left:4px;gap:var(--s-5)}
+  .scene:before{top:5px;left:calc(-1 * var(--s-4) - 4px)}
+  .scene time{margin-bottom:var(--s-1)}
+  .review-grid{grid-template-columns:minmax(0,1fr);gap:var(--s-1)}
+}
+
+.estimate-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-4);padding:var(--s-3) 0;border-block:1px solid var(--border-bright);margin-bottom:var(--s-4)}
+.estimate-summary .metric{min-width:0}
+.estimate-summary .metric + .metric{border-left:1px solid var(--border);padding-left:var(--s-4)}
+.estimate-summary .metric b{display:block;font-size:clamp(22px,3vw,32px);font-weight:600;line-height:1.12;font-variant-numeric:tabular-nums}
+.estimate-summary .metric span{display:block;margin-top:var(--s-2);font-size:14px;color:var(--text-dim);line-height:1.4}
+.estimate-summary .metric:first-child b{color:var(--accent)}
+.estimate-list{border-top:1px solid var(--border-bright)}
+.estimate-row{display:grid;grid-template-columns:1.05fr .8fr .93fr 1.6fr;gap:var(--s-3);align-items:start;padding:var(--s-3) 0;border-bottom:1px solid var(--border);font-size:14px;line-height:1.45}
+.estimate-row strong{font-size:15px;font-weight:600;line-height:1.35}
+.estimate-row .time-value{font-variant-numeric:tabular-nums}
+.estimate-row .basis{color:var(--text-dim)}
+.estimate-row .mobile-label{display:none}
+.estimate-head{font-weight:600;color:var(--text-dim);font-size:13px}
+.estimate-total{font-weight:600}
+.estimate-row.video-row .time-value:nth-child(3){color:var(--accent);font-weight:600}
+.estimate-assumptions{margin-top:var(--s-4);max-width:65ch}
+.estimate-assumptions p{font-size:14px;color:var(--text-dim);margin-top:var(--s-2)}
+.estimate-assumptions summary{cursor:pointer}
+@media(max-width:620px){
+  .estimate-summary{grid-template-columns:1fr 1fr;gap:var(--s-3)}
+  .estimate-summary .metric:first-child{grid-column:1/-1;border-bottom:1px solid var(--border);padding-bottom:var(--s-3)}
+  .estimate-summary .metric:nth-child(2){border-left:0;padding-left:0}
+  .estimate-summary .metric:nth-child(3){padding-left:var(--s-3)}
+  .estimate-row{grid-template-columns:1fr 1fr;gap:var(--s-2) var(--s-3);padding:var(--s-3) 0}
+  .estimate-row strong,.estimate-row .basis{grid-column:1/-1}
+  .estimate-row .mobile-label{display:block;color:var(--text-dim);font-size:12px;font-weight:400;margin-bottom:2px}
+  .estimate-head{display:none}
+}
+
+.approval-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3) var(--s-5);border-top:1px solid var(--border-bright);padding-top:var(--s-3)}
+.approval-checks div{min-width:0}
+.approval-checks b{font-size:16px;display:block;margin-bottom:var(--s-1)}
+.approval-checks span{font-size:14px;color:var(--text-dim);line-height:1.5}
+.storyboard-example{border-block:1px solid var(--border-bright);padding:var(--s-3) 0;margin-top:var(--s-4)}
+.storyboard-example h3{font-size:17px;margin-bottom:var(--s-3)}
+.storyboard-example .shot-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-3)}
+.storyboard-example .shot-card{border-top:2px solid var(--border-bright);padding-top:var(--s-2)}
+.storyboard-example .shot-card strong{display:block;font-size:15px;line-height:1.35}
+.storyboard-example .shot-card small{display:block;color:var(--text-dim);font-size:13px;margin:var(--s-1) 0}
+.storyboard-example .shot-card p{font-size:14px;line-height:1.45;margin-top:var(--s-1)}
+.storyboard-note{font-size:14px;color:var(--text-dim);margin-top:var(--s-3);max-width:65ch}
+.storyboard-example .shot-card .status{display:inline-block;color:var(--accent);font-size:13px;font-weight:600;margin-top:var(--s-2)}
+.approval-savings{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:var(--s-4);border-top:1px solid var(--border-bright);padding:var(--s-4) 0}
+.approval-savings b{display:block;color:var(--accent);font-size:clamp(23px,3vw,34px);line-height:1.1;white-space:nowrap}
+.approval-savings p{font-size:14px;color:var(--text-dim);line-height:1.45}
+@media(max-width:620px){
+  .approval-checks{grid-template-columns:1fr}
+  .storyboard-example .shot-cards{grid-template-columns:1fr}
+  .approval-savings{grid-template-columns:1fr;gap:var(--s-2)}
+}
+
+.decision-list{border-top:1px solid var(--border-bright);margin:0}
+.decision-list div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:var(--s-3);padding:var(--s-3) 0;border-bottom:1px solid var(--border)}
+.decision-list dt{font-weight:600;font-size:15px}
+.decision-list dd{margin:0;font-size:16px;line-height:1.45}
+@media(max-width:620px){.decision-list div{grid-template-columns:1fr;gap:var(--s-1)}.decision-list dt{color:var(--text-dim);font-size:14px}}
+</style>
+</head>
+<body>
+<nav class="ve-toc" aria-label="Sections"><div><a href="#workflow">Workflow</a><a href="#approval">Storyboard</a><a href="#estimate">Estimate</a><a href="#consistency">Consistency</a><a href="#models">Models</a><a href="#chapter">Chapter 1</a><a href="#quality">Shot review</a><a href="#decisions">Decisions</a><a href="technical.html">Technical design</a></div><span class="pos"></span></nav>
+<main>
+<header>
+<p class="eyebrow">Production plan · Chapter 1 of Quan Khí</p>
+<h1>Quan Khí AI film</h1>
+<p class="lead">Approve the storyboard before rendering and <b>watch and approve every generated video shot</b> before assembly.</p>
+<p class="pilot-meta">Chapter 1 — Gạch đập vào đầu · 3–4 min realistic live-action pilot · 30–40 shots · RTX 4080 SUPER 16 GB · <a href="#estimate">70–135 min human review target</a></p>
+</header>
+<figure id="workflow" class="hero ve-steps">
+  <ve-flow label="Chapter text becomes a screenplay. Approved visual references and dialogue timing feed the shot plan. Humans approve the storyboard before expensive Wan video generation. Every generated video clip is watched and approved by a human before editing. The merged episode receives a final human review.">
+    <ve-node id="chapter" at="1 1" shape="db" sub="Tellio text" data-s="1">Chapter text</ve-node>
+    <ve-node id="screenplay" at="1 2" sub="GPT Plus" data-s="1" data-ref="screenplay">Screenplay</ve-node>
+    <ve-node id="references" at="1 3" shape="db" sub="FLUX.2 klein" data-s="2" data-ref="references">Cast &amp; locations</ve-node>
+    <ve-node id="voice" at="2 2" sub="VieNeu-TTS" data-s="2" data-ref="voice">Voice timing</ve-node>
+    <ve-node id="keyframe" at="2 3" sub="GPT + FLUX" data-s="3" data-ref="references keyframe">Shot &amp; keyframe</ve-node>
+    <ve-node id="approval" at="2 4" key sub="Human review" data-s="4" data-ref="approval">Approve still</ve-node>
+    <ve-node id="animate" at="2 5" sub="Wan 2.2 · local" data-s="5" data-ref="animate">Video clip</ve-node>
+    <ve-node id="edit" at="1 6" sub="FFmpeg" data-s="7" data-ref="edit">Edit &amp; effects</ve-node>
+    <ve-node id="review" at="1 5" key sub="Human review" data-s="6" data-ref="review">Approve video</ve-node>
+    <ve-node id="film" at="2 6" sub="Human review" data-s="7">Final episode</ve-node>
+    <ve-edge from="chapter" to="screenplay" label="adapt" data-s="1"/>
+    <ve-edge from="screenplay" to="references" label="cast" data-s="2"/>
+    <ve-edge from="screenplay" to="voice" label="record" data-s="2"/>
+    <ve-edge from="references" to="keyframe" label="guide" data-s="3"/>
+    <ve-edge from="voice" to="keyframe" label="time" data-s="3"/>
+    <ve-edge from="keyframe" to="approval" label="inspect" data-s="4"/>
+    <ve-edge from="approval" to="animate" label="approved" hot data-s="5"/>
+    <ve-edge from="animate" to="review" label="inspect" data-s="6"/>
+    <ve-edge from="review" to="edit" label="approved" data-s="7"/>
+    <ve-edge from="edit" to="film" label="export" data-s="7"/>
+  </ve-flow>
+  <div class="ve-player">
+    <ol class="ve-cap">
+      <li data-n="1/7">Codex creates the 3–4 minute realistic live-action screenplay and structured shot plan from the chapter. Approve the story outline in one pass. <b>Human: 5–10 min · automated work: 12–25 min.</b></li>
+      <li data-n="2/7">Generate reusable reference sheets and character voices, then approve them as one group. Subsequent episodes reuse these assets. <b>Human: 20–40 min · automated work: 22–56 min.</b></li>
+      <li data-n="3/7">Generate inexpensive candidate keyframes using the structured shot list and approved series references. <b>Human: none · automated work: 25–65 min.</b></li>
+      <li data-n="4/7">Review each scene’s storyboard as a batch, then request changes only for individual shots. Approved shot revisions become eligible for rendering. <b>Human: 15–30 min · corrections: 10–20 min.</b></li>
+      <li data-n="5/7">After three representative test shots, the NAS queues approved shot revisions for Wan scene by scene. Use free cloud credits only if local quality requires it. <b>Human: none during batch rendering · automated work: 3–6 h.</b></li>
+      <li data-n="6/7">As each scene’s clips become available, watch every generated video clip and approve or reject its specific take. Re-render rejected shots from your feedback. <b>Human: 25–45 min · automated work: 1 h 40 min–3 h 30 min.</b></li>
+      <li data-n="7/7">Assemble only individually approved video takes, voice, effects, sound and subtitles. You watch and approve the full merged video. <b>Human: 5–10 min · automated work: 23–60 min.</b></li>
+    </ol>
+    <button data-go="-1" aria-label="Previous step">‹</button><button data-play>Play</button><input type="range" aria-label="Workflow step"><button data-go="1" aria-label="Next step">›</button>
+  </div>
+  <figcaption>Two shot-level human approvals are required: approve the still storyboard before rendering, then approve the generated video take before assembly. Review the merged film after export.</figcaption>
+</figure>
+<section id="approval" aria-labelledby="approval-title">
+<div class="sec-head"><p class="ve-label">Before GPU rendering</p><h2 id="approval-title">Approve the storyboard, scene by scene</h2></div>
+<p>Codex prepares a visual review pack with one or more candidate stills for every proposed shot, grouped in story order. Review each of the five scenes as a separate batch, grouped in story order. After the three representative test shots are approved, each approved shot can enter the video queue without waiting for unrelated storyboard corrections.</p>
+<figure>
+<div class="approval-checks" data-ref="approval">
+  <div><b>Keyframe and identity</b><span>Inspect the actual image, approved character references, face, wardrobe, age, props and setting.</span></div>
+  <div><b>Action and camera</b><span>Check the intended gesture, expression, framing, camera movement and start/end poses when needed.</span></div>
+  <div><b>Adjacent shots</b><span>Compare neighbouring frames for consistent lighting, eyelines, screen direction and visual style.</span></div>
+  <div><b>Timing and dialogue</b><span>Preview the narration/dialogue and planned duration against the shot description.</span></div>
+</div>
+<div class="storyboard-example">
+<h3>Example review pack · Hospital scene</h3>
+<div class="shot-cards">
+  <div class="shot-card"><strong>Shot 01 · Hospital establishing</strong><small>6 s · wide shot</small><p>Room, bed, visitors and lighting. Compare the hospital reference.</p><span class="status">Review keyframe</span></div>
+  <div class="shot-card"><strong>Shot 02 · Vương Trạch Vinh</strong><small>5 s · close-up</small><p>His injury, expression and cast identity. Verify the eyeline.</p><span class="status">Review keyframe</span></div>
+  <div class="shot-card"><strong>Shot 03 · Tiễn Đại Phú</strong><small>6 s · reaction shot</small><p>Consistent face and wardrobe. Verify placement of the aura effect.</p><span class="status">Review keyframe</span></div>
+</div>
+<p class="storyboard-note">Illustrative shot descriptions for the review pack. In production, each shot includes its generated still and any alternatives. Approve the valid shots in each scene together and request corrections for the specific images or actions that fail.</p>
+</div>
+<div class="approval-savings"><b>25–50 min</b><p>Potential video GPU time avoided if the still-image review catches five problems before rendering. Illustration based on 5–10 minutes per video attempt.</p></div>
+<figcaption>Use the inexpensive storyboard review to prevent avoidable GPU retakes before the first video batch.</figcaption>
+</figure>
+<p>Approval belongs to a specific version of the shot, including the keyframe, cast and location references, action, camera direction and duration. Changing those creative inputs sends that shot back to the storyboard review. Approved shots become eligible for the GPU queue.</p>
+<p>For the experimental pilot, render three approved representative shots first (a close-up, multi-character scene and difficult motion). Review these motion tests before releasing the rest. A successful test clip can be part of the final cut. Budget additional time only if an extra preview or different settings are needed.</p>
+</section>
+<section id="estimate" aria-labelledby="estimate-title">
+<div class="sec-head"><p class="ve-label">Automation-first target</p><h2 id="estimate-title">Human review takes 70–135 minutes per pilot</h2></div>
+<p>The proposed pipeline automates creative preparation, generation, bounded retakes and editing, with human storyboard approval before expensive rendering and individual video approval before assembly. Budget up to 53 full video generation attempts for a 3½-minute, 35-shot pilot.</p>
+<div class="estimate-summary" aria-label="Proposed automated pilot time estimate">
+  <div class="metric"><b>70–135 min</b><span>Human input, first chapter with new cast</span></div>
+  <div class="metric"><b>6–13¼ h</b><span>Agent work and local processing</span></div>
+  <div class="metric"><b>7½–15½ h</b><span>Sequential production budget</span></div>
+</div>
+<figure>
+<div class="estimate-list" role="table" aria-label="Estimated automated time per workflow step">
+  <div class="estimate-row estimate-head" role="row"><span role="columnheader">Step</span><span role="columnheader">Human time</span><span role="columnheader">Automated work</span><span role="columnheader">Workload / basis</span></div>
+  <div class="estimate-row" role="row" data-ref="screenplay"><strong role="rowheader">Chapter text</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>0 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>2–5 min</span><span role="cell" class="basis">Use existing Tellio text and extract story context automatically.</span></div>
+  <div class="estimate-row" role="row" data-ref="screenplay"><strong role="rowheader">Screenplay</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>5–10 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>10–20 min</span><span role="cell" class="basis">Codex writes scene and shot specifications. Approve the outline once.</span></div>
+  <div class="estimate-row" role="row" data-ref="references"><strong role="rowheader">Cast &amp; locations</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>15–30 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>15–40 min</span><span role="cell" class="basis">Agent produces reference sheets with FLUX.2. Approve a reusable cast and locations.</span></div>
+  <div class="estimate-row" role="row" data-ref="voice"><strong role="rowheader">Voice timing</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>5–10 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>7–16 min</span><span role="cell" class="basis">Generate and time dialogue using VieNeu-TTS. Approve new voices once.</span></div>
+  <div class="estimate-row" role="row" data-ref="keyframe"><strong role="rowheader">Shots &amp; keyframes</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>0 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>25–65 min</span><span role="cell" class="basis">Generate candidate keyframes for 35 shots using the approved reference IDs.</span></div>
+  <div class="estimate-row" role="row" data-ref="approval"><strong role="rowheader">Storyboard approval</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>15–30 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>10–20 min</span><span role="cell" class="basis">Review by scene. Regenerate only rejected keyframes and re-approve those shots.</span></div>
+  <div class="estimate-row video-row" role="row" data-ref="animate"><strong role="rowheader">Video clips</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>0 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>3–6 h</span><span role="cell" class="basis">Queue and render 35 approved 5–6-second local clips.</span></div>
+  <div class="estimate-row" role="row" data-ref="review"><strong role="rowheader">Review &amp; retakes</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>25–45 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>1 h 40 min–3 h 30 min</span><span role="cell" class="basis">Watch and approve every playable take. Allow 30–50 seconds per take for up to 53 takes, including retakes.</span></div>
+  <div class="estimate-row" role="row" data-ref="edit"><strong role="rowheader">Edit &amp; effects</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>0 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>20–50 min</span><span role="cell" class="basis">Merge only human-approved video takes, using scripted cuts, audio, effects, upscale and subtitles.</span></div>
+  <div class="estimate-row" role="row"><strong role="rowheader">Final episode</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>5–10 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>3–10 min</span><span role="cell" class="basis">Export and approve the complete pilot.</span></div>
+  <div class="estimate-row estimate-total" role="row"><strong role="rowheader">Total</strong><span role="cell" class="time-value"><span class="mobile-label">Human time</span>70–135 min</span><span role="cell" class="time-value"><span class="mobile-label">Automated work</span>6 h 12 min–13 h 16 min</span><span role="cell" class="basis">Around 7½–15½ h if all tasks are sequential.</span></div>
+</div>
+<figcaption>GPU time remains the main cost. Video generation and retakes use about 4 h 25 min–8 h 50 min of GPU time. Additional generation or editing may be necessary when the planned quality fails.</figcaption>
+</figure>
+<h3>Four human checkpoints</h3>
+<div class="approval-checks">
+  <div><b>1. Story, cast and voices · 25–50 min</b><span>Approve series resources and the script together. Reuse approved resources across episodes.</span></div>
+  <div><b>2. Storyboard · 15–30 min</b><span>Required review of all intended shots before the GPU renders video. Batch approval by scene, selective still-image corrections.</span></div>
+  <div><b>3. Every generated video · 25–45 min</b><span>Watch and approve or reject each take, including newly rendered retakes. Review the first three representative clips before releasing the full pilot batch.</span></div>
+  <div><b>4. Final video · 5–10 min</b><span>Required: watch the complete episode and approve it before publication.</span></div>
+</div>
+<p><b>Recurring episodes target 50–95 minutes of human time</b> when the cast, voices, locations, effects and workflow are already approved. New assets and difficult scenes add review time.</p>
+<h3>How the automation works</h3>
+<figure>
+<ve-flow label="Approved storyboard inputs become queued video renders. Technical checks lead to human review of every video take. A human-approved take is ready to merge; a rejected take is returned for corrections and re-rendering.">
+  <ve-node id="spec" at="1 1" shape="db" sub="shot.json">Shot spec</ve-node>
+  <ve-node id="board" at="2 1" sub="FLUX.2 stills">Storyboard</ve-node>
+  <ve-node id="gate" at="2 2" key sub="Human gate">Approve still</ve-node>
+  <ve-node id="queue" at="1 2" sub="NAS · SQLite">Shot queue</ve-node>
+  <ve-node id="render" at="1 3" sub="ComfyUI API">Render clip</ve-node>
+  <ve-node id="check" at="2 3" sub="Checks + flags">Technical QC</ve-node>
+  <ve-node id="human" at="2 4" key sub="Watch each take">Human review</ve-node>
+  <ve-node id="rejected" at="1 4" sub="Feedback">Request retake</ve-node>
+  <ve-node id="accepted" at="2 5" sub="Approved version">Ready to merge</ve-node>
+  <ve-edge from="spec" to="board" label="preview"/>
+  <ve-edge from="board" to="gate" label="inspect"/>
+  <ve-edge from="gate" to="queue" label="approve" hot/>
+  <ve-edge from="queue" to="render" label="claim"/>
+  <ve-edge from="render" to="check" label="inspect"/>
+  <ve-edge from="check" to="human" label="review"/>
+  <ve-edge from="human" to="accepted" label="approve" hot/>
+  <ve-edge from="human" to="rejected" label="reject"/>
+  <ve-edge from="rejected" to="render" label="retry"/>
+</ve-flow>
+<figcaption>Rejected stills return to image generation. Rejected video takes return to the queue with the reviewer’s feedback and must be reviewed again. If the correction changes the approved keyframe, reference or intended action, request storyboard approval again. Additional takes beyond the planned 18-retake budget need a new decision.</figcaption>
+</figure>
+<p>Store consistent character and location IDs, dialogue, clip duration, framing, camera movement, generation settings, approved storyboard revision, rendered take ID and output paths. The NAS can use a durable per-shot queue to resume unfinished work after interruption. The GPU worker can claim only approved storyboard revisions. The merge job reads only the video take IDs explicitly approved by the reviewer. <a href="https://docs.comfy.org/development/overview">ComfyUI developer documentation</a></p>
+<p>Automated checks measure duration, resolution, audio timing and missing outputs. A visual model can flag sampled-frame issues against cast references and intended actions. Every playable generated clip enters the human review queue with these warnings. Playback failures can be retried automatically within the budget. Approval of visual quality is a human decision.</p>
+<p>When available within subscription limits, Codex can be used for structured creative planning and batch review. A local model can be tested as a fallback. The ChatGPT Plus subscription and separately billed OpenAI API are distinct services. <a href="https://developers.openai.com/blog/codex-as-a-platform">Codex automation</a> · <a href="https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus">Plus and API usage</a></p>
+<details class="estimate-assumptions">
+<summary>Estimation assumptions and benchmarks</summary>
+<p>This is the target for the proposed, calibrated pipeline. The manual-heavy baseline was 4 h 15 min–9 h human work. Initial workflow implementation, model downloads, engineering and tuning, approval delays and competing Tellio jobs are outside the production estimates. The first experimental pilot may need more supervision.</p>
+<p>Local generation and processing account for 4 h 55 min–10 h 31 min. Agent preparation and scripted orchestration account for an estimated 1 h 7 min–2 h 25 min. Allow another 10–20 minutes for storyboard corrections. The budget assumes one available RTX 4080 SUPER with 16 GB VRAM. Wan 2.2 TI2V-5B at approximately 720p, then upscale and edit for 1080p. At 5–10 minutes per video attempt, 35 approved shots + up to 18 retakes = at most 53 attempts in the planned budget. Actual pace depends on clip length, denoising steps, offloading and quality requirements.</p>
+<p>The <a href="https://github.com/Wan-Video/Wan2.2">Wan 2.2 project</a> reports a sub-nine-minute result for a five-second 720p clip on a consumer GPU. A separate <a href="https://github.com/QQSSYY8818/comfyui-16gb-video-guide">RTX 4080 SUPER ComfyUI test</a> reports a 70-second 121-frame image-to-video render using its own settings. These are external reference points, and timings can differ substantially.</p>
+<p><a href="https://noxengine.dev/benchmarks/benchmark4080/">RTX 4080 FLUX.2 klein benchmark</a> reports roughly 1–3 seconds for warm single-image generation in ComfyUI. Our budget allows time for reference-conditioned generation, multiple candidates, setup and saving. Human and agent work can overlap with batch rendering.</p>
+</details>
+</section>
+<section id="consistency" aria-labelledby="consistency-title">
+<div class="sec-head"><p class="ve-label">Continuity</p><h2 id="consistency-title">The same characters return in every episode</h2></div>
+<figure>
+<div class="asset-system">
+  <div class="asset-library" data-ref="references">
+    <h3>Approved series references</h3>
+    <div class="asset-row"><b>Vương Trạch Vinh</b><span>Face, profile, body proportions, wardrobe and voice.</span></div>
+    <div class="asset-row"><b>Tiễn Đại Phú · Lưu Vi · Trịnh Thu Lực</b><span>Individual character references and distinct voice profiles.</span></div>
+    <div class="asset-row"><b>Locations and visual style</b><span>Hospital, local government office, street, lighting and color palette.</span></div>
+  </div>
+  <svg class="asset-arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><defs><marker id="asset-head" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1 1L7 4 1 7" fill="none" stroke="currentColor"/></marker></defs><line class="across" x1="2" y1="50%" x2="97%" y2="50%" marker-end="url(#asset-head)"/><line class="down" x1="50%" y1="1" x2="50%" y2="97%" marker-end="url(#asset-head)"/></svg>
+  <div class="shot-sample" data-ref="keyframe">
+    <h3>Example shot · hospital</h3>
+    <dl><div><dt>Subject</dt><dd>Vương Trạch Vinh</dd></div><div><dt>Action</dt><dd>Notices Tiễn Đại Phú’s mysterious aura</dd></div><div><dt>Camera and duration</dt><dd>Slow close-up, 5 seconds</dd></div><div><dt>Effect</dt><dd>Quan khí composited after the video render</dd></div></dl>
+  </div>
+</div>
+<figcaption>Every <span class="ve-ref" data-ref="keyframe" tabindex="0">keyframe</span> inherits the <span class="ve-ref" data-ref="references" tabindex="0">approved visual references</span>; a shot describes only the required camera and action.</figcaption>
+</figure>
+</section>
+<section id="models" aria-labelledby="models-title">
+<div class="sec-head"><p class="ve-label">Generation</p><h2 id="models-title">Prefer local generation when quality passes</h2></div>
+<figure>
+<div class="route">
+  <div class="route-step primary" data-ref="animate"><div class="route-condition">Default · RTX 4080 SUPER</div><h3>Wan 2.2 5B</h3><p>Start with reference-led clips at a resolution and duration that fit in 16 GB VRAM.</p></div>
+  <div class="route-step"><div class="route-condition">If the first result fails</div><h3>Stronger local model</h3><p>Benchmark Wan 2.2 14B quantized or HunyuanVideo 1.5 for difficult motion.</p></div>
+  <div class="route-step"><div class="route-condition">If local quality remains insufficient</div><h3>Free cloud credits</h3><p>Use Seedance or Veo via its eligible free web quota for the individual shot.</p></div>
+</div>
+<figcaption>Character consistency and cinematic quality determine the route. Local render speed and memory use are measured during the pilot.</figcaption>
+</figure>
+<figure>
+<div class="service-list" role="table" aria-label="Preferred services and alternatives">
+  <div class="service-row service-head" role="row"><span role="columnheader">Task</span><span role="columnheader">Preferred</span><span role="columnheader">Alternative</span></div>
+  <div class="service-row" role="row"><strong role="cell">Screenplay & shot planning</strong><span role="cell">GPT Plus</span><span role="cell" class="alt"><span class="service-mobile">Alternative · </span>Local LLM if needed</span></div>
+  <div class="service-row" role="row"><strong role="cell">Reference images & keyframes</strong><span role="cell">FLUX.2 klein 4B FP8</span><span role="cell" class="alt"><span class="service-mobile">Alternative · </span>GPT Image</span></div>
+  <div class="service-row" role="row"><strong role="cell">Image-to-video</strong><span role="cell">Wan 2.2 5B / ComfyUI</span><span role="cell" class="alt"><span class="service-mobile">Alternative · </span>Wan 14B, HunyuanVideo 1.5, Seedance, Veo</span></div>
+  <div class="service-row" role="row"><strong role="cell">Vietnamese voice</strong><span role="cell">VieNeu-TTS (cdwhy narration)</span><span role="cell" class="alt"><span class="service-mobile">Additional · </span>Distinct character voice references</span></div>
+  <div class="service-row" role="row"><strong role="cell">Lip synchronization</strong><span role="cell">Optional MuseTalk benchmark</span><span role="cell" class="alt"><span class="service-mobile">Alternative · </span>Dialogue coverage and reaction shots</span></div>
+  <div class="service-row" role="row"><strong role="cell">Effects & assembly</strong><span role="cell">Blender / FFmpeg</span><span role="cell" class="alt"><span class="service-mobile">Optional · </span>Real-ESRGAN upscale</span></div>
+</div>
+<figcaption>Use our existing GPT Plus subscription and local tools, with zero additional paid API calls as the production budget.</figcaption>
+</figure>
+</section>
+<section id="chapter" aria-labelledby="chapter-title">
+<div class="sec-head"><p class="ve-label">Pilot</p><h2 id="chapter-title">Chapter 1 — Gạch đập vào đầu</h2></div>
+<p>The existing narration lasts 8 minutes 42 seconds. The proposed 3½-minute film condenses the full chapter into five cinematic sequences.</p>
+<figure>
+<div class="timeline" aria-label="Draft three minute thirty second episode timeline">
+  <div class="scene"><time>0:00–0:40</time><h3>Hospital awakening</h3><p>Colleagues visit Vương Trạch Vinh after his injury.</p></div>
+  <div class="scene"><time>0:40–1:00</time><h3>Brick incident</h3><p>A street argument turns into a sudden injury.</p></div>
+  <div class="scene"><time>1:00–1:40</time><h3>First quan khí</h3><p>The chief’s aura and the threat of losing his job.</p></div>
+  <div class="scene"><time>1:40–2:20</time><h3>Lưu Vi and Trịnh Thu Lực</h3><p>A stronger aura reveals a clue about political rank.</p></div>
+  <div class="scene"><time>2:20–3:30</time><h3>A new ambition</h3><p>Street observations lead to a determination to understand his ability.</p></div>
+</div>
+<figcaption>Illustrative edit timing for the proposed pilot. The screenplay and recorded dialogue will establish the final shot durations.</figcaption>
+</figure>
+</section>
+<section id="quality" aria-labelledby="quality-title">
+<div class="sec-head"><p class="ve-label">Quality</p><h2 id="quality-title">Watch and approve each generated video shot</h2></div>
+<p>Present completed video shots as each scene’s clips become available, grouped by scene. Play each take alongside the approved keyframe, action and dialogue, and approve each rendered video individually. The GPU can continue rendering other approved storyboard shots in parallel while the reviewer checks completed clips.</p>
+<figure>
+<div class="review-grid" data-ref="review">
+  <div class="review-item"><i aria-hidden="true"></i><div><b>Identity</b><span>Recognizable face and voice, including across camera angles.</span></div></div>
+  <div class="review-item"><i aria-hidden="true"></i><div><b>Movement</b><span>Natural gestures, expressions and body anatomy.</span></div></div>
+  <div class="review-item"><i aria-hidden="true"></i><div><b>Continuity</b><span>Wardrobe, location, lighting, direction and props match adjacent shots.</span></div></div>
+  <div class="review-item"><i aria-hidden="true"></i><div><b>Story and audio</b><span>The correct action, intelligible dialogue and synchronized timing.</span></div></div>
+</div>
+<div class="approval-checks" aria-label="Per-take decision">
+  <div><b>Approve video take</b><span>Save the exact approved take ID. The clip becomes eligible for the merged film.</span></div>
+  <div><b>Request retake</b><span>Save a reason, such as face drift, motion or camera. Queue a revised take and review it after rendering.</span></div>
+</div>
+<div class="next-gates" aria-label="Pilot approval milestones"><span>Approve storyboard</span><span>Approve every video shot</span><span>Approve full merged video</span></div>
+<figcaption>Inspect the first three representative clips before releasing the full pilot batch. The review queue presents the remaining takes scene by scene, and each accepted take must have explicit human approval. Assemble the film only after every shot has an approved video version, then watch the merged episode.</figcaption>
+</figure>
+</section>
+<section id="decisions" aria-labelledby="decisions-title">
+<div class="sec-head"><p class="ve-label">Confirmed</p><h2 id="decisions-title">Agreed pilot decisions</h2></div>
+<dl class="decision-list">
+  <div><dt>Pilot length</dt><dd>3–4 minute cinematic adaptation of Quan Khí Chapter 1 — Gạch đập vào đầu</dd></div>
+  <div><dt>Visual style</dt><dd>Realistic live-action drama</dd></div>
+  <div><dt>Storyboard approval</dt><dd>Approve each scene as a batch, request changes for individual shots</dd></div>
+  <div><dt>Rendered video approval</dt><dd>As each scene’s clips become available, review every individual video shot</dd></div>
+  <div><dt>Video generation</dt><dd>Local model first, free cloud credits only if quality requires them</dd></div>
+</dl>
+<p>The first chapter will test this creative direction and approval workflow. Its exact shot durations and generation settings will be determined during the pilot.</p>
+<p><a href="technical.html">Technical implementation brainstorm — code, storage, jobs and review UI</a></p>
+</section>
+<section class="sources" aria-label="Sources and planning assumptions">
+<p class="ve-label">References</p>
+<p>Story source and audiobook duration — Tellio, Quan Khí chapter 1. The 3–4 minute live-action pilot and approval workflow reflect the confirmed decisions. Exact timing, shot count, production estimates and model settings remain subject to tests. GPU benchmarks and estimation assumptions are linked in the production-time section.</p>
+<p><a href="https://github.com/black-forest-labs/flux2">FLUX.2</a> · <a href="https://docs.comfy.org/tutorials/video/wan/wan2_2">Wan 2.2 / ComfyUI</a> · <a href="https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5">HunyuanVideo</a> · <a href="https://support.google.com/flow/answer/16526234">Flow credits</a> · <a href="https://dreamina.capcut.com/seedance/seedance-2-5">Seedance</a> · <a href="https://github.com/TMElyralab/MuseTalk">MuseTalk</a> · <a href="https://github.com/xinntao/Real-ESRGAN">Real-ESRGAN</a></p>
+</section>
+</main>
+</body>
+</html>
