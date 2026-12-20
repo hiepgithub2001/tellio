@@ -502,6 +502,52 @@ class MigrateTests(Base):
         self.assertEqual(path.read_bytes(), before)
 
 
+class WakeGpuTests(unittest.TestCase):
+    def run_cli(self, argv, up):
+        from tellio.adapters import gpu
+        answers, sent, out = iter(up), [], io.StringIO()
+        ticks = iter(range(0, 10_000, 10))
+        with patch.object(gpu, "available", lambda connect_timeout=15: next(answers)), \
+                patch.object(gpu, "wake", sent.append), \
+                patch("tellio.adapters.config.load_config", lambda name: {"mac": "aa:bb:cc:dd:ee:ff"}), \
+                contextlib.redirect_stdout(out):
+            cli.wake_gpu(argv, sleep=lambda s: None, clock=lambda: next(ticks))
+        return sent, out.getvalue()
+
+    def test_already_on_sends_nothing(self):
+        self.assertEqual(self.run_cli([], [True]), ([], "GPU PC is already on\n"))
+
+    def test_wakes_and_waits(self):
+        sent, out = self.run_cli([], [False, False, True])
+        self.assertEqual(sent, ["aa:bb:cc:dd:ee:ff"])
+        self.assertIn("GPU PC is up after", out)
+
+    def test_no_wait(self):
+        sent, out = self.run_cli(["--no-wait"], [False])
+        self.assertEqual((sent, out), (["aa:bb:cc:dd:ee:ff"], "wake signal sent to aa:bb:cc:dd:ee:ff\n"))
+
+    def test_gives_up_after_timeout(self):
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli(["--timeout", "30"], [False] * 10)
+        self.assertIn("did not answer SSH within 30 s", str(stop.exception))
+
+    def test_magic_packet(self):
+        from tellio.adapters import gpu
+        packets = []
+
+        class FakeSocket:
+            def __init__(self, *a): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def setsockopt(self, *a): pass
+            def sendto(self, data, addr): packets.append((data, addr))
+
+        with patch.object(gpu.socket, "socket", FakeSocket):
+            gpu.wake("aa:bb:cc:dd:ee:ff")
+        self.assertEqual(packets[0][0], b"\xff" * 6 + bytes.fromhex("aabbccddeeff") * 16)
+        self.assertEqual([addr for _, addr in packets], [("255.255.255.255", 9), ("192.168.31.255", 9)])
+
+
 class CliTests(Base):
     def cli(self, *argv):
         out = io.StringIO()

@@ -453,6 +453,14 @@ class ImportRuleTests(unittest.TestCase):
             for name, mods in self.imports(folder).items():
                 self.assertFalse([m for m in mods if m.startswith(outside)], f"{folder}/{name}")
 
+    def test_adapters_hold_no_commands(self):
+        """Commands (argument parsing, a main()) live in cli.py, shared/ or a kind, never in an adapter."""
+        for path in (SRC / "tellio" / "adapters").glob("*.py"):
+            text = path.read_text()
+            self.assertNotIn("def main(", text, path.name)
+            self.assertNotIn("__main__", text, path.name)
+            self.assertNotIn("argparse", text, path.name)
+
     def test_only_these_packages(self):
         folders = sorted(p.name for p in (SRC / "tellio").iterdir() if p.is_dir() and p.name != "__pycache__")
         self.assertEqual(folders, ["adapters", "kernel", "kinds", "shared"])

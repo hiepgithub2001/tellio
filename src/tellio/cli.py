@@ -30,7 +30,6 @@ COMMANDS = {
     "dub-script": "tellio.kinds.film_dubbing.script",
     "dub-place": "tellio.kinds.film_dubbing.place",
     "dub-mix": "tellio.kinds.film_dubbing.mix",
-    "wake-gpu": "tellio.adapters.wake_gpu",
 }
 
 
@@ -138,14 +137,44 @@ def _jobs(store, args):
             print(f"  {kind:18} {status:8} {count}")
 
 
+def wake_gpu(argv, sleep=None, clock=None):
+    """Wake the GPU PC with Wake-on-LAN and wait until it answers SSH."""
+    import time
+    from tellio.adapters import gpu
+    from tellio.adapters.config import load_config
+    sleep, clock = sleep or time.sleep, clock or time.time
+    p = argparse.ArgumentParser(prog="tellio wake-gpu", description=wake_gpu.__doc__)
+    p.add_argument("--no-wait", action="store_true", help="only send the wake signal")
+    p.add_argument("--timeout", type=int, default=300, help="seconds to wait for SSH")
+    args = p.parse_args(argv)
+    if gpu.available(connect_timeout=5):
+        return print("GPU PC is already on")
+    mac = load_config("gpu.json")["mac"]
+    gpu.wake(mac)
+    print(f"wake signal sent to {mac}")
+    if args.no_wait:
+        return
+    start = clock()
+    while clock() - start < args.timeout:
+        sleep(10)
+        if gpu.available(connect_timeout=5):
+            return print(f"GPU PC is up after {clock() - start:.0f} s")
+    sys.exit(f"GPU PC did not answer SSH within {args.timeout} s: check its BIOS wake setting, or press the power button")
+
+
+NATIVE = {"wake-gpu": wake_gpu}
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in NATIVE:
+        return NATIVE[argv[0]](argv[1:])
     if argv and argv[0] in COMMANDS:
         # Original subcommand parsers and help remain available.
         sys.argv = [f"tellio {argv[0]}", *argv[1:]]
         runpy.run_module(COMMANDS[argv[0]], run_name="__main__")
         return
-    parser = argparse.ArgumentParser(description=__doc__, epilog="Pipeline commands: " + ", ".join(COMMANDS))
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Pipeline commands: " + ", ".join([*COMMANDS, *NATIVE]))
     parser.add_argument("--database", type=Path, default=paths.DATABASE, help="the jobs SQLite file")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("dispatch", help="one tick: start every job that fits now, then exit (cron)")

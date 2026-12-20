@@ -1,8 +1,9 @@
-"""The GPU PC: run work there over SSH under a lock, probe its free memory, check its locks."""
+"""The GPU PC: wake it, run work there over SSH under a lock, probe its free memory, check its locks."""
 
 import hashlib
 import os
 import shlex
+import socket
 import subprocess
 import sys
 
@@ -25,6 +26,16 @@ def available(connect_timeout=15):
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def wake(mac):
+    """Send the Wake-on-LAN magic packet: 6 x FF, then the PC's MAC 16 times, as a UDP broadcast.
+    Only a machine on the same home network can send it (the NAS), not one over Tailscale."""
+    raw = bytes.fromhex(mac.replace(":", "").replace("-", ""))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for addr in ("255.255.255.255", "192.168.31.255"):  # all networks, and the home network itself
+            s.sendto(b"\xff" * 6 + raw * 16, (addr, 9))
 
 
 def resources():
