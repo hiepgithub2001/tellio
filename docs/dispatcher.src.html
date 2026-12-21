@@ -104,6 +104,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     <div class="ve-table"><table>
       <thead><tr><th>Choice</th><th>Why</th></tr></thead>
       <tbody>
+        <tr><td>One Flow job at a time: a <code>flow_browser</code> resource (21 Dec)</td><td>The film kinds that make images and videos in Google Flow share one browser. Each kind had its own cap of 1, so a storyboard and a video started together and the second retried every minute. The <code>flow_browser</code> probe reads the browser's lock: 1 when free, 0 while a job holds it. Every Flow job needs 1, so ordinary admission starts one at a time and the rest wait with <code>flow_browser: free 0.0 &lt; peak 1</code>. A job's needs come from <code>required_peak(job)</code>: a Flow job needs the browser, the same kind falling back to the GPU needs VRAM</td></tr>
         <tr><td><code>tellio dispatch --dry-run</code> and <code>--kind</code> (20 Dec)</td><td>A dry run takes no lock and changes nothing: it prints the jobs a tick would start now and why each other job waits. <code>--kind a,b</code> starts only those kinds and leaves the others as they are; a dependency of another kind must still be done. Both are for a person; cron and the tick after a Done use neither</td></tr>
         <tr><td>Cron ticks every hour, not every 10 minutes (20 Dec)</td><td>The tick after a Done and after a film review keeps busy queues moving; cron only wakes the queue for retries, cooldowns, crash recovery, a GPU PC that came back, and jobs added by hand. Those can now wait up to an hour; <code>tellio dispatch</code> starts them at once</td></tr>
         <tr><td>Ready jobs replace the dependency walk (20 Dec, after review)</td><td>Order: priority, then depends_on done, then lowest id; a job takes the priority of jobs waiting on it; an executor runs a tick right after Done, on cron's lock, waiting up to 60 s for it. A started chain, such as an upload that stopped halfway, goes on first</td></tr>
@@ -409,7 +410,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     </table></div>
 <pre class="cfg"><code>// config/jobs.json (proposed; the demo below used the youtube_upload entry)
 {
-  "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd"],
+  "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd", "flow_browser"],
   "kinds": {
     "fetch_truyenfull":  { "max_concurrent": 1, "retry_after_min": 30 },
     "fetch_youtube":     { "max_concurrent": 1, "retry_after_min": 30, "peak": { "disk_gb": 1 } },
@@ -503,7 +504,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
           <text class="sub" x="480" y="210">registry.py · Handler, register()</text>
           <text class="sub" x="480" y="228">walk.py · candidates()</text>
           <text class="sub" x="480" y="246">admit.py · admit()</text>
-          <text class="sub" x="480" y="264">resources.py · Probe, Disk, Cpu, GpuSsh</text>
+          <text class="sub" x="480" y="264">resources.py · Probe and its 4 probes</text>
           <text class="sub" x="480" y="282">locks.py · spawn.py · context.py</text>
           <text class="sub" x="480" y="300">dispatcher.py · tick(), recover()</text>
           <text class="sub" x="480" y="318">executor.py · execute()</text>
@@ -905,12 +906,19 @@ class GpuSsh(Probe):
         return {"vram_gb": found["vram"], "gpu_ram_gb": found["ram"]}
 
 
+class FlowBrowser(Probe):
+    """1 when the one Google Flow browser is free, 0 while a job holds it."""
+    def read(self):
+        from tellio.adapters import flow_browser
+        return {"flow_browser": 1.0 if flow_browser.idle() else 0.0}
+
+
 def from_config(names: list[str]) -&gt; list[Probe]:
-    """"disk:/mnt/ssd", "cpu", "gpu_ssh" -&gt; probe objects."""
+    """"disk:/mnt/ssd", "cpu", "gpu_ssh", "flow_browser" -&gt; probe objects."""
     probes = []
     for name in names:
         kind, _, arg = name.partition(":")
-        probes.append(Disk(arg) if kind == "disk" else {"cpu": Cpu, "gpu_ssh": GpuSsh}[kind]())
+        probes.append(Disk(arg) if kind == "disk" else {"cpu": Cpu, "gpu_ssh": GpuSsh, "flow_browser": FlowBrowser}[kind]())
     return probes
 
 
