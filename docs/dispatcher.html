@@ -374,7 +374,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
   <header>
     <p class="eyebrow">Tellio · job queue redesign · draft for review</p>
     <h1>One dispatcher runs every kind of job; each kind brings its own checks</h1>
-    <p class="lead">Every hour, and right after a job is done, the dispatcher <b>looks up a job's kind, checks what the GPU PC and the NAS have left, and starts a detached executor</b>. A new kind of job is one handler plus one config entry.</p>
+    <p class="lead">Every hour, right after a job is done, and when a retried job is due, the dispatcher <b>looks up a job's kind, checks what the GPU PC and the NAS have left, and starts a detached executor</b>. A new kind of job is one handler plus one config entry.</p>
     <p class="meta">Built and live 20 Dec 2026 · cron runs one tick every hour · code: src/tellio/ kernel/, kinds/, shared/, adapters/</p>
   </header>
 
@@ -423,7 +423,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     </svg></div>
     <div class="ve-player">
       <ol class="ve-cap">
-        <li data-n="1/8">Cron starts the dispatcher every hour, and an executor starts it right after its job is done. Both take the same admission lock. If another tick holds it, a cron tick exits; the tick after a Done waits up to 60 s for it, so jobs listed just before that Done are not left for an hour.</li>
+        <li data-n="1/8">Cron starts the dispatcher every hour. An executor starts it right after its job is done, and when its retry is due (if that is within 30 minutes). All take the same admission lock. If another tick holds it, a cron tick exits; the tick after a Done waits up to 60 s for it, so jobs listed just before that Done are not left for an hour.</li>
         <li data-n="2/8">For each running job, the dispatcher tries the job's lock. If it can take it, the executor died, and the job goes back to pending.</li>
         <li data-n="3/8">Each resource is measured once: one SSH call reads the GPU PC's free VRAM and RAM. A failed probe counts as no capacity.</li>
         <li data-n="4/8">The dispatcher lists the ready jobs (pending, due, every dependency done) and tries them in order: highest priority, then jobs whose dependencies are done, then the lowest id.</li>
@@ -458,9 +458,10 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     <div class="ve-table"><table>
       <thead><tr><th>Choice</th><th>Why</th></tr></thead>
       <tbody>
+        <tr><td>A tick when a retried job is due (21 Dec)</td><td>A job that ended Retry left the queue idle until cron (07:51 to 08:00 on 21 Dec; up to an hour). Its executor now lets the job lock go, waits until the retry is due, and runs a tick on cron's lock, waiting up to 60 s for it. Retries due in more than 30 minutes stay with cron</td></tr>
         <tr><td>One Flow job at a time: a <code>flow_browser</code> resource (21 Dec)</td><td>The film kinds that make images and videos in Google Flow share one browser. Each kind had its own cap of 1, so a storyboard and a video started together and the second retried every minute. The <code>flow_browser</code> probe reads the browser's lock: 1 when free, 0 while a job holds it. Every Flow job needs 1, so ordinary admission starts one at a time and the rest wait with <code>flow_browser: free 0.0 &lt; peak 1</code>. A job's needs come from <code>required_peak(job)</code>: a Flow job needs the browser, the same kind falling back to the GPU needs VRAM</td></tr>
         <tr><td><code>tellio dispatch --dry-run</code> and <code>--kind</code> (20 Dec)</td><td>A dry run takes no lock and changes nothing: it prints the jobs a tick would start now and why each other job waits. <code>--kind a,b</code> starts only those kinds and leaves the others as they are; a dependency of another kind must still be done. Both are for a person; cron and the tick after a Done use neither</td></tr>
-        <tr><td>Cron ticks every hour, not every 10 minutes (20 Dec)</td><td>The tick after a Done and after a film review keeps busy queues moving; cron only wakes the queue for retries, cooldowns, crash recovery, a GPU PC that came back, and jobs added by hand. Those can now wait up to an hour; <code>tellio dispatch</code> starts them at once</td></tr>
+        <tr><td>Cron ticks every hour, not every 10 minutes (20 Dec)</td><td>The tick after a Done, after a film review and when a retry within 30 minutes is due keeps busy queues moving; cron only wakes the queue for longer retries, cooldowns, crash recovery, a GPU PC that came back, and jobs added by hand. Those can now wait up to an hour; <code>tellio dispatch</code> starts them at once</td></tr>
         <tr><td>Ready jobs replace the dependency walk (20 Dec, after review)</td><td>Order: priority, then depends_on done, then lowest id; a job takes the priority of jobs waiting on it; an executor runs a tick right after Done, on cron's lock, waiting up to 60 s for it. A started chain, such as an upload that stopped halfway, goes on first</td></tr>
         <tr><td>The fake YouTube lives in the tests, not in <code>adapters/youtube.py</code></td><td>The real adapter carries no test code; the tests replace the one upload call</td></tr>
         <tr><td><code>jobs.sqlite3</code> uses SQLite's default journal, not WAL</td><td>The NAS backup copies the folder as files; WAL side files break its snapshots. A few writers a tick need no more</td></tr>
@@ -1694,7 +1695,7 @@ ok  test_admission
       <thead><tr><th>Decision</th><th>Answer</th></tr></thead>
       <tbody>
         <tr><td>When to move</td><td><span class="chip ok">now</span> convert the live upload tasks (option C)</td></tr>
-        <tr><td>Next job</td><td>ready jobs by priority, then depends_on done, then lowest id; a tick right after each Done</td></tr>
+        <tr><td>Next job</td><td>ready jobs by priority, then depends_on done, then lowest id; a tick right after each Done, and when a retry within 30 minutes is due</td></tr>
         <tr><td>Executor died</td><td>job lock only; back to pending with attempts + 1; new pid next run</td></tr>
         <tr><td>Render after a NAS restart</td><td>wait for the GPU-side lock; never kill the earlier run</td></tr>
         <tr><td>Rerun</td><td>local files are redone; work sent outside (YouTube) continues, never repeats</td></tr>

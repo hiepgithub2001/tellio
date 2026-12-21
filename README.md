@@ -83,8 +83,10 @@ other are added together, each with its `depends_on`.
 Cron runs a tick every hour; it wakes the queue for retries, cooldowns, crash recovery
 and new jobs. When a job ends `Done`, its executor also runs one
 tick at once, so the jobs that needed it start without waiting for cron if resources
-allow. Both take the same `state/dispatch.lock`: when it is busy, a cron tick exits, and
-the tick after a Done waits up to 60 s for it. Both write to `logs/dispatch.log`.
+allow. When a job ends `Retry` due within 30 minutes, its executor lets the job lock go,
+waits until the retry is due and runs a tick then; later retries are left to cron.
+All take the same `state/dispatch.lock`: when it is busy, a cron tick exits, and
+the tick after a Done or a retry waits up to 60 s for it. All write to `logs/dispatch.log`.
 The film review API also requests a tick after a successful review that may queue work,
 a reconciliation or a manual retry, using the same lock and log.
 
