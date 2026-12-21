@@ -267,6 +267,7 @@ def reference(project, job, ctx):
         prompt = f"{style}. {asset['prompt']}. {p.get('feedback', '')}"
         if asset["category"] == "characters":
             prompt = (f"Realistic live-action Chinese drama casting reference. {asset['prompt']}. {p.get('feedback', '')}. "
+                      "Give this exact person the individual facial features described, not a generic idealised face. "
                       "Straight-on head and shoulders, clearly visible face, neutral studio background, "
                       "natural light, no supernatural effects.")
         ctx.save(reference_prompt=prompt)

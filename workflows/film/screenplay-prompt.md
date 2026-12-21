@@ -7,6 +7,14 @@ Use the source chapter and recurring character, location and voice references to
 Keep the visual descriptions, motion and generation instructions in English. Write character dialogue, thoughts and
 narration in Vietnamese. For a character's line, supply its Mandarin equivalent in `dialogue_zh`.
 
+- Give every character asset a `prompt` that describes a distinct, recognisable person. Use every appearance
+  detail the source gives (age, build, face, hair, clothing, marks, manner) and never contradict it. Where the
+  source says nothing, invent plausible details that suit the character's age, role and personality, so that no two
+  cast members could be mistaken for each other. Cover the face specifically: face shape, eyebrows, eyes, nose,
+  mouth, skin tone and texture, and hairline and hairstyle; then height and build, and any distinguishing mark,
+  such as a mole, scar, glasses, wrinkles or a beard. Compare the cast side by side and make characters of a
+  similar age and sex differ in several facial features, not only in clothing or hair colour. Image models give
+  similar faces to vague descriptions.
 - Every scene must have speaking, thinking or narration. Every individual shot must also contain one of these forms
   of voice. Never create a silent, context-only shot. Use narrator voice-over for establishing shots, actions,
   memories, location changes and other visuals where nobody would naturally speak.
