@@ -137,6 +137,16 @@ def create_app(root=None, database=None, owner=None):
         with JobStore(database) as store:
             return review.artifact_paths(Project(story, episode, root), store)
 
+    def database_version():
+        versions = []
+        for path in (database, database.with_name(database.name + "-wal")):
+            try:
+                stat = path.stat()
+                versions.append((stat.st_ino, stat.st_mtime_ns, stat.st_size))
+            except FileNotFoundError:
+                versions.append(None)
+        return tuple(versions)
+
     def authenticate(request: Request):
         if not owner or request.headers.get("Tailscale-User-Login") != owner:
             raise HTTPException(403, "Only the configured Tailscale owner can review films")
@@ -223,8 +233,12 @@ def create_app(root=None, database=None, owner=None):
     def artifact(story: str, episode: str, artifact_id: str, thumbnail: bool = False, quality: str = "original"):
         p = project(story, episode)
         with artifact_lock:
-            stat = database.stat()
-            item = artifact_index(story, episode, (stat.st_ino, stat.st_mtime_ns, stat.st_size)).get(artifact_id)
+            version = database_version()
+            item = artifact_index(story, episode, version).get(artifact_id)
+            if item is None:
+                # A worker may have committed a manifest while the index was being built.
+                artifact_index.cache_clear()
+                item = artifact_index(story, episode, database_version()).get(artifact_id)
         if not item:
             raise HTTPException(404, "Artifact not found")
         path = p.path(item["path"])

@@ -252,6 +252,28 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(partial.headers["etag"], response.headers["etag"])
         self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
 
+    def test_review_artifact_cache_tracks_wal_commits(self):
+        self.prepare()
+        self.assertEqual(self.store.db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        url = "/api/episodes/story/0001"
+        before = client.get(url, headers=headers).json()
+        keyframe = next(j for j in before["jobs"] if j["kind"] == "film_keyframe")
+        old_media = url + "/artifacts/" + keyframe["media"][0]["id"]
+        self.assertEqual(client.get(old_media, headers=headers).status_code, 200)
+        database_mtime = self.store.path.stat().st_mtime_ns
+
+        self.approve_stills()
+        take_job = self.complete_take("001")
+        self.assertEqual(self.store.path.stat().st_mtime_ns, database_mtime)
+        after = client.get(url, headers=headers).json()
+        take = next(j for j in after["jobs"] if j["id"] == take_job.id)
+        new_media = url + "/artifacts/" + take["media"][0]["id"]
+        self.assertEqual(client.get(new_media, headers=headers).content, b"media")
+        self.store.db.execute("UPDATE jobs SET status='failed' WHERE id=?", (keyframe["id"],))
+        self.assertEqual(client.get(old_media, headers=headers).status_code, 404)
+
     def test_review_dispatch_after_dependency_jobs_are_saved(self):
         self.prepare()
         client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
