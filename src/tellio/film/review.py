@@ -168,6 +168,18 @@ def sync(project, store):
                 if state.get("export") and state["export"]["approved"]:
                     state["export"]["approved"] = False
                     save(project.folder / "episode.json", state)
+    # A character's voice changed after its lines were voiced: like the narrator's, the shot gets a new version.
+    for scene, shot in project.shots():
+        sid = shot["id"]
+        sel = project.selection(scene, sid)
+        spec = project.spec(scene, sid, sel["version"])
+        speaker = spec.get("speaker")
+        previous = existing.get(key("film_voice", shot_payload(project, scene, sid, sel)))
+        if speaker in assets and previous and previous.payload.get("voice") != assets[speaker]["voice"]:
+            revise_narration(project, scene, sid, sel, spec, assets[speaker]["voice"])
+            if state.get("export") and state["export"]["approved"]:
+                state["export"]["approved"] = False
+                save(project.folder / "episode.json", state)
     selected = []
     for scene, shot in project.shots():
         sid = shot["id"]

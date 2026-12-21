@@ -3,7 +3,6 @@
 import hashlib
 import math
 import re
-import shutil
 
 from PIL import Image
 
@@ -224,20 +223,14 @@ def reference_image(project, job, ctx, asset, directory, phase, prompt, refs=())
         render(project, job, ctx, target, manifest_path, prompt, refs, phase=phase)
         return read(manifest_path)
 
+    # A voice-only candidate keeps the earlier pictures: it points at the same files, so shots that already use
+    # them see no change in their image job's input.
     source = read(project.asset_dir(asset, source_version) / f"{phase}.json")
-    original = project.verify(source["artifact"])
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        temporary = part(target)
-        shutil.copyfile(original, temporary)
-        temporary.replace(target)
-    if digest(target) != source["artifact"]["sha256"]:
-        raise ValueError("Copied character reference differs from the source")
-    manifest = {**source, "artifact": project.manifest(target)}
-    save(manifest_path, manifest)
-    ctx.save(**{phase: {"stage": "copied", "manifest": project.relative(manifest_path),
-                        "output": project.relative(target), "input_hash": source["input_hash"]}})
-    return manifest
+    project.verify(source["artifact"])
+    save(manifest_path, source)
+    ctx.save(**{phase: {"stage": "reused", "manifest": project.relative(manifest_path),
+                        "output": source["artifact"]["path"], "input_hash": source["input_hash"]}})
+    return source
 
 
 def reference(project, job, ctx):

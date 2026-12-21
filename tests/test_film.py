@@ -642,6 +642,10 @@ class FilmTests(unittest.TestCase):
         updated = read(self.project.path(self.store.get(newer.id).checkpoint["manifest"]))
         self.assertEqual(updated["voice"], "Thiện Minh")
         self.assertEqual(updated["artifact"]["sha256"], manifest["artifact"]["sha256"])
+        # The same picture files, not copies: shots that already use them keep their image job's input.
+        self.assertEqual(updated["artifact"], manifest["artifact"])
+        self.assertEqual(updated["extras"][:2], manifest["extras"][:2])
+        self.assertNotEqual(updated["extras"][2], manifest["extras"][2])   # the voice is new
 
     def test_character_review_precedes_screenplay_approval(self):
         p = self.project
@@ -674,6 +678,39 @@ class FilmTests(unittest.TestCase):
         self.assertNotEqual(selected["version"], old)
         self.assertFalse(pointer.exists())
         self.assertEqual(len(self.jobs("film_reference")), 2)   # the new candidate is queued
+
+    def test_a_character_voice_change_revoices_its_lines_and_keeps_other_shots(self):
+        p = self.project
+        with p.lock():
+            review.sync(p, self.store)
+        asset = p.plan()["assets"][0]
+        self.complete_reference(self.jobs("film_reference")[0], asset)
+        review.review_asset(p, self.store, "actor", 0, "approve")
+        review.approve_plan(p, self.store, 1)
+        rev = p.selection("001", "001")["revision"]
+        review.revise_still(p, self.store, "001", "001", rev, "He thinks it",
+                            {"speaker": "actor", "dialogue": "Một ý nghĩ.", "delivery": "thought"})
+        spoken = p.selection("001", "001")["version"]
+        old_voice = p.state()["assets"]["actor"]["voice"]
+        keyframes = {j.id for j in self.jobs("film_keyframe")}
+        # Only the voice changes: the pictures stay the same files, so other shots' image jobs keep their input.
+        review.review_asset(p, self.store, "actor", p.state()["revision"], "reject", voice="Thiện Minh")
+        newer = self.jobs("film_reference")[-1]
+        self.assertEqual(newer.payload["visual_source"], "v001")
+        directory = p.asset_dir(asset, newer.payload["version"])
+        (directory / "voice.wav").parent.mkdir(parents=True, exist_ok=True)
+        (directory / "voice.wav").write_bytes(b"voice")
+        first = read(p.path(self.store.get(self.jobs("film_reference")[0].id).checkpoint["manifest"]))
+        self.complete(newer, p.path(first["artifact"]["path"]), extras=[*first["extras"][:2], p.manifest(directory / "voice.wav")],
+                      voice="Thiện Minh")
+        review.review_asset(p, self.store, "actor", p.state()["revision"], "approve")
+        self.assertNotEqual(old_voice, "Thiện Minh")
+        self.assertNotEqual(p.selection("001", "001")["version"], spoken)   # the speaking shot is revoiced
+        voice = next(j for j in self.jobs("film_voice") if j.payload.get("shot") == "001"
+                     and j.payload["version"] == p.selection("001", "001")["version"])
+        self.assertEqual(voice.payload["voice"], "Thiện Minh")
+        self.assertEqual(p.selection("001", "002")["version"], "v001")      # a shot without his line is untouched
+        self.assertTrue(keyframes <= {j.id for j in self.jobs("film_keyframe")})
 
     def test_manual_alternative_keeps_review_gate(self):
         self.prepare()
