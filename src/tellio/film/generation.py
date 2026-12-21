@@ -268,6 +268,7 @@ def reference(project, job, ctx):
         if asset["category"] == "characters":
             prompt = (f"Realistic live-action Chinese drama casting reference. {asset['prompt']}. {p.get('feedback', '')}. "
                       "Give this exact person the individual facial features described, not a generic idealised face. "
+                      f"{REALISM} "
                       "Straight-on head and shoulders, clearly visible face, neutral studio background, "
                       "natural light, no supernatural effects.")
         ctx.save(reference_prompt=prompt)
@@ -318,6 +319,11 @@ def context_block(context):
     return "Context:\n" + "\n".join(f"{i}. {key}: {value}" for i, (key, value) in enumerate(context.items(), 1)) + "\n"
 
 
+# Photographic detail image models leave out unless asked; no "4K, masterpiece" filler.
+REALISM = ("Photographic realism: natural skin texture with pores and fine lines, real fabric with seams and creases, "
+           "correct hands. No airbrushed or plastic-looking skin.")
+
+
 def storyboard_prompt(project, spec, references, feedback="", continuity=None):
     lines = [film_style(project), *filter(None, [context_block(film_context(project)).strip()]),
              f"Shot: {shot_description(spec)}.", "Use the attached reference images as follows:"]
@@ -331,6 +337,7 @@ def storyboard_prompt(project, spec, references, feedback="", continuity=None):
                      "and action this shot describes. Do not copy its composition.")
     lines.extend(["Compose one coherent cinematic frame. Each visible named character appears once with their own identity, "
                   "gender, age and wardrobe. Any background extras have distinct faces.",
+                  REALISM,
                   "Follow the shot's framing, positions, pose, action, injuries and expression. "
                   "Use only the visual effects explicitly described for this shot."])
     if feedback:

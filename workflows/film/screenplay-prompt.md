@@ -15,6 +15,13 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   such as a mole, scar, glasses, wrinkles or a beard. Compare the cast side by side and make characters of a
   similar age and sex differ in several facial features, not only in clothing or hair colour. Image models give
   similar faces to vague descriptions.
+- Write each character `prompt` in this structure. Start with one sentence that names the apparent age, sex,
+  role and the most recognisable features: it is used alone wherever a short description is needed. Then add
+  labelled sections, each with concrete values:
+  "Build: height, body type, posture. Face: face shape, skin tone and texture, eyes, eyebrows, nose, mouth.
+  Hair: colour, length, hairline, style. Clothing: each garment with its colour, fabric, fit, seams and how it
+  creases or wears; shoes and accessories. Props: items the character always carries. Marks: moles, scars,
+  glasses, wrinkles, beard, or none."
 - Every scene must have speaking, thinking or narration. Every individual shot must also contain one of these forms
   of voice. Never create a silent, context-only shot. Use narrator voice-over for establishing shots, actions,
   memories, location changes and other visuals where nobody would naturally speak.
@@ -40,6 +47,10 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   it." Give each beat one camera behaviour, one path of movement and one result. Write definite instructions:
   no alternatives ("maybe", "perhaps", "or alternatively") and no conflicting camera directions such as "a
   fixed camera that follows him". Add no props, weather, emotions, camera moves or lines the shot does not need.
+- Shots are joined by straight cuts, so plan each join inside the pictures. Name the device in the `motion` of the
+  shot before the cut: a match cut (the next shot repeats its shape, movement or object), an action carried
+  across the cut, a look off screen answered by the next shot, or a closing beat (a door shuts, the light goes
+  down, the character turns away). Open the episode with a striking shot that makes the viewer keep watching.
 - Show at most three named characters clearly in one frame, and never more than four: image models blend or
   swap faces in larger groups. Keep other people as distant or out-of-focus extras.
 - For a six-second shot, aim for 4–6 seconds of natural Vietnamese narration. Write a sufficiently informative

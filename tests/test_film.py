@@ -30,7 +30,8 @@ legacy_validate = partial(planning.validate, require_voice=False)
 
 
 def draft():
-    return {"title": "Test scene", "style": "Drama", "assets": [{"category": "characters", "id": "actor", "prompt": "A man"}],
+    return {"title": "Test scene", "style": "Drama",
+            "assets": [{"category": "characters", "id": "actor", "prompt": "A man. Face: oval, dark eyes. Clothing: grey coat."}],
             "scenes": [{"id": "001", "title": "Scene", "shots": [
                 {"id": f"{n:03d}", "seconds": 1, "still": "Portrait", "motion": "Slow pan", "assets": ["actor"],
                  "dialogue": ""} for n in range(1, 5)]}]}
@@ -630,11 +631,21 @@ class FilmTests(unittest.TestCase):
             planning.validate(plan)
         shot["motion"] = f"0–2 s: wide shot; he turns. 2–{seconds} s: close-up; he frowns."
         planning.validate(plan)
-        extras = [{"id": f"extra-{i}", "category": "characters", "prompt": f"Person {i}"} for i in range(4)]
+        extras = [{"id": f"extra-{i}", "category": "characters", "prompt": f"Person {i}. Face: round. Clothing: coat."}
+                  for i in range(4)]
         plan["assets"] += extras
         shot["assets"] = [*shot["assets"], *(e["id"] for e in extras)]
         with self.assertRaisesRegex(ValueError, "at most 4 named characters"):
             planning.validate(plan)
+
+    def test_a_new_character_is_described_in_labelled_sections(self):
+        plan = draft()
+        for item in plan["scenes"][0]["shots"]:
+            item["dialogue"] = "Một lời kể."
+        plan["assets"][0]["prompt"] = "A man in a grey coat."
+        with self.assertRaisesRegex(ValueError, "missing Face:, Clothing:"):
+            planning.validate(plan)
+        legacy_validate(plan)   # older plans keep their descriptions
 
     def test_new_screenplay_requires_voice_in_every_shot(self):
         plan = draft()

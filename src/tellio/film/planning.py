@@ -41,6 +41,11 @@ def validate(plan, *, require_voice=True):
             raise ValueError("Invalid or duplicate series asset")
         ids.add(asset["id"])
     characters = {asset["id"] for asset in assets if asset["category"] == "characters"}
+    for asset in assets:
+        missing = [label for label in ("Face:", "Clothing:") if label not in asset["prompt"]]
+        if require_voice and asset["category"] == "characters" and missing:
+            raise ValueError(f"Character {asset['id']}: describe the person in labelled sections; missing "
+                             f"{', '.join(missing)} (see the character rule in screenplay-prompt.md)")
     scenes = set()
     earlier = set()
     for scene in plan["scenes"]:
