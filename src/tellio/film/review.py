@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from tellio.adapters.config import ROOT, load_config
-from tellio.film.project import immutable, is_narration, next_id, object_hash, read, review_assets, save
+from tellio.film.project import DELIVERY, immutable, is_narration, next_id, object_hash, read, review_assets, save
 
 
 def key(kind, payload):
@@ -192,6 +192,8 @@ def sync(project, store):
         still = enqueue(store, "film_keyframe", frame, [voice, *[asset_jobs[aid] for aid in reference_ids]])
         if sel["still_approved"]:
             take = {**take_payload(project, scene, sid, sel), "approval": sel["still_approved"], "feedback": sel["feedback"]}
+            if sel.get("delivery"):   # only when chosen on a retake, so older takes keep their job keys
+                take["delivery"] = sel["delivery"]
             clip = enqueue(store, "film_clip", take, [still, voice])
             check = enqueue(store, "film_check", take, [clip])
             if sel["take_approved"]:
@@ -363,7 +365,9 @@ def review_stills(project, store, scene, reviews):
         sync(project, store)
 
 
-def review_take(project, store, scene, shot, expected, verdict, feedback=""):
+def review_take(project, store, scene, shot, expected, verdict, feedback="", delivery=None):
+    if delivery and delivery not in DELIVERY:
+        raise ValueError("Delivery must be speech or thought")
     with project.lock():
         sel = project.selection(scene, shot)
         action = f"take:{verdict}"
@@ -381,6 +385,8 @@ def review_take(project, store, scene, shot, expected, verdict, feedback=""):
                     raise ValueError("Retake budget reached. Increase the approved budget in film.json.")
                 # A retake may follow an approval: the new take needs approving again before export.
                 sel.update(take=next_id(sel["take"]), feedback=feedback, take_approved=None)
+                if delivery:
+                    sel["delivery"] = delivery
                 state = project.state()
                 if state.get("export") and state["export"]["approved"]:
                     state["export"]["approved"] = False
@@ -403,10 +409,12 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
             spec["version"] = rev
             spec["still"] += "\nRevision: " + feedback
             for field, value in (changes or {}).items():
-                if field not in ("seconds", "dialogue", "motion", "speaker"):
+                if field not in ("seconds", "dialogue", "motion", "speaker", "delivery"):
                     raise ValueError("Unsupported shot revision")
                 if field == "seconds" and not 1 <= value <= 10:
                     raise ValueError("Shot must be 1–10 seconds")
+                if field == "delivery" and value not in DELIVERY:
+                    raise ValueError("Delivery must be speech or thought")
                 if field == "speaker":
                     # A character speaks on camera; "" makes the line narration (no one speaks on camera).
                     if value and value not in {a["id"] for a in project.plan()["assets"] if a["category"] == "characters"}:
@@ -419,6 +427,7 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
             immutable(project.shot_dir(scene, shot) / "specs" / f"{rev}.json", spec)
             sel.update(version=rev, keyframe="k001", take="t001", still_approved=None, take_approved=None,
                        feedback="", still_feedback="")
+            sel.pop("delivery", None)   # the new spec says it now
             record(project.selection_path(scene, shot), sel, "revise-storyboard", feedback, target)
             state = project.state()
             if state.get("export"):

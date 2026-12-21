@@ -708,7 +708,12 @@ Browser automation depends on Flow's current interface; use the browser viewer t
 The draft is a Codex-authored JSON document (`title`, `style`, `summary`, `assets`, `scenes`).
 Each scene has an ID, title and shot list. Include every recurring character visible in the shot
 and its location in the shot’s `assets` list, even for characters described only by role in the prompt. Shots include `id`, `seconds`, `still`, `motion`,
-`assets`, `dialogue` and `voice`. Approving a shot's still queues its video at once; videos are made one at a time.
+`assets`, `dialogue` and `voice`. A line with a `speaker` (a character) must also set `delivery`:
+`"speech"` when the character says it aloud on camera (the video prompt moves their lips), or `"thought"`
+when it is their inner voice (same voice, mouth closed; the line is not quoted to the video model). A plan
+without it is rejected. A line with no `speaker` is narration. If the speaker is not among the shot's `assets`
+(a point-of-view or memory shot), the line is heard off camera. On an existing shot, "Request retake" can switch
+the line between speech and thought and keeps the approved still. Approving a shot's still queues its video at once; videos are made one at a time.
 Visual prompts and the review interface use English; dialogue, narration and subtitles use Vietnamese.
 The planning job freezes the source text hash and shot specifications. Before screenplay
 approval, submit a changed draft with `--revision v002` to preserve the previous plan. All seven film kinds

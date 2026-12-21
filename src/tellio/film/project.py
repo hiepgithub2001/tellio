@@ -13,6 +13,9 @@ import fcntl
 from tellio.adapters.config import ROOT
 
 
+DELIVERY = ("speech", "thought")   # a speaker's line is said aloud on camera, or heard as their inner voice
+
+
 def is_narration(shot):
     return bool(shot.get("dialogue", "").strip()) and not shot.get("speaker")
 

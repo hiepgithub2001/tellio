@@ -147,8 +147,13 @@ class FilmTests(unittest.TestCase):
             review.revise_still(p, self.store, "001", "001", rev + 2, "Nobody", {"speaker": "nobody"})
         # An approved take can still be retaken: the approval and the export approval are cleared.
         review.review_take(p, self.store, "001", "002", p.selection("001", "002")["revision"], "reject",
-                           "Mouth should move with the line")
+                           "It is his thought", "thought")
         self.assertEqual(p.selection("001", "002")["take"], "t002")
+        self.assertEqual(p.selection("001", "002")["delivery"], "thought")
+        retake = [j for j in self.jobs("film_clip") if j.payload["shot"] == "002" and j.payload["take"] == "t002"]
+        self.assertEqual(retake[0].payload["delivery"], "thought")
+        with self.assertRaisesRegex(ValueError, "speech or thought"):
+            review.review_take(p, self.store, "001", "002", p.selection("001", "002")["revision"], "reject", "x", "sing")
         self.assertIsNone(p.selection("001", "002")["take_approved"])
         self.assertFalse(p.state()["export"]["approved"])
 
@@ -388,7 +393,34 @@ class FilmTests(unittest.TestCase):
         on_camera = {"dialogue": "Cảm ơn.", "speaker": "vuong", "assets": ["vuong", "trinh"]}
         self.assertIn("lips and jaw move", generation.speech_direction(on_camera, names, 1.7))
         for spec in ({"dialogue": "Ba năm trôi qua."}, {"dialogue": "", "speaker": "vuong"}):  # narration, silence
-            self.assertEqual(generation.speech_direction(spec, names, 2), "No one speaks on camera; mouths stay closed.")
+            self.assertTrue(generation.speech_direction(spec, names, 2).startswith("No one speaks on camera; mouths stay closed."))
+        self.assertIn("subtitles, captions or any on-screen text", said)
+
+    def test_a_thought_keeps_the_mouth_closed_and_is_not_quoted(self):
+        # 005/009 and 005/010: thoughts were animated as speech, and 010 got the quoted line burned in as a subtitle.
+        names = {"vuong": "Vương Trạch Vinh"}
+        thought = {"dialogue": "Từ hôm nay, phải tìm ra bí mật.", "speaker": "vuong", "assets": ["vuong"], "delivery": "thought"}
+        said = generation.speech_direction(thought, names, 2.5)
+        self.assertIn("mouth stays closed and his lips do not move", said)
+        self.assertNotIn("Từ hôm nay", said)
+        # A retake's choice wins over the spec, both ways.
+        self.assertIn("lips and jaw move", generation.speech_direction(thought, names, 2.5, "speech"))
+        spoken = {**thought, "delivery": "speech"}
+        self.assertIn("lips do not move", generation.speech_direction(spoken, names, 2.5, "thought"))
+
+    def test_a_plan_must_say_whether_a_line_is_spoken_or_thought(self):
+        plan = draft()
+        shot = plan["scenes"][0]["shots"][0]
+        shot.update(dialogue="Cảm ơn.", speaker="actor")
+        with self.assertRaisesRegex(ValueError, "001/001: set delivery"):
+            planning.validate(plan)
+        for value in ("speech", "thought"):
+            shot["delivery"] = value
+            planning.validate(plan)
+        shot["delivery"] = "whisper"
+        self.assertRaises(ValueError, planning.validate, plan)
+        del shot["speaker"], shot["delivery"]   # narration needs no delivery
+        planning.validate(plan)
 
     def test_flow_admission_does_not_require_gpu(self):
         cfg = {**generation.load_config("film.json"), "video_provider": "flow"}

@@ -109,6 +109,7 @@ class Decision(BaseModel):
     motion: str | None = None
     voice: str | None = None
     speaker: str | None = None
+    delivery: str | None = None
 
 
 class AssetBatch(BaseModel):
@@ -284,11 +285,11 @@ def create_app(root=None, database=None, owner=None):
     @app.post("/api/episodes/{story}/{episode}/takes", dependencies=auth)
     def take(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
         return execute(review.review_take, project(story, episode), action.scene, action.shot, action.expected_revision,
-                       action.verdict, action.feedback, background_tasks=background_tasks)
+                       action.verdict, action.feedback, action.delivery, background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/revise", dependencies=auth)
     def revise(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
-        changes = {field: getattr(action, field) for field in ("seconds", "dialogue", "motion", "speaker")
+        changes = {field: getattr(action, field) for field in ("seconds", "dialogue", "motion", "speaker", "delivery")
                    if getattr(action, field) is not None}
         return execute(review.revise_still, project(story, episode), action.scene, action.shot, action.expected_revision,
                        action.feedback, changes, background_tasks=background_tasks)

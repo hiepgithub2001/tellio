@@ -337,21 +337,30 @@ def keyframe(project, job, ctx):
     render(project, job, ctx, target, target.with_suffix(".json"), prompt, refs)
 
 
-def speech_direction(spec, names, voice_seconds):
+QUIET = "Do not add audible speech, music, subtitles, captions or any on-screen text."
+
+
+def speech_direction(spec, names, voice_seconds, delivery=None):
     """Tell the video model who talks on camera and for how long, so the mouth moves with the line.
-    The voice is added at assembly; Flow never hears it, so this is timing, not lip sync."""
+    The voice is added at assembly; Flow never hears it, so this is timing, not lip sync.
+    delivery: the retake's choice; otherwise the spec's ("speech" when an older plan has none)."""
     line = spec.get("dialogue", "").strip()
     speaker = names.get(spec.get("speaker"))
     if not line or not speaker:
-        return "No one speaks on camera; mouths stay closed."
+        return f"No one speaks on camera; mouths stay closed. {QUIET}"
     if spec["speaker"] not in spec.get("assets", [spec["speaker"]]):
         # A point-of-view or memory shot: the speaker is not in frame. Flow animated the only face it saw.
         return (f"{speaker} is not in this shot; the line is heard off camera. Everyone on screen keeps their mouth "
-                "closed and does not speak. Do not add audible speech, music or subtitles.")
+                f"closed and does not speak. {QUIET}")
+    if (delivery or spec.get("delivery", "speech")) == "thought":
+        # The line is not quoted: Flow drew a quoted line on screen as a subtitle (005/010).
+        return (f"{speaker} is silent, lost in thought: his inner voice is heard over the shot, but his mouth stays "
+                f"closed and his lips do not move at any time. The thought shows only in his eyes and expression. "
+                f"No one on screen speaks. {QUIET}")
     end = "" if line[-1] in ".?!…" else "."
     return (f'On camera, {speaker} speaks one short line in Vietnamese: "{line}"{end} {speaker}\'s lips and jaw move '
             f"naturally with the words from the first frame, for about {voice_seconds:.1f} s, then the "
-            "mouth closes. No other character speaks. Do not add audible speech, music or subtitles.")
+            f"mouth closes. No other character speaks. {QUIET}")
 
 
 def clip(project, job, ctx):
@@ -369,7 +378,7 @@ def clip(project, job, ctx):
         style = project.plan()["style"] if job.checkpoint.get("input_hash") else film_style(project)
         names = {asset["id"]: asset["name"] for asset in project.plan()["assets"]}
         audio = project.audio(p)
-        speech = speech_direction(spec, names, duration(audio) if audio.exists() else 0)
+        speech = speech_direction(spec, names, duration(audio) if audio.exists() else 0, p.get("delivery"))
         prompt = f"{style}. {spec['motion']}. {speech} Preserve cast identity and wardrobe. {p.get('feedback', '')}"
         ctx.save(prompt=prompt)
     target = project.take_dir(p) / "clip.mp4"

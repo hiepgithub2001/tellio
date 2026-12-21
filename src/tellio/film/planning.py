@@ -1,7 +1,8 @@
 """Import a Codex-authored creative plan and freeze the source and shot contracts."""
 
 from tellio.adapters.config import ROOT
-from tellio.film.project import Project, digest, identifier, immutable, next_id, number, object_hash, read, review_assets, save, version
+from tellio.film.project import (DELIVERY, Project, digest, identifier, immutable, next_id, number, object_hash, read,
+                                 review_assets, save, version)
 
 
 def validate(plan):
@@ -30,6 +31,9 @@ def validate(plan):
                 raise ValueError("Shot needs still, motion and valid asset references")
             if shot.get("speaker") and shot["speaker"] not in characters:
                 raise ValueError("Shot speaker must be a series character")
+            if shot.get("speaker") and shot.get("dialogue", "").strip() and shot.get("delivery") not in DELIVERY:
+                raise ValueError(f"Shot {scene['id']}/{shot['id']}: set delivery to \"speech\" (said aloud on camera) "
+                                 "or \"thought\" (inner voice in the speaker's own voice, mouth closed)")
             identifier(shot.get("voice", "cdwhy"), r"[\w -]{1,80}")
     return plan
 
