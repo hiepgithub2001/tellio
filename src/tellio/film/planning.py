@@ -10,6 +10,27 @@ from tellio.film.project import (DELIVERY, Project, digest, identifier, immutabl
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 
 
+MAX_CAST_IN_FRAME = 4
+HEDGES = re.compile(r"\b(maybe|perhaps|might|possibly|or alternatively)\b", re.I)
+BEAT = re.compile(r"(\d+(?:\.\d+)?)\s*[–-]\s*(\d+(?:\.\d+)?)\s*s\b")
+
+
+def check_motion(where, motion, seconds):
+    """A shot's motion is one definite instruction: no alternatives, and timed beats in whole seconds
+    that run from 0 to the shot's length without gaps ("0–3 s: …; 3–6 s: …")."""
+    hedge = HEDGES.search(motion)
+    if hedge:
+        raise ValueError(f"{where}: motion must be definite; remove \"{hedge.group(0)}\" and choose one action")
+    beats = BEAT.findall(motion)
+    if not beats:
+        return
+    edges = [(float(a), float(b)) for a, b in beats]
+    if any(not a.is_integer() or not b.is_integer() for a, b in edges) or edges[0][0] != 0 or edges[-1][1] != seconds or any(
+            b <= a for a, b in edges) or any(edges[i][1] != edges[i + 1][0] for i in range(len(edges) - 1)):
+        raise ValueError(f"{where}: timed beats must be whole seconds from 0 to {seconds} s without gaps, "
+                         "e.g. \"0–3 s: …; 3–6 s: …\"")
+
+
 def validate(plan, *, require_voice=True):
     assets = plan["assets"]
     ids = set()
@@ -42,6 +63,10 @@ def validate(plan, *, require_voice=True):
             earlier.add(f"{scene['id']}/{shot['id']}")
             if not shot["still"].strip() or not shot["motion"].strip() or not shot["assets"] or set(shot["assets"]) - ids:
                 raise ValueError("Shot needs still, motion and valid asset references")
+            if len(set(shot["assets"]) & characters) > MAX_CAST_IN_FRAME:
+                raise ValueError(f"{where}: at most {MAX_CAST_IN_FRAME} named characters in one frame; faces blend "
+                                 "beyond that. Split the shot or leave someone out of frame")
+            check_motion(where, shot["motion"], shot["seconds"])
             if shot.get("speaker") and shot["speaker"] not in characters:
                 raise ValueError("Shot speaker must be a series character")
             if shot.get("speaker") and shot.get("dialogue", "").strip():

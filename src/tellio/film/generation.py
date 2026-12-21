@@ -322,7 +322,7 @@ def storyboard_prompt(project, spec, references, feedback="", continuity=None):
     lines = [film_style(project), *filter(None, [context_block(film_context(project)).strip()]),
              f"Shot: {shot_description(spec)}.", "Use the attached reference images as follows:"]
     for binding in reference_bindings(project, references):
-        role = ("Preserve this character's facial identity, hair, age and clothing."
+        role = (f"Keep this person's face exactly as in Image {binding['index']}, with the same hair, age and clothing."
                 if binding["category"] == "characters" else "Preserve this location's period, layout and furnishings.")
         lines.append(f"Image {binding['index']} — {binding['name']} ({binding['view']}): {binding['description']} {role}")
     if continuity:
@@ -465,8 +465,9 @@ def shot_context(project, scene_id, spec):
                      "Preserve the place, time, lighting, clothing, injuries and props shown in the attached frame.")
     else:
         lines.append("It starts a new moment: it does not continue the previous shot.")
-    lines.append(f"The first frame is the attached image: {shot_description(spec)}. "
-                 "Use only the actions and visual effects specified for this shot throughout the clip.")
+    # Google's Veo guide: when animating an image, describe the motion only; the picture already shows the shot.
+    lines.append("The first frame is the attached image; do not change its people, place or framing except through "
+                 "the action below. Use only the actions and visual effects specified for this shot throughout the clip.")
     people = [a for a in plan["assets"] if a["id"] in spec.get("assets", []) and a["category"] == "characters"]
     if people:
         lines.append("People: " + " ".join(f"{a.get('name', a['id'])} is the {character_look(a)}." for a in people))

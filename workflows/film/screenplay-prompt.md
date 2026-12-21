@@ -34,6 +34,14 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
 - When the scene changes time or place, open it with a short establishing shot of the new place, with narration
   that says where and when, or end the previous scene on a closing beat (a look, a door closing, a fade to black)
   that leads into it. Mention the transition in the shot's `motion`, so the change is visible, not abrupt.
+- Write each shot's `still` as its first frame and its `motion` as what happens after it. Describe one event per
+  shot. Write `motion` as timed beats in whole seconds that cover the shot from 0 to its length without gaps, for
+  example "0–3 s: medium shot, slow push-in; Vương looks up from the paper. 3–6 s: close-up; he frowns and folds
+  it." Give each beat one camera behaviour, one path of movement and one result. Write definite instructions:
+  no alternatives ("maybe", "perhaps", "or alternatively") and no conflicting camera directions such as "a
+  fixed camera that follows him". Add no props, weather, emotions, camera moves or lines the shot does not need.
+- Show at most three named characters clearly in one frame, and never more than four: image models blend or
+  swap faces in larger groups. Keep other people as distant or out-of-focus extras.
 - For a six-second shot, aim for 4–6 seconds of natural Vietnamese narration. Write a sufficiently informative
   line, typically around 20–28 Vietnamese syllables, and adjust it to the measured TTS duration. Fit the voice to
   the shot duration while preserving natural pauses.
@@ -58,6 +66,12 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
 - Preserve the chapter's sequence, character motivations, continuity, visible effects and important plot details.
   Check every shot for a nonempty `dialogue` and review every adjacent-shot and scene transition before submitting
   the screenplay.
+
+Before submitting, review the plan as a continuity editor would, scene by scene and shot by shot. Check that each
+character's clothing, injuries, props and position match the previous connected shot; that nobody appears or
+disappears without a reason; that the place, time of day and light stay consistent within a scene; that screen
+direction is kept across cuts; and that every `continues_from` names the shot the picture really continues. Fix every
+contradiction in the plan itself, and mention any deliberate exception in the shot's `still` or `motion`.
 
 For an existing episode, improve narration and inner thoughts using audio-only revisions so approved stills and generated
 clips can be reused. Preserve on-camera dialogue timing when the existing lip movements must be retained. Return the

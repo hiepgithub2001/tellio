@@ -613,6 +613,29 @@ class FilmTests(unittest.TestCase):
         del shot["speaker"], shot["delivery"]   # narration needs no delivery
         planning.validate(plan)
 
+    def test_a_shot_motion_is_definite_with_whole_second_beats_and_a_small_cast(self):
+        plan = draft()
+        for item in plan["scenes"][0]["shots"]:
+            item["dialogue"] = "Một lời kể."
+        shot = plan["scenes"][0]["shots"][0]
+        shot["seconds"] = seconds = 6
+        shot["motion"] = "He maybe turns away."
+        with self.assertRaisesRegex(ValueError, 'remove "maybe"'):
+            planning.validate(plan)
+        shot["motion"] = f"0–2.5 s: wide shot; he turns. 2.5–{seconds} s: close-up; he frowns."
+        with self.assertRaisesRegex(ValueError, "whole seconds"):
+            planning.validate(plan)
+        shot["motion"] = f"0–2 s: wide shot; he turns. 3–{seconds} s: close-up; he frowns."
+        with self.assertRaisesRegex(ValueError, "without gaps"):
+            planning.validate(plan)
+        shot["motion"] = f"0–2 s: wide shot; he turns. 2–{seconds} s: close-up; he frowns."
+        planning.validate(plan)
+        extras = [{"id": f"extra-{i}", "category": "characters", "prompt": f"Person {i}"} for i in range(4)]
+        plan["assets"] += extras
+        shot["assets"] = [*shot["assets"], *(e["id"] for e in extras)]
+        with self.assertRaisesRegex(ValueError, "at most 4 named characters"):
+            planning.validate(plan)
+
     def test_new_screenplay_requires_voice_in_every_shot(self):
         plan = draft()
         with self.assertRaisesRegex(ValueError, "each shot must contain speaking, thinking, or narration"):
@@ -802,7 +825,8 @@ class FilmTests(unittest.TestCase):
         self.assertIn("continues straight on from shot 001/001.", context)
         self.assertNotIn("Slow pan", context)
         self.assertIn("Use only the actions and visual effects specified for this shot", context)
-        self.assertIn("The first frame is the attached image: Portrait.", context)
+        self.assertIn("The first frame is the attached image; do not change", context)
+        self.assertNotIn("Portrait", context)   # Veo guide: animating a picture, describe the motion only
         self.assertIn("People: actor is the man.", context)
         first = generation.shot_context(p, "001", p.spec("001", "001", "v001"))
         self.assertIn("starts a new moment", first)
