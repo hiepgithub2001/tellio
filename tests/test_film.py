@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -17,7 +17,7 @@ from tellio.film import archive, assembly, generation, import_take, planning, re
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
-from tellio.kernel.job import Done  # noqa: E402
+from tellio.kernel.job import Done, Job  # noqa: E402
 from tellio.kernel.registry import HANDLERS, load_kinds  # noqa: E402
 from tellio.kernel.store import JobStore  # noqa: E402
 
@@ -222,6 +222,49 @@ class FilmTests(unittest.TestCase):
         self.assertNotIn('"$', json.dumps(graph))
         self.assertEqual(generation.workflow("wan-ti2v.api.json", values)["7"]["inputs"]["length"], 25)
 
+    def test_flow_resume_and_local_fallback(self):
+        review.approve_plan(self.project, self.store, 0)
+        job = self.jobs("film_reference")[0]
+        cfg = {**generation.load_config("film.json"), "image_provider": "flow"}
+        asset = self.project.plan()["assets"][0]
+        target = self.project.asset_dir(asset, "v001") / "front.png"
+        manifest = target.with_suffix(".json")
+        client = MagicMock()
+        client.open_project.return_value = "https://flow.google.com/project/test"
+        client.prepare.return_value = ["reference"]
+        client.wait.side_effect = [TimeoutError(), "generated"]
+        client.download.side_effect = lambda _, path, __: Image.new("RGB", (32, 32), "blue").save(path)
+        with (patch.object(generation, "load_config", return_value=cfg),
+              patch.object(generation.flow_browser, "connection", return_value=nullcontext(client))):
+            with self.assertRaises(TimeoutError):
+                generation.render(self.project, job, Context(self.store, job), target, manifest, "Portrait", phase="front")
+            resumed = self.store.get(job.id)
+            generation.render(self.project, resumed, Context(self.store, resumed), target, manifest, "Portrait", phase="front")
+        client.submit.assert_called_once()
+        self.assertEqual(read(manifest)["provider"], "flow")
+        self.assertEqual(resumed.checkpoint["front"]["flow_asset"], "generated")
+        profile = target.with_name("profile.png")
+        with (patch.object(generation, "load_config", return_value=cfg),
+              patch.object(generation.flow_browser, "connection", side_effect=generation.flow_browser.Unavailable("Login required"))):
+            with self.assertRaises(generation.LocalFallback):
+                generation.render(self.project, resumed, Context(self.store, resumed), profile, profile.with_suffix(".json"),
+                                  "Profile", [target], phase="profile")
+        self.assertEqual(self.store.get(job.id).checkpoint["profile"]["provider"], "local")
+        self.assertTrue(generation.uses_local(self.store.get(job.id), cfg))
+
+    def test_flow_admission_does_not_require_gpu(self):
+        cfg = {**generation.load_config("film.json"), "video_provider": "flow"}
+        load_kinds(["film_clip"])
+        handler = HANDLERS["film_clip"]({"peak": {"vram_gb": 14.5}})
+        job = Job(1, "film_clip", {})
+        with patch("tellio.film.handler.load_config", return_value=cfg):
+            self.assertEqual(handler.required_peak(job), {})
+            self.assertIsNone(handler.can_start(job))
+            job.checkpoint["provider"] = "local"
+            self.assertEqual(handler.required_peak(job), {"vram_gb": 14.5})
+            job.checkpoint = {"input_hash": "legacy"}
+            self.assertEqual(handler.required_peak(job), {"vram_gb": 14.5})
+
     def test_plan_revision_blocks_stale_screenplay_approval(self):
         changed = draft()
         changed["scenes"][0]["shots"][0]["dialogue"] = "A revised line"
@@ -362,7 +405,9 @@ class FilmTests(unittest.TestCase):
             target = audio.parent.parent / args[4] / "voice.wav"
             ffmpeg("-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "1", str(target))
 
-        with (patch.object(generation.comfyui, "connection", return_value=nullcontext(client)),
+        cfg = {**generation.load_config("film.json"), "image_provider": "local"}
+        with (patch.object(generation, "load_config", return_value=cfg),
+              patch.object(generation.comfyui, "connection", return_value=nullcontext(client)),
               patch.object(generation.gpu, "run_module", side_effect=generate_sample) as sample):
             generation.reference(self.project, job, Context(self.store, job))
             self.assertEqual(client.prompts, 3)
@@ -378,7 +423,8 @@ class FilmTests(unittest.TestCase):
         review.review_asset(self.project, self.store, "actor", 1, "reject", voice="Thiện Minh")
         newer = self.jobs("film_reference")[-1]
         self.assertEqual(newer.payload["visual_source"], "v001")
-        with (patch.object(generation.comfyui, "connection", return_value=nullcontext(client)),
+        with (patch.object(generation, "load_config", return_value=cfg),
+              patch.object(generation.comfyui, "connection", return_value=nullcontext(client)),
               patch.object(generation.gpu, "run_module", side_effect=generate_sample)):
             generation.reference(self.project, newer, Context(self.store, newer))
         self.assertEqual(client.prompts, 3)

@@ -7,7 +7,7 @@ import shutil
 
 from PIL import Image
 
-from tellio.adapters import comfyui, gpu
+from tellio.adapters import comfyui, flow_browser, gpu
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import part
 from tellio.film.project import digest, object_hash, read, review_assets, save
@@ -47,6 +47,89 @@ def settings(job):
     return cfg, values
 
 
+class LocalFallback(RuntimeError):
+    """Retry using the existing ComfyUI worker and GPU admission checks."""
+
+
+def provider(cfg, progress, video=False):
+    if progress.get("provider"):
+        return progress["provider"]
+    if progress.get("input_hash"):
+        return "local"
+    return cfg.get("video_provider" if video else "image_provider", "local")
+
+
+def uses_local(job, cfg):
+    if job.kind == "film_reference":
+        phases = (job.checkpoint.get(name, {}) for name in ("front", "profile", "body"))
+        return any(provider(cfg, phase) == "local" for phase in phases)
+    return provider(cfg, job.checkpoint, job.kind == "film_clip") == "local"
+
+
+def render_flow(project, target, manifest_path, cfg, values, refs, seconds, progress, checkpoint):
+    video = seconds is not None
+    model = cfg["flow_video_model" if video else "flow_image_model"]
+    resolution = cfg["flow_video_resolution" if video else "flow_image_resolution"]
+    aspect = "9:16" if values["height"] > values["width"] else "16:9"
+    duration = None
+    prompt = values["prompt"]
+    if video:
+        duration = max(3, math.ceil(seconds))
+        if "Veo" in model:
+            duration = next((n for n in (4, 6, 8) if n >= seconds), 0)
+            if not duration:
+                raise flow_browser.Unavailable("Veo Lite cannot render the planned duration")
+        prompt += " Use the approved image as the exact first frame. One continuous shot. No added speech or music."
+    generation = {"prompt": prompt, "model": model, "aspect": aspect, "resolution": resolution, "seconds": duration}
+    ref_hashes = [digest(path) for path in refs]
+    fingerprint = object_hash({"generation": generation, "references": ref_hashes})
+    if manifest_path.exists():
+        existing = read(manifest_path)
+        if existing["input_hash"] != fingerprint:
+            raise ValueError("Flow generation inputs changed")
+        project.verify(existing["artifact"])
+    else:
+        if progress.get("input_hash") not in (None, fingerprint):
+            raise ValueError("Flow generation inputs changed during retry")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        project_url = progress.get("flow_project_url")
+        asset = progress.get("flow_asset")
+        if not target.exists():
+            with flow_browser.connection(cfg["flow_cdp_url"]) as client:
+                project_url = client.open_project(project_url)
+                checkpoint(provider="flow", input_hash=fingerprint, flow_project_url=project_url)
+                if not asset:
+                    before = progress.get("flow_before")
+                    if before is None:
+                        before = client.prepare(prompt, refs, video=video, model=model, aspect=aspect,
+                                                resolution=resolution, seconds=duration)
+                        # Capture the exact visible project baseline before clicking
+                        # Generate. An interrupted click is reconciled, never repeated.
+                        checkpoint(stage="submitting", flow_before=before)
+                        client.submit()
+                    asset = client.wait(before, video=video, timeout=cfg["flow_timeout_seconds"])
+                    checkpoint(stage="downloading", flow_asset=asset)
+                temporary = part(target)
+                client.download(asset, temporary, resolution)
+            if video:
+                from tellio.adapters.ffmpeg import duration as media_duration, info
+                if not media_duration(temporary) or "Video:" not in info(temporary) or media_duration(temporary) < seconds - 0.15:
+                    raise flow_browser.Unavailable("Flow returned a video shorter than the approved shot")
+            else:
+                with Image.open(temporary) as image:
+                    if image.format != "PNG":
+                        image.load()
+                        image.save(temporary, format="PNG")
+                    else:
+                        image.verify()
+            temporary.replace(target)
+        save(manifest_path, {"artifact": project.manifest(target), "input_hash": fingerprint, "provider": "flow",
+                             "generation": generation, "reference_hashes": ref_hashes, "flow_project_url": project_url,
+                             "flow_asset": asset})
+    checkpoint(stage="copied", provider="flow", manifest=project.relative(manifest_path), output=project.relative(target),
+               input_hash=fingerprint)
+
+
 def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=None, phase=None):
     progress = job.checkpoint if phase is None else job.checkpoint.get(phase, {})
 
@@ -67,6 +150,20 @@ def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=No
         values["seed"] += {"profile": 1, "body": 2}.get(phase, 0)
         if phase == "body":
             values["width"], values["height"] = values["height"], values["width"]
+    route = provider(cfg, progress, seconds is not None)
+    if manifest_path.exists() and not progress.get("provider") and not progress.get("input_hash"):
+        route = read(manifest_path).get("provider", "local")
+    if route == "flow":
+        try:
+            render_flow(project, target, manifest_path, cfg, values, refs, seconds, progress, checkpoint)
+        except (flow_browser.Unavailable, TimeoutError) as error:
+            if isinstance(error, TimeoutError) and job.attempts < 2:
+                raise
+            checkpoint(provider="local", stage="fallback", input_hash=None, fallback_reason=str(error))
+            raise LocalFallback(str(error)) from error
+        return
+    if route != "local":
+        raise ValueError(f"Unknown film generation provider {route!r}")
     mode = "wan-ti2v.api.json" if seconds is not None else "flux-klein.api.json"
     if seconds is not None:
         # Wan requires a frame count of 4n+1. Export trims to the planned duration.
@@ -107,7 +204,7 @@ def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=No
     if seconds is None:
         with Image.open(target) as image:
             image.verify()
-    manifest = {"artifact": project.manifest(target), "input_hash": input_hash, "prompt_id": prompt_id,
+    manifest = {"artifact": project.manifest(target), "input_hash": input_hash, "prompt_id": prompt_id, "provider": "local",
                 "generation": values, "reference_hashes": ref_hashes, "workflow": mode}
     save(manifest_path, manifest)
     checkpoint(stage="copied", manifest=project.relative(manifest_path), output=project.relative(target), input_hash=input_hash)

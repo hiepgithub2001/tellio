@@ -16,6 +16,9 @@ class Handler:
         """An extra admission check of this kind: a reason to wait, or None."""
         return None
 
+    def required_peak(self, job):
+        return self.peak
+
     def run(self, job, ctx):
         """Do the work and return an Outcome. An exception means Retry after retry_after_min."""
         raise NotImplementedError

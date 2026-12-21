@@ -12,3 +12,4 @@ google-auth-oauthlib       # tellio upload only
 yt-dlp                     # adapters/ytdlp.py: YouTube playlists, subtitles, audio
 fastapi                    # private film review UI
 uvicorn                    # NAS review server
+playwright                 # Google Flow through the dedicated Chrome browser

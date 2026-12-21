@@ -1,0 +1,293 @@
+"""Generate and download media through the visible Google Flow Chrome interface."""
+
+import contextlib
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlparse
+
+import requests
+from playwright.sync_api import Error, TimeoutError as BrowserTimeout, sync_playwright
+
+from tellio.adapters.config import ROOT
+
+HOME = "https://flow.google.com/?hl=en"
+TRANSFER = ROOT / "secrets" / "flow-transfer"
+PROMPT_BAR = "flow-base-prompt-box"
+TILE = "flow-tile-container"
+
+
+class Unavailable(RuntimeError):
+    pass
+
+
+class Busy(RuntimeError):
+    pass
+
+
+def available(url):
+    try:
+        return requests.get(f"{url}/json/version", timeout=3).ok
+    except requests.RequestException:
+        return False
+
+
+@contextlib.contextmanager
+def connection(url):
+    TRANSFER.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock = os.open(TRANSFER / "worker.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise Busy("Google Flow browser is working on another job") from error
+        if not available(url):
+            # The Chrome container may have restarted; restore its loopback relay.
+            subprocess.run(["docker", "exec", "-d", "--user", f"{os.getuid()}:{os.getgid()}",
+                            "tellio-flow-chrome", "python3", "/config/flow-cdp-proxy.py"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+            for _ in range(5):
+                if available(url):
+                    break
+                time.sleep(1)
+            else:
+                raise Unavailable("Google Flow Chrome is not reachable")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.connect_over_cdp(url, timeout=15000)
+            context = browser.contexts[0]
+            page = context.new_page()
+            try:
+                page.set_default_timeout(15000)
+                yield Client(browser, page)
+            finally:
+                page.close()
+    except Error as error:
+        raise Unavailable("Google Flow browser interface is unavailable or has changed") from error
+    finally:
+        os.close(lock)
+
+
+def visible(locator):
+    return next((item for item in locator.all() if item.is_visible()), None)
+
+
+class Client:
+    def __init__(self, browser, page):
+        self.browser, self.page = browser, page
+
+    def _click(self, locator, label, timeout=15000):
+        try:
+            target = locator.filter(visible=True).first
+            target.wait_for(state="visible", timeout=timeout)
+            target.click()
+        except BrowserTimeout as error:
+            raise Unavailable(f"Flow control unavailable: {label}") from error
+
+    def open_project(self, project_url=None):
+        if project_url is not None and (urlparse(project_url).hostname != "flow.google.com" or "/project/" not in project_url):
+            raise ValueError("Invalid Flow project URL")
+        self.page.goto(project_url or HOME, wait_until="domcontentloaded")
+        if project_url is None:
+            self._click(self.page.get_by_text("Projects", exact=True), "Projects")
+            self._click(self.page.get_by_role("button", name=re.compile(r"new project|proyecto nuevo|dự án mới", re.I)), "New project")
+            self.page.wait_for_url("**/project/**", timeout=30000)
+        self.page.locator(PROMPT_BAR).wait_for(state="visible", timeout=30000)
+        return self.page.url
+
+    def _option(self, text):
+        pattern = re.compile(text, re.I)
+        self._click(self.page.get_by_role("radio", name=pattern).or_(self.page.get_by_role("radio").filter(has_text=pattern)), text)
+
+    def configure(self, *, video, model, aspect, resolution, seconds=None):
+        bar = self.page.locator(PROMPT_BAR)
+        remove = visible(bar.get_by_role("button", name="Remove command"))
+        if remove is not None:
+            remove.click()
+        editor = bar.locator('[contenteditable="true"]').first
+        editor.fill("/")
+        self._click(self.page.get_by_text("/animate" if video else "/image", exact=True), "direct generation")
+        settings = bar.get_by_role("button", name="Settings trigger")
+        self._click(settings, "generation settings")
+        picker = self.page.get_by_role("button", name="Select model family")
+        self._click(picker, "model picker")
+        aliases = r"Omni\s+(?:Flash\s+1\.2|1\.2\s+Flash)" if model == "Omni Flash 1.2" else re.escape(model)
+        self._click(self.page.get_by_role("menuitem").filter(has_text=re.compile(aliases, re.I)), "configured model")
+        if visible(picker) is None:
+            self._click(settings, "generation settings")
+        if video:
+            self._option(re.escape(aspect))
+        else:
+            aspect_button = self.page.get_by_role("button", name=re.compile(r"Aspect ratio:"))
+            if aspect not in (aspect_button.get_attribute("aria-label") or ""):
+                self._click(aspect_button, "aspect ratio")
+                self._click(self.page.get_by_text(aspect, exact=True), aspect)
+        self._option(r"(?:^|\b)x\s*1(?:\b|$)")
+        self._option(re.escape(resolution))
+        if video:
+            slider = visible(self.page.get_by_role("slider", name="Length"))
+            if slider is not None:
+                slider.focus()
+                slider.press("Home")
+                for _ in range(seconds - 3):
+                    slider.press("ArrowRight")
+            else:
+                self._option(rf"\b{seconds}\s*(?:s|sec)\b")
+        self.page.keyboard.press("Escape")
+        if video and not re.search(rf"\b{seconds}s\b", settings.inner_text()):
+            raise Unavailable("Flow did not select the requested clip duration")
+
+    def assets(self):
+        results = self.page.locator(TILE).evaluate_all("""tiles => tiles.flatMap(tile => {
+            const img = tile.querySelector('img.image, img.thumbnail, img');
+            if (!img || !img.src || !img.complete || img.naturalWidth === 0) return [];
+            return [{id: img.dataset.mediaId || img.src, src: img.src,
+                     kind: tile.querySelector('flow-video-tile') || img.src.includes('/video/') ? 'video' : 'image'}];
+        })""")
+        return results
+
+    def show_media(self):
+        if "/chat/" in self.page.url:
+            self._click(self.page.get_by_role("link", name="All media"), "All media")
+            self.page.wait_for_timeout(1000)
+        for label in ("Get started", "Skip"):
+            button = visible(self.page.get_by_role("button", name=label, exact=True))
+            if button is not None:
+                button.click()
+                self.page.wait_for_timeout(1000)
+
+    def _upload(self, path, *, video):
+        bar = self.page.locator(PROMPT_BAR)
+        before = set(self._attachments())
+        if video:
+            self._click(bar.get_by_role("button", name="Start", exact=True), "approved start frame")
+        else:
+            self._click(bar.get_by_role("button", name="Add ingredients to the prompt box"), "add reference")
+        upload = self.page.get_by_role("button", name="Upload media")
+        self._click_upload(upload, path)
+        self._click(self.page.get_by_role("button", name="Add to prompt", exact=True), "attach uploaded reference", timeout=90000)
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            fresh = set(self._attachments()) - before
+            if len(fresh) == 1:
+                return fresh.pop()
+            self.page.wait_for_timeout(500)
+        raise Unavailable("Flow did not confirm the uploaded reference")
+
+    def _click_upload(self, upload, path):
+        try:
+            upload.first.wait_for(state="visible", timeout=10000)
+            file_input = self.page.locator('input[type="file"]')
+            if file_input.count() == 1:
+                file_input.set_input_files(str(path))
+                return
+            with self.page.expect_file_chooser(timeout=10000) as chooser:
+                upload.first.click(force=True)
+            chooser.value.set_files(str(path))
+        except BrowserTimeout as error:
+            raise Unavailable("Flow reference upload control is unavailable") from error
+
+    @staticmethod
+    def _asset_key(src):
+        return urlparse(src).path.rsplit("/", 1)[-1].split("=", 1)[0]
+
+    def _attachments(self):
+        return [self._asset_key(src) for src in self.page.locator(PROMPT_BAR).locator('img[src]').evaluate_all(
+            "images => images.map(img => img.src)")]
+
+    def _baseline(self, uploads):
+        if not uploads:
+            return [item["id"] for item in self.assets()]
+        # The chat composer must stay open while we record the uploaded media IDs.
+        # Its ingredient previews use different thumbnail URLs from the media grid.
+        media_url = self.page.get_by_role("link", name="All media").get_attribute("href")
+        page = self.page.context.new_page()
+        try:
+            page.goto(f"https://flow.google.com{media_url}?hl=en", wait_until="domcontentloaded")
+            media = Client(self.browser, page)
+            end = time.monotonic() + 10
+            while time.monotonic() < end:
+                assets = media.assets()
+                if len(assets) >= len(uploads):
+                    return uploads + [item["id"] for item in assets]
+                page.wait_for_timeout(1000)
+            # An upload can appear in the media grid after the composer attaches it.
+            # The verified attachment keys also exclude those late-arriving uploads.
+            return uploads + [item["id"] for item in media.assets()]
+        finally:
+            page.close()
+
+    def prepare(self, prompt, refs, *, video, model, aspect, resolution, seconds=None):
+        if video and len(refs) != 1:
+            raise ValueError("A video requires exactly one approved first frame")
+        self.configure(video=video, model=model, aspect=aspect, resolution=resolution, seconds=seconds)
+        with TemporaryDirectory(dir=TRANSFER) as staging:
+            uploads = []
+            for index, ref in enumerate(refs, 1):
+                dest = Path(staging) / f"reference-{index}{ref.suffix}"
+                shutil.copyfile(ref, dest)
+                uploads.append(self._upload(dest, video=video))
+            editor = self.page.locator(PROMPT_BAR).locator('[contenteditable="true"]')
+            editor.first.fill(prompt)
+            if not set(uploads).issubset(self._attachments()):
+                raise Unavailable("The reference attachments were lost when entering the prompt")
+            return self._baseline(uploads)
+
+    def submit(self):
+        self._click(self.page.locator(PROMPT_BAR).get_by_role("button", name=re.compile(
+            r"generate|start generation|iniciar generaci|tạo", re.I)), "Generate")
+        self.page.wait_for_url(re.compile(r"/chat/(?!new(?:\?|$))[^/?]+"), timeout=30000)
+
+    def wait(self, before, *, video, timeout):
+        self.show_media()
+        end = time.monotonic() + timeout
+        previous = {self._asset_key(asset) for asset in before}
+        while time.monotonic() < end:
+            expected = "video" if video else "image"
+            fresh = [item for item in self.assets()
+                     if self._asset_key(item["id"]) not in previous and self._asset_key(item["src"]) not in previous
+                     and item["kind"] == expected]
+            if len(fresh) == 1 and not self.page.locator("flow-pending-tile").count():
+                return fresh[0]["id"]
+            if len(fresh) > 1:
+                raise Unavailable("Flow produced multiple unexpected candidates")
+            error = self.page.get_by_text(re.compile(
+                r"could not generate|couldn.t generate|generation failed|failed to generate|"
+                r"usage limit|not enough credits|try again later", re.I))
+            if visible(error) is not None:
+                raise Unavailable("Flow rejected the generation or reached its quota")
+            self.page.wait_for_timeout(2000)
+        raise TimeoutError("Flow generation is still unfinished")
+
+    def download(self, asset, target, resolution):
+        self.show_media()
+        key = self._asset_key(asset)
+        image = self.page.locator(f'img[data-media-id={json.dumps(key)}], img[src*={json.dumps(key)}], '
+                                  f'video[src*={json.dumps(key)}]')
+        tile = self.page.locator(TILE).filter(has=image)
+        tile.first.hover(force=True)
+        with TemporaryDirectory(dir=TRANSFER) as folder:
+            session = self.browser.new_browser_cdp_session()
+            session.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": folder})
+            try:
+                self._click(tile.first.get_by_role("button", name="More options"), "result options")
+                self.page.get_by_role("menuitem", name="Download").hover()
+                original = self.page.get_by_role("menuitem").filter(has_text=re.compile(r"original size", re.I))
+                self._click(original, "original resolution download")
+                end = time.monotonic() + 180
+                while time.monotonic() < end:
+                    files = [p for p in Path(folder).iterdir()
+                             if p.is_file() and not p.name.endswith((".crdownload", ".tmp"))]
+                    if len(files) == 1 and files[0].stat().st_size:
+                        shutil.copyfile(files[0], target)
+                        return
+                    self.page.wait_for_timeout(500)
+                raise TimeoutError("Flow download did not complete")
+            finally:
+                session.send("Browser.setDownloadBehavior", {"behavior": "default"})
+                session.detach()

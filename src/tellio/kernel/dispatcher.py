@@ -90,7 +90,7 @@ def _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run) -> li
         if dry_run:
             planned[job.kind] = planned.get(job.kind, 0) + 1
             launched.append(job.id)
-            started_resources |= set(handler.peak)
+            started_resources |= set(handler.required_peak(job))
             print(f"would start job {job.id} {job.kind}{needs}", flush=True)
             continue
         fd = try_lock(lock_dir / f"{job.id}.lock")
@@ -107,7 +107,7 @@ def _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run) -> li
             continue
         store.set_pid(job.id, pid)
         launched.append(job.id)
-        started_resources |= set(handler.peak)
+        started_resources |= set(handler.required_peak(job))
         print(f"start job {job.id} {job.kind}{needs} pid {pid}", flush=True)
     if dry_run:
         print(f"would start {len(launched)} job(s)", flush=True)

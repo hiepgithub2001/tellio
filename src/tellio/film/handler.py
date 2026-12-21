@@ -1,17 +1,27 @@
 """Common film handler outcome and validation logic."""
 
-from tellio.adapters import comfyui
+from tellio.adapters import comfyui, flow_browser
 from tellio.adapters.config import load_config
 from tellio.film import assembly, generation, planning, review
 from tellio.film.project import Project
-from tellio.kernel.job import Done, Fatal
+from tellio.kernel.clock import now
+from tellio.kernel.job import Done, Fatal, Retry
 from tellio.kernel.registry import Handler
 
 
 class FilmHandler(Handler):
+    def required_peak(self, job):
+        if self.kind not in ("film_reference", "film_keyframe", "film_clip") or generation.uses_local(job, load_config("film.json")):
+            return self.peak
+        if self.kind == "film_reference" and "voice" in job.payload:
+            return load_config("jobs.json")["film_voice"]["peak"]
+        return {}
+
     def can_start(self, job):
-        if self.kind in ("film_reference", "film_keyframe", "film_clip") and not comfyui.available(load_config("film.json")["comfy_port"]):
-            return "ComfyUI is not ready on the GPU PC"
+        if self.kind in ("film_reference", "film_keyframe", "film_clip"):
+            cfg = load_config("film.json")
+            if generation.uses_local(job, cfg) and not comfyui.available(cfg["comfy_port"]):
+                return "ComfyUI is not ready on the GPU PC"
         return None
 
     def run(self, job, ctx):
@@ -19,6 +29,10 @@ class FilmHandler(Handler):
             project = Project.from_payload(job.payload)
             self.operation(project, job, ctx)
             return Done()
+        except generation.LocalFallback as error:
+            return Retry(now(), f"Flow generation unavailable; queued local fallback: {error}")
+        except flow_browser.Busy as error:
+            return Retry(now() + 60, str(error))
         except (ValueError, KeyError, FileNotFoundError, StopIteration) as error:
             return Fatal(str(error))
         except Exception as error:

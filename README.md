@@ -665,6 +665,33 @@ WSL RAM. These are low-duration smoke results; the three approved production sho
 will establish 1280×704, six-second peak memory and render times. Dedicated film runs can disable the
 other GPU job kinds in `config/jobs.json` after active jobs finish.
 
+### Google Flow browser (NAS)
+
+Google Flow is the preferred provider for visual generation. The worker uses Playwright
+to operate the signed-in Chrome interface, upload approved references and download generated media.
+Flow subscription credits pay for the video generation. The GPU's FLUX and Wan workflows
+are the fallback when Flow is unavailable. Configure the providers, models and resolutions in
+`config/film.json`. Set `image_provider` or `video_provider` to `local` to use ComfyUI for new jobs.
+
+On the NAS, install the existing Python requirements and start the dedicated browser:
+
+```bash
+.venv/bin/pip install -r requirements.txt
+bash workflows/film/start-flow-browser.sh
+```
+
+The script creates an isolated Chrome container with its persistent profile in
+`secrets/flow-browser/` and a password-protected desktop on Tailscale Serve port 8101.
+Open the printed tailnet URL using the username `tellio` and the viewer password stored in
+`secrets/flow-browser-password`. Sign in to Google Flow in the remote browser using the Ultra account.
+Keep it signed in. Chrome's DevTools endpoint is bound to NAS loopback port 9225 and must stay private.
+
+Each generated candidate records its Flow project URL and the original approved input hashes independently.
+The browser worker serializes work with a file lock. It records the project and visible asset baseline
+before submitting so an interrupted job resumes without clicking Generate again. Existing ComfyUI
+checkpoints also retain their provider. The local fallback is re-admitted through the GPU resource checks.
+Browser automation depends on Flow's current interface; use the browser viewer to resolve login prompts.
+
 ### Plan and review on the NAS
 
 ```bash
@@ -686,10 +713,10 @@ register with the existing kernel.
 | Job | Output and gate |
 | --- | --- |
 | `film_plan` | Versioned episode screenplay, series settings and shot specifications |
-| `film_reference` | FLUX front, profile and full-body cast images, Vietnamese voice samples and location references |
+| `film_reference` | Flow Nano Banana 3 or FLUX cast and location references, plus Vietnamese voice samples |
 | `film_voice` | Vietnamese VieNeu-TTS narrator voice reference, or shot audio with the approved cast/narrator voice |
-| `film_keyframe` | Reference-conditioned FLUX storyboard stills, with measured voice timing |
-| `film_clip` | Wan generated take, after approval of its exact still |
+| `film_keyframe` | Reference-conditioned Flow Nano Banana 3 or FLUX storyboard stills, with measured voice timing |
+| `film_clip` | Flow Omni Flash or Wan generated take, after approval of its exact still |
 | `film_check` | FFmpeg validation, H.264 review proxy, poster and Vietnamese captions |
 | `film_merge` | Immutable selection of approved takes, 1080p export and Vietnamese subtitle files |
 
@@ -725,4 +752,4 @@ The series, plan, specs, keyframes, voice, takes, reviews and exports retain the
 The daily `tellio film maintain` command verifies and archives approved exports/provenance to
 `/mnt/hdd/tellio-ai-films/`. It removes unreferenced rejected media after 14 days from final
 approval and retains the approved media and metadata. `tellio film cleanup STORY EPISODE`
-can also run the retention policy explicitly. No cloud generation or paid API is invoked automatically.
+can also run the retention policy explicitly.
