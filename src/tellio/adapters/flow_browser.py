@@ -353,7 +353,17 @@ class Client:
             session = self.browser.new_browser_cdp_session()
             session.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": folder})
             try:
-                self._click(tile.get_by_role("button", name="Download", exact=True), "result download")
+                self.page.wait_for_timeout(800)
+                if visible(tile.get_by_role("button", name="Download", exact=True)) is not None:
+                    self._click(tile.get_by_role("button", name="Download", exact=True), "result download")
+                else:
+                    # A tall, narrow tile (a full-body portrait) has no room for Download: it is in the ⋮ menu.
+                    self._click(tile.get_by_role("button", name="More options", exact=True), "result menu")
+                    # The item's text is "downloadDownload" (icon name, then label): match the capitalised label.
+                    self._click(self.page.get_by_role("menuitem").filter(has_text=re.compile("Download")),
+                                "result download")
+                    self._click(self.page.get_by_role("menuitem").filter(has_text="Original size"),
+                                "original-size download")
                 end = time.monotonic() + 180
                 while time.monotonic() < end:
                     files = [p for p in Path(folder).iterdir()

@@ -143,6 +143,23 @@ class FlowPageTests(unittest.TestCase):
         with Image.open(target) as image:
             self.assertEqual(image.getpixel((0, 0)), (0, 0, 255))
 
+    def test_a_narrow_tile_downloads_from_its_menu(self):
+        # 21 Dec: a full-body portrait's tile was too narrow to show Download; it is under ⋮ > Download > Original size.
+        data = png("green", (24, 40))
+        narrow = (f'<flow-tile-container style="display:block"><img class="image" data-media-id="gen-9" '
+                  f'src="data:image/png;base64,{data}"><button aria-label="Reuse prompt">Reuse prompt</button>'
+                  '<button aria-label="More options" onclick="document.getElementById(\'menu\').hidden=false">more_vert'
+                  '</button></flow-tile-container>'
+                  '<div id="menu" hidden><div role="menuitem">favoriteFavorite</div>'
+                  '<div role="menuitem" onclick="document.getElementById(\'sizes\').hidden=false">downloadDownload</div>'
+                  f'<div id="sizes" hidden><div role="menuitem" onclick="save(\'{data}\', \'gen-9.png\')">2KOriginal size (2K)'
+                  '</div><div role="menuitem">4KUpscaled</div></div></div>')
+        self.show(narrow)
+        target = Path(self.tmp.name) / "body.png"
+        self.client.download("gen-9", target, "2K")
+        with Image.open(target) as image:
+            self.assertEqual((image.size, image.getpixel((0, 0))), ((24, 40), (0, 128, 0)))
+
     def test_download_refuses_an_uploaded_reference(self):
         self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
         with self.assertRaisesRegex(fb.Unavailable, "uploaded reference"):
