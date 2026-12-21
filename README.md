@@ -780,8 +780,10 @@ downloaded again from that page at any time.
 The final episode has no separate approve button. **Upload to YouTube** on the final panel approves the export
 and queues a `youtube_upload` job for it (payload `film: true`), ahead of the audiobook uploads, and starts
 the dispatcher at once. Pick one of the channel's playlists, or "New playlist…" with a name (found by name or
-created). The video is public, titled from the book and the screenplay ("Quan Khí – Tập 1: …"), with the
-Vietnamese subtitles. A failed or quota-limited try stays queued, and the 10-minute upload cron retries it;
+created). The video is public, titled from the book and the screenplay ("Quan Khí – Tập 1: …"). It gets the
+Vietnamese subtitles (required: no `episode.srt`, no upload), a description (the screenplay's `summary_vi`, or
+the opening narration, then the cast, an AI-made notice and hashtags), tags (book, cast, genre), category, language,
+the AI-content flag, and the first shot's approved still as its thumbnail. A failed or quota-limited try stays queued, and the 10-minute upload cron retries it;
 the panel shows the job and then the YouTube link.
 
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills

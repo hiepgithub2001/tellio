@@ -170,7 +170,8 @@ class FilmTests(unittest.TestCase):
         yt.playlists().list().execute.return_value = {"items": [{"id": "PL1", "snippet": {"title": "Quan Khí (Phim)"}}]}
         yt.playlistItems().list().execute.return_value = {"items": []}
         with patch.object(film.Project, "from_payload", lambda payload: p), \
-                patch.object(film, "metadata", lambda project: {"snippet": {}}), \
+                patch.object(film, "metadata", lambda project, srt: {"snippet": {}}), \
+                patch.object(film, "thumbnail", lambda project, target: None), \
                 patch.object(film, "prepare_resumable", lambda request, video, session: {"id": "vid1"}), \
                 patch.object(film, "upload_subtitles") as captions:
             film.upload(job, Context(self.store, job), lambda interactive: yt)
@@ -178,10 +179,42 @@ class FilmTests(unittest.TestCase):
         self.assertEqual({k: job.checkpoint[k] for k in ("playlist_id", "youtube_id", "youtube_captions", "youtube_playlist")},
                          {"playlist_id": "PL1", "youtube_id": "vid1", "youtube_captions": True, "youtube_playlist": True})
         self.assertEqual(p.state()["export"]["youtube_id"], "vid1")
+        self.assertTrue(job.checkpoint["youtube_thumbnail"])
         with patch.object(film.Project, "from_payload", lambda payload: p), \
                 patch.object(film, "prepare_resumable") as again:   # a rerun never uploads a second video
             film.upload(job, Context(self.store, job), lambda interactive: yt)
         again.assert_not_called()
+
+    def test_a_film_upload_has_a_description_tags_subtitles_and_a_thumbnail(self):
+        from tellio.kinds.youtube_upload import film
+        p = self.project
+        srt = p.export_dir("v001") / "episode.srt"
+        srt.parent.mkdir(parents=True, exist_ok=True)
+        srt.write_text("1\n00:00:00,000 --> 00:00:04,000\nAnh là cán sự ở xã.\n\n2\n00:00:05,000 --> 00:00:06,000\nỪ.\n")
+        with patch.object(film, "load_json", lambda path: {"title": "Quan Khí"}):
+            meta = film.metadata(p, srt)
+        text = meta["snippet"]["description"]
+        self.assertIn("Anh là cán sự ở xã.", text)   # no summary_vi: the opening narration
+        self.assertNotIn("Ừ.", text)
+        self.assertIn("Nhân vật: actor.", text)
+        self.assertIn("#QuanKhí", text)
+        self.assertEqual(meta["snippet"]["tags"][:2], ["Quan Khí", "actor"])
+        self.assertTrue(meta["status"]["containsSyntheticMedia"])
+        self.assertEqual(film.summary(p, p.export_dir("v009") / "none.srt"), "")
+        self.assertIsNone(film.thumbnail(p, self.root / "thumb.jpg"))   # no approved still yet
+        self.prepare()
+        self.approve_stills()
+        from PIL import Image
+        still = self.root / "still.png"
+        Image.new("RGB", (1376, 768)).save(still)
+        with patch.object(p, "verify", lambda artifact: still):
+            image = film.thumbnail(p, self.root / "thumb.jpg")
+        with Image.open(image) as picture:
+            self.assertEqual((picture.format, picture.size), ("JPEG", (1280, 720)))
+        srt.unlink()
+        job = MagicMock(payload={"film": True, "story": p.story, "episode": p.episode, "version": "v001"}, checkpoint={})
+        with patch.object(film.Project, "from_payload", lambda payload: p), self.assertRaisesRegex(FileNotFoundError, "subtitles"):
+            film.upload(job, None, lambda interactive: MagicMock())
 
     def test_approval_retake_and_final_export(self):
         p = self.project

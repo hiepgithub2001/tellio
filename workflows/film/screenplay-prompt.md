@@ -7,6 +7,8 @@ Use the source chapter and recurring character, location and voice references to
 Keep the visual descriptions, motion and generation instructions in English. Write character dialogue, thoughts and
 narration in Vietnamese. For a character's line, supply its Mandarin equivalent in `dialogue_zh`.
 
+- Add a top-level `summary_vi`: two or three natural Vietnamese sentences that tease the episode for its YouTube
+  description, without revealing the ending.
 - Give every character asset a `prompt` that describes a distinct, recognisable person. Use every appearance
   detail the source gives (age, build, face, hair, clothing, marks, manner) and never contradict it. Where the
   source says nothing, invent plausible details that suit the character's age, role and personality, so that no two
