@@ -10,7 +10,7 @@ from PIL import Image
 from tellio.adapters import comfyui, flow_browser, gpu
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import duration, part
-from tellio.film.project import digest, object_hash, read, review_assets, save
+from tellio.film.project import digest, object_hash, read, review_assets, save, with_chinese
 from tellio.film.review import reference_bindings, reference_images
 
 
@@ -293,8 +293,18 @@ def shot_description(spec):
     return re.sub(r"\b(?:no|without) (?:visible )?aura\b", "clear air and ordinary natural lighting", spec["still"], flags=re.I)
 
 
+def film_context():
+    """film.json "context": facts every Flow prompt states first (country, spoken language, ...), in order."""
+    return load_config("film.json").get("context") or {"Country": "China", "Language": "Mandarin Chinese"}
+
+
+def context_block(context):
+    return "Context:\n" + "\n".join(f"{i}. {key}: {value}" for i, (key, value) in enumerate(context.items(), 1))
+
+
 def storyboard_prompt(project, spec, references, feedback="", continuity=None):
-    lines = [film_style(project), f"Shot: {shot_description(spec)}.", "Use the attached reference images as follows:"]
+    lines = [film_style(project), context_block(film_context()), f"Shot: {shot_description(spec)}.",
+             "Use the attached reference images as follows:"]
     for binding in reference_bindings(project, references):
         role = ("Preserve this character's facial identity, hair, age and clothing."
                 if binding["category"] == "characters" else "Preserve this location's period, layout and furnishings.")
@@ -349,26 +359,36 @@ SOUND = "Natural ambient sound and sound effects that match the scene. No music.
 QUIET = f"The clip has no voice at all: no dialogue, no voice-over, no narration, no inner monologue. {SOUND}"
 
 
-def speech_direction(spec, names, voice_seconds, delivery=None):
-    """Tell the video model who talks on camera and for how long, so the mouth moves with the line.
-    The voice is added at assembly; Flow never hears it, so this is timing, not lip sync.
-    delivery: the retake's choice; otherwise the spec's ("speech" when an older plan has none)."""
+def speech_direction(spec, names, voice_seconds, delivery=None, language="Mandarin Chinese"):
+    """Tell the video model who talks and in which language. Our Vietnamese voice goes on top at assembly
+    (thuyết minh), so Flow's own voice is the original under the dub, as in a dubbed film.
+    delivery: the retake's choice; otherwise the spec's ("speech" when an older plan has none).
+    language: film.json context "Language". A voice Flow adds unasked then sounds like the original, not a second dub."""
     line = spec.get("dialogue", "").strip()
     speaker = names.get(spec.get("speaker"))
+    chinese = spec.get("dialogue_zh", "").strip()
+    accent = f"Any voice in this clip speaks {language}."
     if not line or not speaker:
-        return f"No one speaks on camera; mouths stay closed. {QUIET}"
+        return f"No one speaks on camera; mouths stay closed. {QUIET} {accent}"
+    # Lines are not quoted unless spoken on camera: Flow drew a quoted thought on screen as a subtitle (005/010).
     if spec["speaker"] not in spec.get("assets", [spec["speaker"]]):
         # A point-of-view or memory shot: the speaker is not in frame. Flow animated the only face it saw.
+        if chinese:
+            return (f"{speaker} is not in this shot; his voice is heard off camera, once, in {language}: {chinese} "
+                    f"Everyone on screen keeps their mouth closed and does not speak. {SOUND}")
         return (f"{speaker} is not in this shot. Everyone on screen keeps their mouth closed and does not speak. "
-                f"{QUIET}")
+                f"{QUIET} {accent}")
     if (delivery or spec.get("delivery", "speech")) == "thought":
-        # The line is not quoted: Flow drew a quoted line on screen as a subtitle (005/010).
-        return (f"{speaker} is silent, lost in thought: his mouth stays closed and his lips do not move at any time. The thought shows only in his eyes and expression. "
-                f"No one on screen speaks. {QUIET}")
-    chinese = spec.get("dialogue_zh", "").strip()
+        if chinese:
+            # 003/001: asked for an inner voice with no words, Flow made one up in Vietnamese. Give it the words.
+            return (f"{speaker} keeps his mouth closed; his lips do not move at any time. Over the shot his inner "
+                    f"voice is heard as a voice-over in {language}, once, at a natural pace, starting within the first "
+                    f"second: {chinese} The thought shows only in his eyes and expression. {SOUND}")
+        return (f"{speaker} is silent, lost in thought: his mouth stays closed and his lips do not move at any time. "
+                f"The thought shows only in his eyes and expression. No one on screen speaks. {QUIET} {accent}")
     if chinese:
-        # Flow speaks the line in Mandarin, so the lips move for real; our Vietnamese voice goes on top at assembly.
-        return (f'On camera, {speaker} says this one line aloud in Mandarin Chinese, starting within the first second: '
+        # Flow speaks the line, so the lips move for real; our Vietnamese voice goes on top at assembly.
+        return (f'On camera, {speaker} says this one line aloud in {language}, starting within the first second: '
                 f'"{chinese}" Only {speaker} speaks; the line is said once, at a natural pace, then the mouth closes. '
                 f"{SOUND}")
     end = "" if line[-1] in ".?!…" else "."   # an older plan with no Chinese line: mime the timing
@@ -452,10 +472,12 @@ def clip(project, job, ctx):
         style = project.plan()["style"] if job.checkpoint.get("input_hash") else film_style(project)
         names = {asset["id"]: asset["name"] for asset in project.plan()["assets"]}
         audio = project.audio(p)
-        speech = speech_direction(spec, names, duration(audio) if audio.exists() else 0, p.get("delivery"))
+        facts = film_context()
+        speech = speech_direction(with_chinese(spec, selection), names, duration(audio) if audio.exists() else 0,
+                                  p.get("delivery"), facts.get("Language", "Mandarin Chinese"))
         context = shot_context(project, p["scene"], {"id": p["shot"], **spec})
-        prompt = (f"{style}. {context} Action: {spec['motion']}. {speech} Preserve cast identity and wardrobe. "
-                  f"{p.get('feedback', '')}")
+        prompt = (f"{style}.\n{context_block(facts)}\n{context} Action: {spec['motion']}. {speech} Preserve cast identity "
+                  f"and wardrobe. {p.get('feedback', '')}")
         ctx.save(prompt=prompt)
     target = project.take_dir(p) / "clip.mp4"
     render(project, job, ctx, target, target.with_name("result.json"), prompt, [still], spec["seconds"])

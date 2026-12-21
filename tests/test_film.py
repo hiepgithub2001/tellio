@@ -15,7 +15,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
 from tellio.film import archive, assembly, generation, import_take, planning, review  # noqa: E402
-from tellio.film import project as film_project  # noqa: E402
+from tellio.film import project as film_project
+from tellio.film.project import with_chinese  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
@@ -413,6 +414,19 @@ class FilmTests(unittest.TestCase):
         self.assertIn("lips and jaw move", generation.speech_direction(thought, names, 2.5, "speech"))
         spoken = {**thought, "delivery": "speech"}
         self.assertIn("lips do not move", generation.speech_direction(spoken, names, 2.5, "thought"))
+        # 003/001: a thought with no words got a Vietnamese voice-over Flow made up. With the Mandarin line, Flow says it.
+        voiced = generation.speech_direction({**thought, "dialogue_zh": "从今天起，我要找出秘密。"}, names, 2.5)
+        self.assertIn("inner voice is heard as a voice-over in Mandarin Chinese", voiced)
+        self.assertIn("second: 从今天起，我要找出秘密。 The thought", voiced)   # not quoted: no subtitle
+        self.assertIn("lips do not move", voiced)
+        self.assertNotIn("Từ hôm nay", voiced)
+        away = generation.speech_direction({**thought, "assets": ["trinh"], "dialogue_zh": "从今天起。"}, names, 2.5)
+        self.assertIn("is not in this shot; his voice is heard off camera, once, in Mandarin Chinese: 从今天起。", away)
+        # A Mandarin line added on review to a shot planned without one.
+        self.assertEqual(with_chinese(thought, {"dialogue_zh": "从今天起。"})["dialogue_zh"], "从今天起。")
+        self.assertIs(with_chinese(thought, {}), thought)
+        self.assertEqual(generation.context_block({"Country": "China", "Language": "Mandarin Chinese"}),
+                         "Context:\n1. Country: China\n2. Language: Mandarin Chinese")
 
     def test_a_spoken_line_is_said_in_mandarin_with_effects_and_no_music(self):
         names = {"vuong": "Vương Trạch Vinh"}
@@ -422,7 +436,9 @@ class FilmTests(unittest.TestCase):
         self.assertNotIn("Cảm ơn", said)
         self.assertIn("Natural ambient sound and sound effects", said)
         self.assertIn("No music. No subtitles", said)
+        self.assertIn('says this one line aloud in Cantonese', generation.speech_direction(spoken, names, 1.2, None, "Cantonese"))
         silent = generation.speech_direction({"dialogue": ""}, names, 0)
+        self.assertIn("Any voice in this clip speaks Mandarin Chinese.", silent)
         self.assertIn("The clip has no voice at all: no dialogue, no voice-over, no narration, no inner monologue. Natural ambient sound", silent)
 
     def test_flows_sound_stays_under_our_voice_from_its_chinese_line(self):
@@ -445,8 +461,11 @@ class FilmTests(unittest.TestCase):
         assembly.normalize(clip, voice, out, 4, 320, 180, 24, mix)
         self.assertAlmostEqual(duration(out), 4, delta=0.1)
         self.assertIn("Audio:", assembly.info(out))
-        # A thought: no Flow line is looked for; the voice starts at 0 and the bed dips under it.
+        # A thought Flow voices in Mandarin is placed the same way.
         mix, speech = assembly.take_mix(clip, {**spec, "delivery": "thought"}, None, 4, 1.2, {})
+        self.assertAlmostEqual(mix["offset"], 1.0, delta=0.15)
+        # A line with no Mandarin: no Flow line is looked for; the voice starts at 0 and the bed dips under it.
+        mix, speech = assembly.take_mix(clip, {**spec, "delivery": "thought", "dialogue_zh": ""}, None, 4, 1.2, {})
         self.assertEqual((mix["offset"], speech), (0.0, None))
         self.assertEqual(mix["duck"], (-0.1, 1.3))
 
@@ -456,12 +475,13 @@ class FilmTests(unittest.TestCase):
         shot.update(dialogue="Cảm ơn.", speaker="actor")
         with self.assertRaisesRegex(ValueError, "001/001: set delivery"):
             planning.validate(plan)
-        shot["delivery"] = "thought"
-        planning.validate(plan)
-        shot["delivery"] = "speech"     # said on camera: Flow speaks it in Mandarin
-        with self.assertRaisesRegex(ValueError, "needs dialogue_zh"):
-            planning.validate(plan)
+        for delivery in ("thought", "speech"):   # Flow says it in Mandarin, aloud or as the thought's voice-over
+            shot["delivery"] = delivery
+            with self.assertRaisesRegex(ValueError, "needs dialogue_zh"):
+                planning.validate(plan)
         shot["dialogue_zh"] = "谢谢。"
+        planning.validate(plan)
+        shot["delivery"] = "thought"
         planning.validate(plan)
         shot["delivery"] = "whisper"
         self.assertRaises(ValueError, planning.validate, plan)
@@ -759,8 +779,12 @@ class FilmTests(unittest.TestCase):
         review.review_asset(p, self.store, "actor", 0, "approve")
         review.approve_plan(p, self.store, 1)
         rev = p.selection("001", "001")["revision"]
+        sel = p.selection("001", "001")
+        sel["dialogue_zh"] = "旧的。"
+        save(p.selection_path("001", "001"), sel)
         review.revise_still(p, self.store, "001", "001", rev, "He thinks it",
                             {"speaker": "actor", "dialogue": "Một ý nghĩ.", "delivery": "thought"})
+        self.assertNotIn("dialogue_zh", p.selection("001", "001"))   # it translated the old line
         spoken = p.selection("001", "001")["version"]
         old_voice = p.state()["assets"]["actor"]["voice"]
         keyframes = {j.id for j in self.jobs("film_keyframe")}

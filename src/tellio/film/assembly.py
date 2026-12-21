@@ -4,7 +4,7 @@ import tempfile
 
 from tellio.adapters.config import load_config
 from tellio.adapters.ffmpeg import duration, ffmpeg, info, part, sound_spans
-from tellio.film.project import object_hash, read, save
+from tellio.film.project import object_hash, read, save, with_chinese
 from tellio.shared.subtitles import stamp
 
 
@@ -35,13 +35,14 @@ def normalize(video, audio, target, seconds, width, height, fps, mix=None):
 
 
 def take_mix(clip, spec, delivery, seconds, voice_length, cfg):
-    """Where our voice goes and when Flow's bed is lowered. A spoken line starts with Flow's Chinese line."""
+    """Where our voice goes and when Flow's bed is lowered. A line Flow says (spoken or a thought's voice-over)
+    sets where our voice starts, and the bed stays low under both voices."""
     sound = cfg.get("original_audio", {})
     mix = {"offset": 0.0, "duck": None, "bed_db": sound.get("bed_db", 0), "duck_db": sound.get("duck_db", -14)}
     if not spec.get("dialogue", "").strip():
         return mix, None
     speech = None
-    if spec.get("dialogue_zh") and (delivery or spec.get("delivery")) == "speech":
+    if spec.get("dialogue_zh"):   # Flow says it, aloud on camera or as a voice-over: our voice starts with it
         spans = sound_spans(clip, VOICE_BAND)
         speech = (spans[0][0], spans[-1][1]) if spans else None
     if speech:
@@ -54,7 +55,7 @@ def take_mix(clip, spec, delivery, seconds, voice_length, cfg):
 
 def check(project, job, ctx):
     p = job.payload
-    spec = project.spec(p["scene"], p["shot"], p["version"])
+    spec = with_chinese(project.spec(p["scene"], p["shot"], p["version"]), project.selection(p["scene"], p["shot"]))
     directory = project.take_dir(p)
     clip = project.verify(read(directory / "result.json")["artifact"])
     audio = project.verify(read(project.audio(p).with_suffix(".json"))["artifact"])

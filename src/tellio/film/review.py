@@ -455,6 +455,8 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
             sel.update(version=rev, keyframe="k001", take="t001", still_approved=None, take_approved=None,
                        feedback="", still_feedback="")
             sel.pop("delivery", None)   # the new spec says it now
+            if "dialogue" in (changes or {}):
+                sel.pop("dialogue_zh", None)   # a Mandarin line added on review translated the old line
             record(project.selection_path(scene, shot), sel, "revise-storyboard", feedback, target)
             state = project.state()
             if state.get("export"):

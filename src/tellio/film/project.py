@@ -177,3 +177,8 @@ def next_id(value):
     if n > 999:
         raise ValueError("Candidate limit reached")
     return f"{value[0]}{n:03d}"
+
+
+def with_chinese(spec, selection):
+    """A shot's Mandarin line: the spec's, or one added on review to a shot planned without it."""
+    return {**spec, "dialogue_zh": selection["dialogue_zh"]} if selection.get("dialogue_zh") else spec

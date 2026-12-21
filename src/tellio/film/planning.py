@@ -46,10 +46,10 @@ def validate(plan):
                 if shot.get("delivery") not in DELIVERY:
                     raise ValueError(f"{where}: set delivery to \"speech\" (said aloud on camera) "
                                      "or \"thought\" (inner voice in the speaker's own voice, mouth closed)")
-                on_camera = shot["delivery"] == "speech" and shot["speaker"] in shot["assets"]
-                if on_camera and not CHINESE.search(shot.get("dialogue_zh", "")):
-                    raise ValueError(f"{where}: a line spoken on camera needs dialogue_zh, the same line in Mandarin "
-                                     "Chinese, which Flow speaks under our Vietnamese voice")
+                if not CHINESE.search(shot.get("dialogue_zh", "")):
+                    raise ValueError(f"{where}: a character's line needs dialogue_zh, the same line in Mandarin "
+                                     "Chinese, which Flow says (aloud, or as the thought's voice-over) under our "
+                                     "Vietnamese voice")
             identifier(shot.get("voice", "cdwhy"), r"[\w -]{1,80}")
     return plan
 
