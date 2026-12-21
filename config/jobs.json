@@ -1,6 +1,6 @@
 {
   "_comment": "Read by `tellio dispatch` every hour by cron and right after a job is done. peak = estimated free amount a job needs to start (GB; first estimates until measured). Nothing is reserved.",
-  "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd"],
+  "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd", "flow_browser"],
   "fetch_truyenfull":  { "max_concurrent": 1, "retry_after_min": 30 },
   "fetch_youtube":     { "max_concurrent": 1, "retry_after_min": 30, "peak": { "disk_gb": 1 } },
   "import_pdf":        { "max_concurrent": 1, "retry_after_min": 30 },

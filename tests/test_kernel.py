@@ -260,13 +260,22 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(len(unknown), 1)
 
     def test_from_config(self):
-        probes = resources.from_config(["cpu", "disk:/", "gpu_ssh"])
-        self.assertEqual([type(p).__name__ for p in probes], ["Cpu", "Disk", "GpuSsh"])
+        probes = resources.from_config(["cpu", "disk:/", "gpu_ssh", "flow_browser"])
+        self.assertEqual([type(p).__name__ for p in probes], ["Cpu", "Disk", "GpuSsh", "FlowBrowser"])
         free, _ = resources.read_all(probes[:2])
         self.assertGreaterEqual(free["cpu"], 0)
         self.assertGreater(free["disk_gb"], 0)
         with self.assertRaises(ValueError):
             resources.from_config(["ram"])
+
+    def test_flow_browser_probe_reads_the_worker_lock(self):
+        from tellio.adapters import flow_browser
+        with tempfile.TemporaryDirectory() as folder, patch.object(flow_browser, "TRANSFER", Path(folder)):
+            self.assertEqual(resources.FlowBrowser().read(), {"flow_browser": 1.0})
+            fd = try_lock(Path(folder) / "worker.lock")
+            self.assertEqual(resources.FlowBrowser().read(), {"flow_browser": 0.0})
+            os.close(fd)
+            self.assertEqual(resources.FlowBrowser().read(), {"flow_browser": 1.0})
 
     def test_clock_shift(self):
         os.environ["TELLIO_CLOCK_SHIFT"] = "7200"

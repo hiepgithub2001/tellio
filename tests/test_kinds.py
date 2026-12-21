@@ -602,7 +602,7 @@ class CliTests(Base):
         from tellio.kernel import config
         probes, kinds = config.load()
         self.assertEqual(sorted(kinds), sorted(KINDS))
-        self.assertEqual(probes, ["gpu_ssh", "cpu", "disk:/mnt/ssd"])
+        self.assertEqual(probes, ["gpu_ssh", "cpu", "disk:/mnt/ssd", "flow_browser"])
         self.assertEqual(kinds["youtube_upload"]["retry_after_min"], 120)
 
 

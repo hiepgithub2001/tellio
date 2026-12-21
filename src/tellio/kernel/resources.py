@@ -36,8 +36,15 @@ class GpuSsh(Probe):
         return {"vram_gb": vram, "gpu_ram_gb": ram}
 
 
+class FlowBrowser(Probe):
+    """1 when the one Google Flow browser is free, 0 while a job holds it."""
+    def read(self):
+        from tellio.adapters import flow_browser
+        return {"flow_browser": 1.0 if flow_browser.idle() else 0.0}
+
+
 def from_config(names) -> list[Probe]:
-    """"gpu_ssh", "cpu", "disk" or "disk:/path" -> probes."""
+    """"gpu_ssh", "cpu", "flow_browser", "disk" or "disk:/path" -> probes."""
     probes = []
     for name in names:
         kind, _, arg = name.partition(":")
@@ -47,6 +54,8 @@ def from_config(names) -> list[Probe]:
             probes.append(Cpu())
         elif kind == "gpu_ssh":
             probes.append(GpuSsh())
+        elif kind == "flow_browser":
+            probes.append(FlowBrowser())
         else:
             raise ValueError(f"Unknown probe {name!r} in config/jobs.json")
     return probes

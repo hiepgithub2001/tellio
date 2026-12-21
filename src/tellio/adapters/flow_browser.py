@@ -40,6 +40,19 @@ def available(url):
         return False
 
 
+def idle():
+    """True when no job holds the one Flow browser: the dispatcher's flow_browser probe."""
+    TRANSFER.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock = os.open(TRANSFER / "worker.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(lock)
+
+
 @contextlib.contextmanager
 def connection(url):
     TRANSFER.mkdir(parents=True, exist_ok=True, mode=0o700)

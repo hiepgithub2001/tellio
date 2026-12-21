@@ -15,7 +15,8 @@ class FilmHandler(Handler):
             return self.peak
         if self.kind == "film_reference" and "voice" in job.payload:
             return load_config("jobs.json")["film_voice"]["peak"]
-        return {}
+        # One Flow browser serves every Flow job, whatever its kind: start one at a time.
+        return {"flow_browser": 1}
 
     def can_start(self, job):
         if self.kind in ("film_reference", "film_keyframe", "film_clip"):

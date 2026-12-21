@@ -259,7 +259,7 @@ class FilmTests(unittest.TestCase):
         handler = HANDLERS["film_clip"]({"peak": {"vram_gb": 14.5}})
         job = Job(1, "film_clip", {})
         with patch("tellio.film.handler.load_config", return_value=cfg):
-            self.assertEqual(handler.required_peak(job), {})
+            self.assertEqual(handler.required_peak(job), {"flow_browser": 1})
             self.assertIsNone(handler.can_start(job))
             job.checkpoint["provider"] = "local"
             self.assertEqual(handler.required_peak(job), {"vram_gb": 14.5})
