@@ -293,18 +293,22 @@ def shot_description(spec):
     return re.sub(r"\b(?:no|without) (?:visible )?aura\b", "clear air and ordinary natural lighting", spec["still"], flags=re.I)
 
 
-def film_context():
-    """film.json "context": facts every Flow prompt states first (country, spoken language, ...), in order."""
-    return load_config("film.json").get("context") or {"Country": "China", "Language": "Mandarin Chinese"}
+def film_context(project):
+    """The film's context.json (ai-films/<story>/context.json): facts every Flow prompt states first, in order,
+    such as {"Country": "China", "Language": "Mandarin Chinese"}. A film without one states none."""
+    path = project.series / "context.json"
+    return read(path) if path.is_file() else {}
 
 
 def context_block(context):
-    return "Context:\n" + "\n".join(f"{i}. {key}: {value}" for i, (key, value) in enumerate(context.items(), 1))
+    if not context:
+        return ""
+    return "Context:\n" + "\n".join(f"{i}. {key}: {value}" for i, (key, value) in enumerate(context.items(), 1)) + "\n"
 
 
 def storyboard_prompt(project, spec, references, feedback="", continuity=None):
-    lines = [film_style(project), context_block(film_context()), f"Shot: {shot_description(spec)}.",
-             "Use the attached reference images as follows:"]
+    lines = [film_style(project), *filter(None, [context_block(film_context(project)).strip()]),
+             f"Shot: {shot_description(spec)}.", "Use the attached reference images as follows:"]
     for binding in reference_bindings(project, references):
         role = ("Preserve this character's facial identity, hair, age and clothing."
                 if binding["category"] == "characters" else "Preserve this location's period, layout and furnishings.")
@@ -363,7 +367,7 @@ def speech_direction(spec, names, voice_seconds, delivery=None, language="Mandar
     """Tell the video model who talks and in which language. Our Vietnamese voice goes on top at assembly
     (thuyết minh), so Flow's own voice is the original under the dub, as in a dubbed film.
     delivery: the retake's choice; otherwise the spec's ("speech" when an older plan has none).
-    language: film.json context "Language". A voice Flow adds unasked then sounds like the original, not a second dub."""
+    language: the film's context.json "Language". A voice Flow adds unasked then sounds like the original, not a second dub."""
     line = spec.get("dialogue", "").strip()
     speaker = names.get(spec.get("speaker"))
     chinese = spec.get("dialogue_zh", "").strip()
@@ -472,12 +476,12 @@ def clip(project, job, ctx):
         style = project.plan()["style"] if job.checkpoint.get("input_hash") else film_style(project)
         names = {asset["id"]: asset["name"] for asset in project.plan()["assets"]}
         audio = project.audio(p)
-        facts = film_context()
+        facts = film_context(project)
         speech = speech_direction(with_chinese(spec, selection), names, duration(audio) if audio.exists() else 0,
                                   p.get("delivery"), facts.get("Language", "Mandarin Chinese"))
         context = shot_context(project, p["scene"], {"id": p["shot"], **spec})
         correction = p.get("feedback", "").strip()
-        prompt = f"{style}.\n{context_block(facts)}\n{context} Action: {spec['motion']}. {speech} Preserve cast identity and wardrobe."
+        prompt = f"{style}.\n{context_block(facts)}{context} Action: {spec['motion']}. {speech} Preserve cast identity and wardrobe."
         if correction:
             prompt += f" Required review correction (takes precedence over other shot instructions): {correction}"
         ctx.save(prompt=prompt)

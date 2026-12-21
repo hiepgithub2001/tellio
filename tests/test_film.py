@@ -20,7 +20,7 @@ from tellio.film.project import with_chinese  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
-from tellio.kernel.job import Done, Job  # noqa: E402
+from tellio.kernel.job import Done, Fatal, Job  # noqa: E402
 from tellio.kernel.registry import HANDLERS, load_kinds  # noqa: E402
 from tellio.kernel.store import JobStore  # noqa: E402
 
@@ -319,6 +319,37 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(client.post(url + f"/jobs/{clip.id}/retry", headers=headers).status_code, 200)
             self.assertEqual(dispatch.call_count, 2)
 
+    def test_superseded_film_jobs_cannot_be_retried(self):
+        self.prepare()
+        p = self.project
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+        clip = self.jobs("film_clip")[0]
+        check = self.jobs("film_check")[0]
+        self.store.claim(clip.id)
+        self.store.finish(clip.id, Fatal("Flow failed"))
+        client = TestClient(create_app(p.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test", "X-Tellio-Review": "1"}
+        url = "/api/episodes/story/0001"
+        before = {j["id"]: j for j in client.get(url, headers=headers).json()["jobs"]}
+        self.assertFalse(before[clip.id]["superseded"])
+        review.revise_still(p, self.store, "001", "001", 1, "Different framing")
+        after = {j["id"]: j for j in client.get(url, headers=headers).json()["jobs"]}
+        self.assertTrue(after[clip.id]["superseded"])
+        self.assertTrue(after[check.id]["superseded"])
+        self.assertEqual(after[clip.id]["status"], "failed")
+        load_kinds(["film_clip", "film_check"])
+        with patch.object(film_project, "ROOT", self.root):
+            for job in (clip, check):
+                self.assertIn("superseded", HANDLERS[job.kind]({"peak": {}}).can_start(job))
+        with patch("tellio.film.web.app.request_dispatch") as dispatch:
+            for job in (clip, check):
+                response = client.post(url + f"/jobs/{job.id}/retry", headers=headers)
+                self.assertEqual(response.status_code, 409)
+                self.assertIn("superseded", response.json()["detail"])
+            dispatch.assert_not_called()
+        self.assertEqual(self.store.get(clip.id).status, "failed")
+        self.assertEqual(self.store.get(check.id).status, "pending")
+
     def test_workflow_templates_and_registry(self):
         kinds = ["film_plan", "film_reference", "film_voice", "film_keyframe", "film_clip", "film_check", "film_merge"]
         load_kinds(kinds)
@@ -426,7 +457,8 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(with_chinese(thought, {"dialogue_zh": "从今天起。"})["dialogue_zh"], "从今天起。")
         self.assertIs(with_chinese(thought, {}), thought)
         self.assertEqual(generation.context_block({"Country": "China", "Language": "Mandarin Chinese"}),
-                         "Context:\n1. Country: China\n2. Language: Mandarin Chinese")
+                         "Context:\n1. Country: China\n2. Language: Mandarin Chinese\n")
+        self.assertEqual(generation.context_block({}), "")
 
     def test_a_spoken_line_is_said_in_mandarin_with_effects_and_no_music(self):
         names = {"vuong": "Vương Trạch Vinh"}
@@ -657,6 +689,10 @@ class FilmTests(unittest.TestCase):
         self.assertIn("Image 2 — Director", prompt)
         self.assertIn("gray jacket", prompt)
         self.assertIn(correction["feedback"], prompt)
+        self.assertNotIn("Context:", prompt)   # a film without context.json states none
+        save(p.series / "context.json", {"Country": "China", "Language": "Mandarin Chinese"})
+        prompt = generation.storyboard_prompt(p, p.spec("001", "001", "v002"), revised.payload["references"])
+        self.assertIn("\nContext:\n1. Country: China\n2. Language: Mandarin Chinese\nShot:", prompt)
         with self.assertRaises(ValueError):
             review.review_stills(p, self.store, "001", [{**correction, "reference_assets": ["actor"]}])
 

@@ -729,9 +729,10 @@ A line with a `speaker` (a character) must also set `delivery`:
 when it is their inner voice (same voice, mouth closed). A plan without it is rejected. Every character's
 line also needs `dialogue_zh`, the same line in Mandarin, so the film sounds like a dubbed Chinese film: Flow
 says it aloud on camera (the lips move for real) or, for a thought, as a voice-over with the mouth closed (not
-quoted, or Flow writes it on screen), and our Vietnamese voice goes on top (thuyết minh). `context` in film.json
-(default `{"Country": "China", "Language": "Mandarin Chinese"}`) is listed, numbered, at the start of every
-picture and video prompt; add facts such as an era or region there. Flow speaks its `Language`; every prompt
+quoted, or Flow writes it on screen), and our Vietnamese voice goes on top (thuyết minh). Each film's
+`ai-films/<story>/context.json`, such as `{"Country": "China", "Language": "Mandarin Chinese"}`, is listed,
+numbered, at the start of every picture and video prompt; add facts such as an era or region there (a film
+without one states none, and Flow's language defaults to Mandarin Chinese). Flow speaks its `Language`; every prompt
 without a line of its own says any voice speaks it, so a voice Flow adds unasked sounds like the original, not a second Vietnamese voice.
 A shot planned without its Mandarin line can get one in its `selection.json` (`dialogue_zh`); its next take uses it. The check step keeps
 Flow's own sound (ambience and effects; the prompt asks for no music) as a bed, starts our voice where Flow's
