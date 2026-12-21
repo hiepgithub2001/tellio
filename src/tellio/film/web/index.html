@@ -817,7 +817,7 @@
           if (img) body += jobMeta(k);
         }
         body += `${shotReferences(k, shot, sel, id)}<p>${esc(shot.still)}</p><p class="muted">${esc(shot.motion)}</p>
-          ${shot.dialogue ? `<p>${lineKind(shot, sel)} · ${esc(speakerLabel(shot, a))}: ${esc(shot.dialogue)}</p>` : ""}
+          ${shot.dialogue ? `<p>${lineKind(shot, sel)} · ${esc(speakerLabel(shot, a))}: ${esc(shot.dialogue)}${shot.dialogue_zh ? `<br><span class="muted">Flow says (Mandarin): ${esc(shot.dialogue_zh)}</span>` : ""}</p>` : ""}
           ${media(a, ".wav") || waiting(a)}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}`;
         if (stage === "still") {
           body += `<label><input type="checkbox" class="still-check" ${ids}> Select still for scene approval</label>
@@ -891,7 +891,7 @@
         let body = `<div class="status">${esc(plan.story)} / Episode ${esc(plan.episode)}</div><h1>${esc(plan.title)}</h1><p class="muted">${esc(plan.style)}</p><div class="stats"><div class="metric"><span class="muted">References approved</span><strong>${count(refs, "approved")}/${refs.length}</strong></div><div class="metric"><span class="muted">Stills approved</span><strong>${count(values, "still_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Video approved</span><strong>${count(values, "take_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Active jobs</span><strong>${waitingJobs}</strong></div></div><div class="section tabs">${["inbox", "plan", "references", "jobs", "final"].map((t) => `<button class="${tab === t ? "active" : ""}" data-action="tab" data-tab="${t}">${labels[t]}</button>`).join("")}</div>`;
         if (tab === "inbox" || tab === "final") body += qualityPicker();
         if (tab === "plan" || (!state.approved && tab === "inbox")) {
-          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((sh) => `<p><b>${sh.id}</b> ${esc(sh.still)} — ${esc(sh.motion)}${sh.dialogue ? `<br><span class="muted">${lineKind(sh)} · ${esc(speakerLabel(sh, job("film_voice", { scene: s.id, shot: sh.id })))}: ${esc(sh.dialogue)}</span>` : ""}</p>`).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
+          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((sh) => `<p><b>${sh.id}</b> ${esc(sh.still)} — ${esc(sh.motion)}${sh.dialogue ? `<br><span class="muted">${lineKind(sh)} · ${esc(speakerLabel(sh, job("film_voice", { scene: s.id, shot: sh.id })))}: ${esc(sh.dialogue)}${sh.dialogue_zh ? `<br>Flow says (Mandarin): ${esc(sh.dialogue_zh)}` : ""}</span>` : ""}</p>`).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
         }
         if (
           tab === "references" ||
