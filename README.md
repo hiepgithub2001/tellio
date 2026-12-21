@@ -81,7 +81,7 @@ other are added together, each with its `depends_on`.
    start the executor, which inherits the lock and holds it until it exits.
 
 Cron runs a tick every hour; it wakes the queue for retries, cooldowns, crash recovery
-and new jobs. When a job ends `Done`, its executor also runs one
+and new jobs. When a job ends `Done` or `Fatal` (which frees its resource), its executor also runs one
 tick at once, so the jobs that needed it start without waiting for cron if resources
 allow. When a job ends `Retry` due within 30 minutes, its executor lets the job lock go,
 waits until the retry is due and runs a tick then; later retries are left to cron.
