@@ -264,7 +264,7 @@ class FilmTests(unittest.TestCase):
         names = {"vuong": "Vương Trạch Vinh"}
         said = generation.speech_direction({"dialogue": "Cảm ơn.", "speaker": "vuong"}, names, 1.73)
         self.assertIn('Vương Trạch Vinh speaks one short line in Vietnamese: "Cảm ơn."', said)
-        self.assertIn("lasting about 1.7 s", said)
+        self.assertIn("from the first frame, for about 1.7 s", said)
         for spec in ({"dialogue": "Ba năm trôi qua."}, {"dialogue": "", "speaker": "vuong"}):  # narration, silence
             self.assertEqual(generation.speech_direction(spec, names, 2), "No one speaks on camera; mouths stay closed.")
 

@@ -10,10 +10,10 @@
   "youtube_upload":    { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 },
   "film_dubbing":      { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "disk_gb": 10 } },
   "film_plan": {"max_concurrent": 1, "retry_after_min": 10, "peak": {}},
-  "film_reference": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 13, "gpu_ram_gb": 11.5}},
-  "film_voice": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 4, "gpu_ram_gb": 3}},
-  "film_keyframe": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 12, "gpu_ram_gb": 11.5}},
-  "film_clip": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 14.5, "gpu_ram_gb": 12}},
-  "film_check": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 1, "cpu": 0.2}},
-  "film_merge": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 5, "cpu": 0.2}}
+  "film_reference": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 13, "gpu_ram_gb": 11.5}},
+  "film_voice": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 4, "gpu_ram_gb": 3}},
+  "film_keyframe": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 12, "gpu_ram_gb": 11.5}},
+  "film_clip": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 14.5, "gpu_ram_gb": 12}},
+  "film_check": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 1, "cpu": 0.2}},
+  "film_merge": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 5, "cpu": 0.2}}
 }
