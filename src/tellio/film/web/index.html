@@ -432,7 +432,7 @@
         shotFilter = "all",
         quality = readLocal("tellio-film-quality") || "auto";
       const filters = {
-        all: "All shots", still: "Still review", video: "Video review",
+        all: "All shots", approval: "Waiting for approval", still: "Still review", video: "Video review",
         generating: "In production", revision: "Needs revision", approved: "Approved",
       };
       function readLocal(key) {
@@ -746,6 +746,7 @@
       }
       function matchesFilter(scene, shot, filter = shotFilter) {
         if (filter === "all") return true;
+        if (filter === "approval") return readyForReview(scene, shot);
         if (filter === "revision") {
           const { sel, k, v, c, a } = shotJobs(scene, shot);
           const last = sel.reviews.at(-1)?.verdict || "";
@@ -851,20 +852,30 @@
         const scene = scenes[index];
         if (currentScene !== scene.id) selectScene(scene.id);
         const visible = scene.shots.filter((shot) => matchesFilter(scene, shot));
-        const remaining = scenes.flatMap((s) => s.shots.filter((shot) => readyForReview(s, shot))).length;
+        const approvalInbox = shotFilter === "approval";
+        const readyScenes = scenes.map((s) => ({ scene: s, shots: s.shots.filter((shot) => readyForReview(s, shot)) }));
+        const remaining = readyScenes.reduce((count, item) => count + item.shots.length, 0);
         const ready = scene.shots.filter((shot) => readyForReview(scene, shot)).length;
         const label = (s) => s.id + " · " + s.title + " (" +
           s.shots.filter((sh) => readyForReview(s, sh)).length + " ready)";
         return `<div class="scene-toolbar">
-          <label>Scene<select id="scene-select">${scenes.map((s) => `<option value="${esc(s.id)}" ${s.id === scene.id ? "selected" : ""}>${esc(label(s))}</option>`).join("")}</select></label>
+          <label>Scene<select id="scene-select" ${approvalInbox ? "disabled" : ""}>${approvalInbox ? '<option value="all">All scenes</option>' :
+            scenes.map((s) => `<option value="${esc(s.id)}" ${s.id === scene.id ? "selected" : ""}>${esc(label(s))}</option>`).join("")}</select></label>
           <label>Show<select id="shot-filter">${Object.entries(filters).map(([key, text]) => `<option value="${key}" ${key === shotFilter ? "selected" : ""}>${esc(text)}</option>`).join("")}</select></label>
-          <button data-action="scene-prev" ${index === 0 ? "disabled" : ""}>← Previous</button>
-          <button data-action="scene-next" ${index === scenes.length - 1 ? "disabled" : ""}>Next →</button>
+          ${approvalInbox ? "" : `<button data-action="scene-prev" ${index === 0 ? "disabled" : ""}>← Previous</button>
+          <button data-action="scene-next" ${index === scenes.length - 1 ? "disabled" : ""}>Next →</button>`}
           <button data-action="next-review" ${remaining ? "" : "disabled"}>Next unreviewed shot</button>
           </div>
-          <section class="scene"><div class="scene-head"><div><h2>${esc(scene.id)} · ${esc(scene.title)}</h2>
+          ${approvalInbox ? `<p class="muted">${remaining} shots waiting for approval across the episode</p>` +
+            (remaining ? readyScenes.filter((item) => item.shots.length).map((item) =>
+              sceneSection(item.scene, item.shots, item.shots.length, remaining)).join("") :
+              '<p class="muted">No shots waiting for approval in this episode.</p>') :
+            sceneSection(scene, visible, ready, remaining)}`;
+      }
+      function sceneSection(scene, visible, ready, remaining) {
+        return `<section class="scene"><div class="scene-head"><div><h2>${esc(scene.id)} · ${esc(scene.title)}</h2>
           <small>${visible.length}/${scene.shots.length} shots shown · ${ready} ready in scene · ${remaining} ready in episode</small></div>
-          ${btn("Approve selected stills", "batch", `data-scene="${scene.id}"`, true)}</div>
+          ${visible.some((shot) => shotStage(scene, shot) === "still") ? btn("Approve selected stills", "batch", `data-scene="${scene.id}"`, true) : ""}</div>
           <div class="grid">${visible.map((shot) => shotCard(scene, shot)).join("")}</div>
           ${visible.length ? "" : '<p class="muted">No shots match this filter in the selected scene.</p>'}</section>`;
       }
