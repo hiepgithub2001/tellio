@@ -143,12 +143,13 @@ Set `"enabled": false` in a kind to stop new starts; running jobs finish.
 ### Schedule
 
 ```cron
-0 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
 */10 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch --kind youtube_upload >> logs/dispatch.log 2>&1 # tellio-dispatch-youtube
 ```
 
-The second line starts YouTube uploads within 10 minutes. It shares the dispatcher lock with the hourly
-tick: when that tick is busy, it skips its turn.
+Only YouTube uploads start on a timer, every 10 minutes. The hourly tick for every kind is off: other jobs
+start with `tellio dispatch`, or with the tick that runs after a job ends. To turn the hourly tick back on,
+add `0 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch`.
+Every tick shares one dispatcher lock: a tick that finds it busy skips its turn.
 
 The deploy line next to it is in "Tests, CI and deploy".
 
