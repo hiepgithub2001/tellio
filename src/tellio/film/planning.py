@@ -10,7 +10,7 @@ from tellio.film.project import (DELIVERY, Project, digest, identifier, immutabl
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 
 
-def validate(plan):
+def validate(plan, *, require_voice=True):
     assets = plan["assets"]
     ids = set()
     for asset in assets:
@@ -34,6 +34,8 @@ def validate(plan):
                 raise ValueError("Duplicate shot or unsupported duration")
             shots.add(shot_id)
             where = f"Shot {scene['id']}/{shot['id']}"
+            if require_voice and not shot.get("dialogue", "").strip():
+                raise ValueError(f"{where}: each shot must contain speaking, thinking, or narration")
             if shot.get("continues_from") and shot["continues_from"] not in earlier:
                 raise ValueError(f"{where}: continues_from must name an earlier shot as \"scene/shot\", "
                                  "or be null when the shot starts a new moment")

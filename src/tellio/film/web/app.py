@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import ffmpeg
 from tellio.film import generation, review
-from tellio.film.project import Project, object_hash, read, review_assets
+from tellio.film.project import Project, object_hash, read, review_assets, with_narration
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
 
@@ -196,7 +196,8 @@ def create_app(root=None, database=None, owner=None):
                      for scene in plan["scenes"] for shot in scene["shots"]}
             definitions = {asset["id"]: asset for asset in plan["assets"]}
             for scene in plan["scenes"]:
-                scene["shots"] = [p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"])
+                scene["shots"] = [with_narration(p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"]),
+                                                 shots[f"{scene['id']}/{shot['id']}"])
                                   for shot in scene["shots"]]
             jobs = []
             all_jobs = store.all()
@@ -296,6 +297,11 @@ def create_app(root=None, database=None, owner=None):
                    if getattr(action, field) is not None}
         return execute(review.revise_still, project(story, episode), action.scene, action.shot, action.expected_revision,
                        action.feedback, changes, background_tasks=background_tasks)
+
+    @app.post("/api/episodes/{story}/{episode}/narration", dependencies=auth)
+    def narration(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
+        return execute(review.revise_narration_audio, project(story, episode), action.scene, action.shot,
+                       action.expected_revision, action.dialogue or "", background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/export", dependencies=auth)
     def export(story: str, episode: str, action: Decision):

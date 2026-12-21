@@ -157,7 +157,14 @@ class Project:
         return self.shot_dir(p["scene"], p["shot"]) / "takes" / version(p["version"]) / version(p["take"], "t")
 
     def audio(self, p):
-        return self.folder / "scenes" / number(p["scene"]) / "audio" / number(p["shot"]) / version(p["version"]) / "voice.wav"
+        directory = self.folder / "scenes" / number(p["scene"]) / "audio" / number(p["shot"]) / version(p["version"])
+        if p.get("audio_revision"):
+            directory /= "audio-" + version(p["audio_revision"])
+        return directory / "voice.wav"
+
+    def check_dir(self, p):
+        directory = self.take_dir(p)
+        return directory / ("audio-" + version(p["audio_revision"])) if p.get("audio_revision") else directory
 
     def export_dir(self, rev):
         return self.folder / "out" / version(rev)
@@ -182,3 +189,9 @@ def next_id(value):
 def with_chinese(spec, selection):
     """A shot's Mandarin line: the spec's, or one added on review to a shot planned without it."""
     return {**spec, "dialogue_zh": selection["dialogue_zh"]} if selection.get("dialogue_zh") else spec
+
+
+def with_narration(spec, selection):
+    if not selection.get("narration"):
+        return spec
+    return {**spec, "dialogue": selection["narration"], "speaker": "", "dialogue_zh": ""}

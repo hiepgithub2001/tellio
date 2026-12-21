@@ -2,6 +2,7 @@
 
 import json
 from contextlib import nullcontext
+from functools import partial
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,9 @@ from tellio.kernel.registry import HANDLERS, load_kinds  # noqa: E402
 from tellio.kernel.store import JobStore  # noqa: E402
 
 
+legacy_validate = partial(planning.validate, require_voice=False)
+
+
 def draft():
     return {"title": "Test scene", "style": "Drama", "assets": [{"category": "characters", "id": "actor", "prompt": "A man"}],
             "scenes": [{"id": "001", "title": "Scene", "shots": [
@@ -43,8 +47,9 @@ class FilmTests(unittest.TestCase):
         source.write_text("A scene")
         self.store = JobStore(self.root / "jobs.sqlite3")
         self.addCleanup(self.store.close)
-        self.plan_id = planning.submit(self.store, "story", "0001", draft(), self.project.root)
-        with patch.object(planning, "ROOT", self.root):
+        with patch.object(planning, "validate", legacy_validate):
+            self.plan_id = planning.submit(self.store, "story", "0001", draft(), self.project.root)
+        with patch.object(planning, "ROOT", self.root), patch.object(planning, "validate", legacy_validate):
             planning.build(self.project, "v001")
         self.store.claim(self.plan_id)
         self.store.finish(self.plan_id, Done())
@@ -504,6 +509,8 @@ class FilmTests(unittest.TestCase):
 
     def test_a_plan_must_say_whether_a_line_is_spoken_or_thought(self):
         plan = draft()
+        for item in plan["scenes"][0]["shots"]:
+            item["dialogue"] = "Một lời kể."
         shot = plan["scenes"][0]["shots"][0]
         shot.update(dialogue="Cảm ơn.", speaker="actor")
         with self.assertRaisesRegex(ValueError, "001/001: set delivery"):
@@ -519,6 +526,14 @@ class FilmTests(unittest.TestCase):
         shot["delivery"] = "whisper"
         self.assertRaises(ValueError, planning.validate, plan)
         del shot["speaker"], shot["delivery"]   # narration needs no delivery
+        planning.validate(plan)
+
+    def test_new_screenplay_requires_voice_in_every_shot(self):
+        plan = draft()
+        with self.assertRaisesRegex(ValueError, "each shot must contain speaking, thinking, or narration"):
+            planning.validate(plan)
+        for shot in plan["scenes"][0]["shots"]:
+            shot["dialogue"] = "Một lời kể."
         planning.validate(plan)
 
     def test_flow_admission_does_not_require_gpu(self):
@@ -537,10 +552,11 @@ class FilmTests(unittest.TestCase):
     def test_plan_revision_blocks_stale_screenplay_approval(self):
         changed = draft()
         changed["scenes"][0]["shots"][0]["dialogue"] = "A revised line"
-        job_id = planning.submit(self.store, "story", "0001", changed, self.project.root, revision="v002")
+        with patch.object(planning, "validate", legacy_validate):
+            job_id = planning.submit(self.store, "story", "0001", changed, self.project.root, revision="v002")
         with self.assertRaises(ValueError):
             review.approve_plan(self.project, self.store, 0)
-        with patch.object(planning, "ROOT", self.root):
+        with patch.object(planning, "ROOT", self.root), patch.object(planning, "validate", legacy_validate):
             planning.build(self.project, "v002")
         self.store.claim(job_id)
         self.store.finish(job_id, Done())
@@ -556,8 +572,9 @@ class FilmTests(unittest.TestCase):
         changed = draft()
         for shot in changed["scenes"][0]["shots"][:2]:
             shot["dialogue"] = "Một lời kể."
-        job_id = planning.submit(self.store, "story", "0001", changed, p.root, revision="v002")
-        with patch.object(planning, "ROOT", self.root):
+        with patch.object(planning, "validate", legacy_validate):
+            job_id = planning.submit(self.store, "story", "0001", changed, p.root, revision="v002")
+        with patch.object(planning, "ROOT", self.root), patch.object(planning, "validate", legacy_validate):
             planning.build(p, "v002")
         self.store.claim(job_id)
         self.store.finish(job_id, Done())
@@ -589,6 +606,24 @@ class FilmTests(unittest.TestCase):
         new_voice = next(j for j in self.jobs("film_voice") if j.payload.get("shot") == "002")
         self.assertEqual(new_voice.payload["voice"], sample.payload["voice"])
         self.assertEqual(new_voice.depends_on, [sample.id])
+        frame = next(j for j in self.jobs("film_keyframe") if j.payload["shot"] == "001")
+        self.complete(legacy_job, p.audio(legacy_job.payload), duration=1)
+        self.complete(frame, p.keyframe(frame.payload))
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+        old_check = self.complete_take("001")
+        old_clip = self.store.get(old_check.depends_on[0])
+        review.review_take(p, self.store, "001", "001", 1, "approve")
+        before = p.selection("001", "001")
+        review.revise_narration_audio(p, self.store, "001", "001", 2, "Một lời kể đầy đủ hơn.")
+        after = p.selection("001", "001")
+        for field in ("version", "keyframe", "take", "still_approved"):
+            self.assertEqual(before[field], after[field])
+        self.assertIsNone(after["take_approved"])
+        self.assertEqual(len(self.jobs("film_clip")), 1)
+        voice = next(j for j in self.jobs("film_voice") if j.payload.get("audio_revision"))
+        check = next(j for j in self.jobs("film_check") if j.payload.get("audio_revision"))
+        self.assertEqual(check.depends_on, [old_clip.id, voice.id])
+        self.assertNotEqual(p.check_dir(check.payload), p.check_dir(old_check.payload))
 
     def test_a_continuing_shot_waits_for_and_attaches_the_previous_picture(self):
         # 21 Dec: Vương's bandage vanished between shots: each picture was drawn knowing nothing of the one before.
@@ -636,6 +671,8 @@ class FilmTests(unittest.TestCase):
 
     def test_plan_continuity_must_name_an_earlier_shot(self):
         plan = draft()
+        for item in plan["scenes"][0]["shots"]:
+            item["dialogue"] = "Một lời kể."
         plan["scenes"][0]["shots"][1]["continues_from"] = "001/004"
         with self.assertRaisesRegex(ValueError, "continues_from"):
             planning.validate(plan)
@@ -663,8 +700,9 @@ class FilmTests(unittest.TestCase):
         changed = draft()
         changed["assets"].append({"id": "boss", "name": "Director", "category": "characters",
                                   "prompt": "Older man in a gray jacket."})
-        plan_job = planning.submit(self.store, "story", "0001", changed, p.root, revision="v002")
-        with patch.object(planning, "ROOT", self.root):
+        with patch.object(planning, "validate", legacy_validate):
+            plan_job = planning.submit(self.store, "story", "0001", changed, p.root, revision="v002")
+        with patch.object(planning, "ROOT", self.root), patch.object(planning, "validate", legacy_validate):
             planning.build(p, "v002")
         self.store.claim(plan_job)
         self.store.finish(plan_job, Done())

@@ -711,6 +711,9 @@ Browser automation depends on Flow's current interface; use the browser viewer t
 ```
 
 The draft is a Codex-authored JSON document (`title`, `style`, `summary`, `assets`, `scenes`).
+Give the authoring LLM the instructions in [screenplay-prompt.md](workflows/film/screenplay-prompt.md).
+Every shot requires speech, thought or narration. Aim for 4–6 seconds of informative narration in six-second shots.
+The review page also supports audio-only narrator revisions that reuse the existing still and video.
 Each scene has an ID, title and shot list. Include every recurring character visible in the shot
 and its location in the shot’s `assets` list, even for characters described only by role in the prompt. Shots include `id`, `seconds`, `still`, `motion`,
 `assets`, `dialogue` and `voice`. Flow sees one shot at a time, so its video prompt adds the scene title and

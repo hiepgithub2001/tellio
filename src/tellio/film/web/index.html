@@ -649,7 +649,8 @@
             <summary>${labels[status]} <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
             ${group.map((j) => `<div class="job">
               <b>#${j.id} ${esc(j.kind)} · ${esc(labels[status])}</b><br>
-              <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>
+              <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take,
+                j.payload.audio_revision ? "Audio " + j.payload.audio_revision : ""].filter(Boolean).join(" / "))}</small>
               ${jobMeta(j)}
               ${j.superseded ? '<p class="muted">Replaced by a newer revision or approval.</p>' : ""}
               ${j.error ? `<p class="${j.superseded ? "muted" : "error"}">${esc(j.error)}</p>` : ""}
@@ -789,12 +790,13 @@
         const sel = data.shots[scene.id + "/" + shot.id];
         const key = { scene: scene.id, shot: shot.id, version: sel.version };
         const take = { ...key, keyframe: sel.keyframe, take: sel.take };
+        const audio = { audio_revision: sel.audio_revision };
         return {
           sel,
           k: job("film_keyframe", { ...key, keyframe: sel.keyframe }),
-          v: job("film_check", take),
+          v: job("film_check", { ...take, ...audio }),
           c: job("film_clip", take),
-          a: job("film_voice", key),
+          a: job("film_voice", { ...key, ...audio }),
         };
       }
       function shotStage(scene, shot) {
@@ -847,7 +849,8 @@
         ).reverse();
       }
       function versionLabel(j) {
-        return [j.payload.version, j.payload.keyframe, j.payload.take].filter(Boolean).join("/");
+        return [j.payload.version, j.payload.keyframe, j.payload.take,
+          j.payload.audio_revision ? "Audio " + j.payload.audio_revision : ""].filter(Boolean).join("/");
       }
       function versionPair(previous, current, ext) {
         return `<div class="comparison"><div><h4>Previous · ${esc(versionLabel(previous))}</h4>${media(previous, ext)}</div>
@@ -866,13 +869,16 @@
         const { sel, k, v, c, a } = shotJobs(scene, shot);
         const ids = reviewIds(scene.id, shot.id, sel);
         const img = media(k, ".png"), video = media(v, ".mp4");
+        const prior = sel.audio_revision && !video && job("film_check", {scene: scene.id, shot: shot.id,
+          version: sel.version, keyframe: sel.keyframe, take: sel.take, audio_revision: undefined});
+        const priorVideo = media(prior, ".mp4");
         const stage = shotStage(scene, shot), id = `${scene.id}-${shot.id}`;
         const tag = { approved: "Video approved", video: "Video review", still: "Storyboard review", generating: "In production" }[stage];
         let body = `<article class="panel shot" id="shot-${id}">
-          <h3>Shot ${shot.id} · ${shot.seconds}s</h3><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}</span>`;
+          <h3>Shot ${shot.id} · ${shot.seconds}s</h3><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}${sel.audio_revision ? " · Audio " + esc(sel.audio_revision) : ""}</span>`;
         if (sel.still_approved) {
           body += `<div class="shot-media"><div><h4>Approved still</h4>${img || waiting(k)}${img ? jobMeta(k) : ""}</div>
-            <div><h4>Generated take</h4>${video || waiting(v?.status === "failed" || c?.status === "done" ? v : c || v)}
+            <div><h4>Generated take</h4>${video || (priorVideo ? priorVideo + '<small>Previous preview · new narration pending</small>' : "") || waiting(v?.status === "failed" || c?.status === "done" ? v : c || v)}
             ${video ? jobMeta(c) + jobMeta(v) : ""}</div></div>`;
         } else {
           body += img || waiting(k);
@@ -882,6 +888,11 @@
           <p class="muted"><small>${esc(continuityLabel(scene.id, shot))}</small></p>
           ${shot.dialogue ? `<p>${lineKind(shot, sel)} · ${esc(speakerLabel(shot, a))}: ${esc(shot.dialogue)}${shot.dialogue_zh ? `<br><span class="muted">Flow says (Mandarin): ${esc(shot.dialogue_zh)}</span>` : ""}</p>` : ""}
           ${media(a, ".wav") || waiting(a)}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}`;
+        if (!shot.speaker && data.state.assets.narrator?.approved) {
+          body += `<details><summary>Edit narration only · keep image and video</summary>
+            <label>Vietnamese narration<textarea ${draftAttrs("narration-" + id, sel.revision)}>${esc(draftValue("narration-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
+            ${btn("Save narration", "narration", ids, true)}</details>`;
+        }
         if (stage === "still") {
           body += `<label><input type="checkbox" class="still-check" ${ids}> Select still for scene approval</label>
             ${textInput("still-" + id, "Describe changes to this still", sel.revision)}
@@ -1259,6 +1270,12 @@
               delivery: $("#revise-delivery-" + id)?.value ?? null,
               continues_from: $("#revise-continues-" + id)?.value ?? null,
             }, { clear: ["revise-" + id, "seconds-" + id, "dialogue-" + id] });
+            break;
+          case "narration":
+            post("/narration", {
+              ...detail,
+              dialogue: $("#narration-" + id).value,
+            }, { clear: ["narration-" + id] });
             break;
           case "final":
             post("/export", {

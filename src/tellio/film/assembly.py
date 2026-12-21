@@ -4,7 +4,7 @@ import tempfile
 
 from tellio.adapters.config import load_config
 from tellio.adapters.ffmpeg import duration, ffmpeg, info, part, sound_spans
-from tellio.film.project import object_hash, read, save, with_chinese
+from tellio.film.project import object_hash, read, save, with_chinese, with_narration
 from tellio.shared.subtitles import stamp
 
 
@@ -55,9 +55,14 @@ def take_mix(clip, spec, delivery, seconds, voice_length, cfg):
 
 def check(project, job, ctx):
     p = job.payload
-    spec = with_chinese(project.spec(p["scene"], p["shot"], p["version"]), project.selection(p["scene"], p["shot"]))
-    directory = project.take_dir(p)
-    clip = project.verify(read(directory / "result.json")["artifact"])
+    selection = project.selection(p["scene"], p["shot"])
+    if selection.get("audio_revision") != p.get("audio_revision") or selection["version"] != p["version"]:
+        raise ValueError("Narration or storyboard revision is superseded")
+    spec = with_narration(with_chinese(project.spec(p["scene"], p["shot"], p["version"]), selection), p)
+    directory = project.check_dir(p)
+    directory.mkdir(parents=True, exist_ok=True)
+    clip_manifest = read(project.take_dir(p) / "result.json")
+    clip = project.verify(clip_manifest["artifact"])
     audio = project.verify(read(project.audio(p).with_suffix(".json"))["artifact"])
     length, voice_length = duration(clip), duration(audio)
     if not length or "Video:" not in info(clip) or length < spec["seconds"] - 0.15:
@@ -87,7 +92,7 @@ def check(project, job, ctx):
     manifest = {"artifact": project.manifest(preview), "extras": [project.manifest(poster), project.manifest(subtitles)],
                 "duration": duration(preview),
                 "voice_duration": voice_length, "voice_offset": mix["offset"], "flow_speech": speech,
-                "warnings": warnings, "input_hash": object_hash([read(directory / "result.json"), spec])}
+                "warnings": warnings, "input_hash": object_hash([clip_manifest, spec])}
     path = directory / "check.json"
     save(path, manifest)
     ctx.save(stage="checked", manifest=project.relative(path), output=project.relative(preview))

@@ -45,11 +45,14 @@ def archive(project, archive_root=None):
         for item in manifest["shots"]:
             preview = project.verify(item["take"])
             files.update(path for path in preview.parent.iterdir() if path.is_file() and ".part" not in path.name)
+            if preview.parent.name.startswith("audio-"):
+                files.update(path for path in preview.parent.parent.iterdir() if path.is_file() and ".part" not in path.name)
         for scene, shot in project.shots():
             sel = project.selection(scene, shot["id"])
             if sel["still_approved"]:
                 files.add(project.verify(sel["still_approved"]["artifact"]))
-            audio = project.audio({"scene": scene, "shot": shot["id"], "version": sel["version"]})
+            audio = project.audio({"scene": scene, "shot": shot["id"], "version": sel["version"],
+                                   "audio_revision": sel.get("audio_revision")})
             if audio.exists():
                 files.add(audio)
         for selected in state["assets"].values():

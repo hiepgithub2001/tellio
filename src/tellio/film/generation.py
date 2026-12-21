@@ -10,7 +10,7 @@ from PIL import Image
 from tellio.adapters import comfyui, flow_browser, gpu
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import duration, part
-from tellio.film.project import digest, object_hash, read, review_assets, save, with_chinese
+from tellio.film.project import digest, object_hash, read, review_assets, save, with_chinese, with_narration
 from tellio.film.review import reference_bindings, reference_images
 
 
@@ -521,9 +521,10 @@ def voice(project, job, ctx):
     p = job.payload
     if p.get("asset") == "narrator":
         return narrator_reference(project, job, ctx)
-    spec = project.spec(p["scene"], p["shot"], p["version"])
+    spec = with_narration(project.spec(p["scene"], p["shot"], p["version"]), p)
     selection = project.selection(p["scene"], p["shot"])
-    if selection["version"] != p["version"] or not all(a["approved"] for aid, a in project.state()["assets"].items() if aid != "narrator"):
+    if (selection["version"] != p["version"] or selection.get("audio_revision") != p.get("audio_revision")
+            or not all(a["approved"] for aid, a in project.state()["assets"].items() if aid != "narrator")):
         raise ValueError("Voice inputs are unapproved or superseded")
     audio = project.audio(p)
     voice_id = p.get("voice") or spec.get("voice") or load_config("film.json")["voice"]
@@ -535,7 +536,10 @@ def voice(project, job, ctx):
     ctx.save(input_hash=fingerprint)
     audio.parent.mkdir(parents=True, exist_ok=True)
     if not audio.exists():
-        gpu.run_module("tellio.film.voice_worker", [project.story, project.episode, p["scene"], p["shot"], p["version"], voice_id],
+        args = [project.story, project.episode, p["scene"], p["shot"], p["version"], voice_id]
+        if p.get("audio_revision"):
+            args.extend([p["audio_revision"], p["narration"]])
+        gpu.run_module("tellio.film.voice_worker", args,
                        gpu.RENDER_LOCK)
     from tellio.adapters.ffmpeg import duration
     length = duration(audio)
