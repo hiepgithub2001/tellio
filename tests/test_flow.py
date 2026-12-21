@@ -197,6 +197,26 @@ class FlowPageTests(unittest.TestCase):
         with self.assertRaisesRegex(fb.Unavailable, "not in the project"):
             self.client.download("gen-missing", target, "720p")   # a media id never guesses
 
+    def test_a_video_gets_its_permanent_page_and_downloads_1080p_from_it(self):
+        # 21 Dec: in one shared project a tile's signed thumbnail link cannot find the video later;
+        # its own page, /project/<p>/edit/<media id>, can, and has the same Download menu.
+        data = png("green", (32, 18))
+        grid = (PAGE % (f'<a href="#">All media</a><flow-tile-container style="display:block"><img class="image" '
+                        f'src="data:image/png;base64,{data}" onclick="history.pushState({{}}, \'\', \'/project/p/edit/m-1\')">'
+                        '<flow-video-tile></flow-video-tile><button aria-label="Reuse prompt">Reuse prompt</button>'
+                        '</flow-tile-container>'))
+        video_page = (PAGE % ('<button aria-label="Download media" onclick="document.getElementById(\'menu\').hidden=false">'
+                              'download</button><div id="menu" hidden><div role="menuitem">720pOriginal size</div>'
+                              f'<div role="menuitem" onclick="save(\'{data}\', \'m-1.mp4\')">1080pUpscaled</div>'
+                              '<div role="menuitem">4KUpscaled · 50 credits</div></div>'))
+        self.page.route("https://flow.google.com/**", lambda route: route.fulfill(
+            content_type="text/html", body=video_page if "/edit/" in route.request.url else grid))
+        self.page.goto("https://flow.google.com/project/p")
+        self.assertEqual(self.client.media_link(f"data:image/png;base64,{data}"), "https://flow.google.com/project/p/edit/m-1")
+        target = Path(self.tmp.name) / "clip-1080.mp4"
+        self.client.download("https://flow.google.com/project/p/edit/m-1", target, "720p", upscaled=True)
+        self.assertTrue(target.stat().st_size)
+
     def test_download_refuses_an_uploaded_reference(self):
         self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
         with self.assertRaisesRegex(fb.Unavailable, "uploaded reference"):

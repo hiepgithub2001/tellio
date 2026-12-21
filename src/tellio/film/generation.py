@@ -93,8 +93,10 @@ def render_flow(project, target, manifest_path, cfg, values, refs, seconds, prog
         if progress.get("input_hash") not in (None, fingerprint):
             raise ValueError("Flow generation inputs changed during retry")
         target.parent.mkdir(parents=True, exist_ok=True)
-        project_url = progress.get("flow_project_url")
+        # One shared Flow project (flow_project_url, e.g. TellioProject); each job is a new chat in it.
+        project_url = progress.get("flow_project_url") or cfg.get("flow_project_url")
         asset = progress.get("flow_asset")
+        sized = progress.get("upscale")
         if not target.exists():
             with flow_browser.connection(cfg["flow_cdp_url"]) as client:
                 project_url = client.open_project(project_url)
@@ -110,10 +112,14 @@ def render_flow(project, target, manifest_path, cfg, values, refs, seconds, prog
                         client.submit()
                     asset = client.wait(before, video=video, timeout=cfg["flow_timeout_seconds"])
                     checkpoint(stage="downloading", flow_asset=asset)
+                if video and "/edit/" not in asset:   # a permanent link: the 1080p can be fetched again later
+                    asset = client.media_link(asset)
+                    checkpoint(flow_asset=asset)
                 temporary = part(target)
                 if video:   # kept at 1080p: Flow's free upscale, or the GPU when Flow charges for it
                     sized = upscale.download_1080(client, asset, temporary, cfg, values["prefix"],
                                                   target.with_name(target.stem + "-720p.mp4"))
+                    checkpoint(upscale=sized)
                 else:
                     client.download(asset, temporary, resolution)
             if video:

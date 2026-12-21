@@ -12,6 +12,7 @@
   "flow_video_model": "Omni Flash 1.2",
   "flow_video_resolution": "720p",
   "flow_cdp_url": "http://127.0.0.1:9225",
+  "flow_project_url": "https://flow.google.com/project/89572823-e2f4-4782-9513-bf8f7b2ef22f/chat/new",
   "flow_timeout_seconds": 600,
   "gpu_fallback": false,
   "original_audio": {"bed_db": 0, "duck_db": -14},

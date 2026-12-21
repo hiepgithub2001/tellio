@@ -771,6 +771,12 @@ on the take's 720p original (kept as `clip-720p.mp4`), in place of `clip.mp4`; t
 the video needs approving again. Older takes stored Flow's signed `/asb/` link, which Flow re-signs on each page
 load; their download then uses the project's one generated video (each take has its own Flow project).
 
+Flow jobs generate in one shared Flow project, `flow_project_url` in `config/film.json` (TellioProject);
+each job opens it as a new chat, so jobs don't mix their prompts. One Flow job runs at a time (one browser).
+A video's result keeps its own page link (`/project/<p>/edit/<media id>`) as `flow_asset`: a tile's thumbnail
+link is re-signed on each load and cannot find the video again in a large project. Its 1080p can be
+downloaded again from that page at any time.
+
 The final episode has no separate approve button. **Upload to YouTube** on the final panel approves the export
 and queues a `youtube_upload` job for it (payload `film: true`), ahead of the audiobook uploads, and starts
 the dispatcher at once. Pick one of the channel's playlists, or "New playlist…" with a name (found by name or

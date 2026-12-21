@@ -348,11 +348,7 @@ class Client:
                       "t => !!t.querySelector('flow-video-tile, video') || /video|play_circle/.test(t.innerText)")]
         return videos[0] if len(videos) == 1 else None
 
-    def download(self, asset, target, resolution, upscaled=False):
-        """Save a generated result with its tile's Download button. Flow's Download gives the
-        generated size (2K here) in one click; it no longer offers an "original size" menu.
-        upscaled: a video's free "1080p Upscaled" from the ⋮ → Download menu (Flow makes it on request,
-        so it takes longer); CostsCredits when the plan charges for it."""
+    def _tile(self, asset):
         self.show_media()
         key = self._asset_key(asset)
         image = self.page.locator(f'img[data-media-id={json.dumps(key)}], img[src*={json.dumps(key)}], '
@@ -366,6 +362,61 @@ class Client:
                 raise Unavailable("Flow result is not in the project") from error
         if not tile.locator(f'button[aria-label="{GENERATED}"]').count():   # hidden until hover: not by role
             raise Unavailable("Flow asset is an uploaded reference, not a generated result")
+        return tile
+
+    def media_link(self, asset):
+        """The result's own page, /project/<p>/edit/<media id>: a permanent link. A tile's thumbnail link is
+        re-signed on each load, so in a shared project it cannot find the video again later."""
+        tile = self._tile(asset)
+        tile.locator("img").first.click()
+        self.page.wait_for_url("**/edit/**", timeout=30000)
+        link = self.page.url.split("?", 1)[0]
+        self.page.go_back(wait_until="domcontentloaded")
+        return link
+
+    def _download_from_page(self, link, target, upscaled):
+        """Download from a result's own page: its "Download media" menu lists 720p Original size,
+        1080p Upscaled (free) and 4K (credits)."""
+        self.page.goto(english(link), wait_until="domcontentloaded")
+        with TemporaryDirectory(dir=TRANSFER) as folder:
+            session = self.browser.new_browser_cdp_session()
+            session.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": folder})
+            try:
+                self._click(self.page.get_by_role("button", name="Download media"), "result download", timeout=30000)
+                items = self.page.get_by_role("menuitem")
+                item = (items.filter(has_text="1080p").filter(has_text="Upscaled") if upscaled
+                        else items.filter(has_text="Original size")).first
+                try:
+                    item.wait_for(state="visible", timeout=15000)
+                except BrowserTimeout as error:
+                    raise Unavailable("Flow offers no such download for this result") from error
+                if "credit" in item.inner_text().lower():
+                    raise CostsCredits(f"Flow's download costs credits: {item.inner_text()!r}")
+                item.click()
+                self._saved(folder, target, 900 if upscaled else 180)
+            finally:
+                session.send("Browser.setDownloadBehavior", {"behavior": "default"})
+                session.detach()
+
+    @staticmethod
+    def _saved(folder, target, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            files = [p for p in Path(folder).iterdir() if p.is_file() and not p.name.endswith((".crdownload", ".tmp"))]
+            if len(files) == 1 and files[0].stat().st_size:
+                shutil.copyfile(files[0], target)
+                return
+            time.sleep(0.5)
+        raise TimeoutError("Flow download did not complete")
+
+    def download(self, asset, target, resolution, upscaled=False):
+        """Save a generated result with its tile's Download button. Flow's Download gives the
+        generated size (2K here) in one click; it no longer offers an "original size" menu.
+        upscaled: a video's free "1080p Upscaled" from the ⋮ → Download menu (Flow makes it on request,
+        so it takes longer); CostsCredits when the plan charges for it."""
+        if "/edit/" in asset:
+            return self._download_from_page(asset, target, upscaled)
+        tile = self._tile(asset)
         tile.hover(force=True)
         with TemporaryDirectory(dir=TRANSFER) as folder:
             session = self.browser.new_browser_cdp_session()
