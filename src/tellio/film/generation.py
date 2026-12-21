@@ -445,12 +445,12 @@ def shot_context(project, scene_id, spec):
     lines = [f'Scene "{scene.get("title", scene_id)}"' + (f", shot {index + 1} of {len(ids)}." if index is not None else ".")]
     previous = continued_shot(project, scene_id, spec)
     if previous:
-        before = project.spec(*previous, project.selection(*previous)["version"])
-        lines.append(f"It continues straight on from the previous shot: {shot_description(before)}; {before['motion']}. "
-                     "Same place, time, lighting, clothing, injuries and props.")
+        lines.append(f"It continues straight on from shot {'/'.join(previous)}. "
+                     "Preserve the place, time, lighting, clothing, injuries and props shown in the attached frame.")
     else:
         lines.append("It starts a new moment: it does not continue the previous shot.")
-    lines.append(f"The first frame is the attached image: {shot_description(spec)}.")
+    lines.append(f"The first frame is the attached image: {shot_description(spec)}. "
+                 "Use only the actions and visual effects specified for this shot throughout the clip.")
     people = [a for a in plan["assets"] if a["id"] in spec.get("assets", []) and a["category"] == "characters"]
     if people:
         lines.append("People: " + " ".join(f"{a.get('name', a['id'])} is the {character_look(a)}." for a in people))
@@ -476,8 +476,10 @@ def clip(project, job, ctx):
         speech = speech_direction(with_chinese(spec, selection), names, duration(audio) if audio.exists() else 0,
                                   p.get("delivery"), facts.get("Language", "Mandarin Chinese"))
         context = shot_context(project, p["scene"], {"id": p["shot"], **spec})
-        prompt = (f"{style}.\n{context_block(facts)}\n{context} Action: {spec['motion']}. {speech} Preserve cast identity "
-                  f"and wardrobe. {p.get('feedback', '')}")
+        correction = p.get("feedback", "").strip()
+        prompt = f"{style}.\n{context_block(facts)}\n{context} Action: {spec['motion']}. {speech} Preserve cast identity and wardrobe."
+        if correction:
+            prompt += f" Required review correction (takes precedence over other shot instructions): {correction}"
         ctx.save(prompt=prompt)
     target = project.take_dir(p) / "clip.mp4"
     render(project, job, ctx, target, target.with_name("result.json"), prompt, [still], spec["seconds"])

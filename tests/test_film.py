@@ -584,7 +584,7 @@ class FilmTests(unittest.TestCase):
         self.assertIn("Image 2 — the previous shot (001/001): this shot continues it", seen["prompt"])
         self.assertEqual(seen["refs"][-1], p.keyframe(frames["001"].payload))
         # The video prompt says it carries on; a shot set to a new moment says so instead.
-        self.assertIn("continues straight on from the previous shot: Portrait",
+        self.assertIn("continues straight on from shot 001/001.",
                       generation.shot_context(p, "001", p.spec("001", "002", "v001")))
         self.assertIsNone(generation.continued_shot(p, "001", {"id": "003", "continues_from": None}))
         self.assertEqual(generation.continued_shot(p, "001", {"id": "004", "continues_from": "001/001"}), ("001", "001"))
@@ -615,7 +615,9 @@ class FilmTests(unittest.TestCase):
         p = self.project
         context = generation.shot_context(p, "001", p.spec("001", "002", "v001"))
         self.assertIn('Scene "Scene", shot 2 of 4.', context)
-        self.assertIn("continues straight on from the previous shot: Portrait; Slow pan.", context)
+        self.assertIn("continues straight on from shot 001/001.", context)
+        self.assertNotIn("Slow pan", context)
+        self.assertIn("Use only the actions and visual effects specified for this shot", context)
         self.assertIn("The first frame is the attached image: Portrait.", context)
         self.assertIn("People: actor is the man.", context)
         first = generation.shot_context(p, "001", p.spec("001", "001", "v001"))
