@@ -5,6 +5,8 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
+import time
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -15,8 +17,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from tellio.adapters.config import ROOT
-from tellio.film import review
+from tellio.adapters.config import ROOT, load_config
+from tellio.adapters.ffmpeg import ffmpeg
+from tellio.film import generation, review
 from tellio.film.project import Project, object_hash, read, review_assets
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
@@ -30,6 +33,51 @@ def image_preview(path, _version):
         buffer = BytesIO()
         image.convert("RGB").save(buffer, format="WEBP", quality=82)
         return buffer.getvalue()
+
+
+def video_preview(path, cache, fingerprint):
+    """Create a small, seekable 480p copy for review playback."""
+    version = path.stat()
+    name = object_hash(["480p-v1", fingerprint, version.st_size, version.st_mtime_ns])
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target = cache / f"{name}.mp4"
+    if target.exists():
+        os.utime(target, ns=(time.time_ns(), target.stat().st_mtime_ns))
+        return target
+    with tempfile.NamedTemporaryFile(dir=cache, suffix=".part", delete=False) as file:
+        temporary = Path(file.name)
+    try:
+        ffmpeg("-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:480",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-maxrate", "1000k",
+               "-bufsize", "1600k", "-pix_fmt", "yuv420p", "-threads", "2", "-c:a", "aac",
+               "-b:a", "96k", "-movflags", "+faststart", "-f", "mp4", str(temporary))
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    # Bound the cache while leaving recently used playback copies available.
+    files = sorted(cache.glob("*.mp4"), key=lambda file: file.stat().st_atime)
+    total = sum(file.stat().st_size for file in files)
+    for file in files:
+        if total <= 512 * 1024 * 1024 or file == target:
+            break
+        total -= file.stat().st_size
+        file.unlink(missing_ok=True)
+    return target
+
+
+def job_provider(job, manifest, config):
+    if job.kind == "film_voice":
+        return "VieNeu-TTS"
+    if job.kind in ("film_check", "film_merge"):
+        return "NAS FFmpeg"
+    if job.kind not in ("film_reference", "film_keyframe", "film_clip"):
+        return None
+    if manifest and manifest.get("provider"):
+        return manifest["provider"]
+    progress = job.checkpoint
+    if job.kind == "film_reference":
+        progress = progress.get("front", progress)
+    return generation.provider(config, progress, job.kind == "film_clip")
 
 
 def request_dispatch(database):
@@ -82,6 +130,7 @@ def create_app(root=None, database=None, owner=None):
     owner = owner or os.environ.get("TELLIO_FILM_OWNER")
     app = FastAPI(title="Tellio Film Review", docs_url=None, redoc_url=None, openapi_url=None)
     artifact_lock = Lock()
+    video_lock = Lock()
 
     @lru_cache(maxsize=16)
     def artifact_index(story, episode, _database_version):
@@ -138,13 +187,17 @@ def create_app(root=None, database=None, owner=None):
                                   for shot in scene["shots"]]
             jobs = []
             all_jobs = store.all()
+            config = load_config("film.json")
             for job in all_jobs.values():
                 if not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
                     continue
                 item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
                         "error": job.last_error, "blocked": job.blocked_reason, "depends_on": job.depends_on,
-                        "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"]}
+                        "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"],
+                        "attempts": job.attempts, "started_at": job.started_at, "updated_at": job.updated_at,
+                        "run_after": job.run_after, "stage": job.checkpoint.get("stage")}
                 manifest = read(p.path(job.checkpoint["manifest"])) if job.status == "done" and job.checkpoint.get("manifest") else None
+                item["provider"] = job_provider(job, manifest, config)
                 item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
                                  for m in review.job_media(p, job, manifest)]
                 if job.kind == "film_keyframe":
@@ -167,7 +220,7 @@ def create_app(root=None, database=None, owner=None):
         return response
 
     @app.get("/api/episodes/{story}/{episode}/artifacts/{artifact_id}", dependencies=auth)
-    def artifact(story: str, episode: str, artifact_id: str, thumbnail: bool = False):
+    def artifact(story: str, episode: str, artifact_id: str, thumbnail: bool = False, quality: str = "original"):
         p = project(story, episode)
         with artifact_lock:
             stat = database.stat()
@@ -185,6 +238,13 @@ def create_app(root=None, database=None, owner=None):
             except OSError:
                 raise HTTPException(404, "Image preview unavailable") from None
             return Response(content, media_type="image/webp", headers=headers)
+        if quality == "480p" and path.name in ("preview.mp4", "episode.mp4"):
+            try:
+                with video_lock:
+                    preview = video_preview(path, database.parent / "film-review-cache", item["sha256"])
+                return FileResponse(preview, media_type="video/mp4", headers=headers)
+            except (OSError, subprocess.SubprocessError):
+                raise HTTPException(503, "480p preview unavailable. Select original quality.") from None
         return FileResponse(path, headers=headers)
 
     @app.post("/api/episodes/{story}/{episode}/plan", dependencies=auth)

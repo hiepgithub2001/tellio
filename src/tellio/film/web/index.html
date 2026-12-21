@@ -295,6 +295,60 @@
         grid-template-columns: 1fr 1fr;
         gap: 8px;
       }
+      .comparison > div, .comparison > figure {
+        min-width: 0;
+      }
+      .scene-toolbar {
+        display: flex;
+        align-items: flex-end;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: 12px 0;
+      }
+      .scene-toolbar label {
+        flex: 1;
+        min-width: 135px;
+      }
+      .scene-toolbar select {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+      }
+      .shot {
+        scroll-margin-top: 130px;
+      }
+      .scene .grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .shot-media {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .shot-media > div, .reference-previews figure {
+        min-width: 0;
+      }
+      .shot-media h4, .comparison h4 {
+        margin: 0 0 6px;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      .reference-previews {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      }
+      .job-meta {
+        display: block;
+        color: var(--muted);
+        overflow-wrap: anywhere;
+      }
+      .review-history select {
+        max-width: 100%;
+        margin: 8px 0;
+      }
+      .quality-picker {
+        display: inline-block;
+      }
       @media (max-width: 600px) {
         main,
         .bar {
@@ -308,6 +362,18 @@
         }
         .comparison {
           grid-template-columns: 1fr;
+        }
+        .scene-toolbar label {
+          flex: 1 1 45%;
+        }
+        .scene-toolbar button {
+          flex: 1;
+        }
+        .shot-media:has(video) {
+          grid-template-columns: 1fr;
+        }
+        .reference-previews {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
     </style>
@@ -361,7 +427,40 @@
         busy = false,
         editing = false,
         refreshRequest = null,
-        activeClip = null;
+        activeClip = null,
+        currentScene = "",
+        shotFilter = "all",
+        quality = readLocal("tellio-film-quality") || "auto";
+      const filters = {
+        all: "All shots", still: "Still review", video: "Video review",
+        generating: "In production", revision: "Needs revision", approved: "Approved",
+      };
+      function readLocal(key) {
+        try { return localStorage.getItem(key); } catch (_) { return null; }
+      }
+      function writeLocal(key, value) {
+        try {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+        } catch (_) {}
+      }
+      function viewKey(name) {
+        return `tellio-film:${base}:${name}`;
+      }
+      function draftKey(id, version) {
+        return viewKey(`draft:${id}:${version}`);
+      }
+      function draftAttrs(id, version) {
+        return `id="${esc(id)}" data-draft="${esc(draftKey(id, version))}"`;
+      }
+      function draftValue(id, version, initial = "") {
+        return readLocal(draftKey(id, version)) ?? initial;
+      }
+      function loadView() {
+        currentScene = readLocal(viewKey("scene")) || "";
+        shotFilter = readLocal(viewKey("filter")) || "all";
+        if (!Object.hasOwn(filters, shotFilter)) shotFilter = "all";
+      }
       function notice(message) {
         $("#toast").textContent = message;
         $("#toast").hidden = false;
@@ -385,9 +484,11 @@
       async function get(url, opts) {
         return (await request(url, opts)).json();
       }
-      async function post(route, body = {}) {
+      async function post(route, body = {}, opts = {}) {
         if (busy) return;
         busy = true;
+        const origin = base;
+        const drafts = (opts.clear || []).map((id) => document.getElementById(id)?.dataset.draft).filter(Boolean);
         try {
           await get(base + route, {
             method: "POST",
@@ -397,9 +498,10 @@
             },
             body: JSON.stringify(body),
           });
+          drafts.forEach((key) => writeLocal(key, null));
           editing = false;
           notice("Review saved");
-          await refresh(true);
+          if (base === origin) await refresh(true, opts.advance);
         } catch (e) {
           notice(e.message);
         } finally {
@@ -418,8 +520,11 @@
           )
           .at(-1);
       }
+      function findMedia(j, ext) {
+        return j?.media?.find((m) => m.available && m.name.endsWith(ext));
+      }
       function media(j, ext) {
-        const m = j?.media?.find((m) => m.available && m.name.endsWith(ext));
+        const m = findMedia(j, ext);
         if (!m) return "";
         const url = base + "/artifacts/" + m.id;
         if (ext === ".mp4") {
@@ -433,7 +538,7 @@
           const image = poster
             ? `<img src="${posterUrl}" alt="" loading="lazy" decoding="async">`
             : "";
-          return `<button type="button" class="media clip-preview" data-action="play-clip" data-src="${url}" data-poster="${posterUrl}" data-captions="${captions ? base + "/artifacts/" + captions.id : ""}">${image}<span class="clip-play">▶ Play clip</span></button>`;
+          return `<button type="button" class="media clip-preview" data-action="play-clip" data-src="${url}" data-poster="${posterUrl}" data-captions="${captions ? base + "/artifacts/" + captions.id : ""}" data-final="${j.kind === "film_merge"}">${image}<span class="clip-play">▶ Play clip</span></button>`;
         }
         if (ext.endsWith(".wav"))
           return `<audio controls preload="none" src="${url}"></audio>`;
@@ -443,12 +548,13 @@
       }
       function stopClip() {
         if (!activeClip) return;
-        const { video, button } = activeClip;
+        const { video, button, close } = activeClip;
+        activeClip = null;
         video.pause();
         video.removeAttribute("src");
         video.load();
         video.replaceWith(button);
-        activeClip = null;
+        close.remove();
       }
       function playClip(button) {
         stopClip();
@@ -457,7 +563,9 @@
         video.controls = true;
         video.playsInline = true;
         video.preload = "auto";
-        video.src = button.dataset.src;
+        const smooth = quality === "480p" || (quality === "auto" && button.dataset.final !== "true" &&
+          (matchMedia("(max-width: 600px)").matches || navigator.connection?.saveData));
+        video.src = button.dataset.src + (smooth ? "?quality=480p" : "");
         if (button.dataset.poster) video.poster = button.dataset.poster;
         if (button.dataset.captions) {
           const track = document.createElement("track");
@@ -468,16 +576,25 @@
           track.default = true;
           video.append(track);
         }
-        video.addEventListener("error", () => notice("Unable to load clip. Refresh and try again."));
+        video.addEventListener("error", () => {
+          if (activeClip?.video !== video) return;
+          stopClip();
+          notice(smooth ? "480p preview unavailable. Select Original HD and try again." : "Unable to load clip. Try again.");
+        });
         video.addEventListener("ended", () => {
           if (activeClip?.video === video) stopClip();
         });
+        const close = document.createElement("button");
+        close.type = "button";
+        close.textContent = "Close clip";
+        close.addEventListener("click", stopClip);
         button.replaceWith(video);
-        activeClip = { video, button };
+        video.after(close);
+        activeClip = { video, button, close };
         video.play().catch(() => {});
       }
       function playbackActive() {
-        return [...document.querySelectorAll("video,audio")].some((v) => !v.paused);
+        return Boolean(activeClip) || [...document.querySelectorAll("audio")].some((v) => !v.paused);
       }
       function dependencyMessage(j) {
         return j?.status === "pending" && j.waiting_on?.length
@@ -487,13 +604,32 @@
       function waiting(j, reason = "") {
         // Show the job row as the jobs table has it; a step with no row yet says so.
         const dependencies = dependencyMessage(j);
-        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.status}` : "No job yet")}</div>${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+      }
+      function elapsed(seconds) {
+        const n = Math.max(0, Math.floor(seconds));
+        return n >= 60 ? `${Math.floor(n / 60)}m ${n % 60}s` : `${n}s`;
+      }
+      function jobMeta(j) {
+        if (!j) return "";
+        const provider = ({ flow: "Google Flow", local: "Local GPU" })[j.provider] || j.provider;
+        const stage = j.stage?.replaceAll("-", " ");
+        const details = [provider, stage, j.attempts ? `Attempt ${j.attempts}` : ""].filter(Boolean);
+        let timing = "";
+        if (j.status === "running" && j.started_at) {
+          timing = `<span data-started="${j.started_at}">${elapsed(Date.now() / 1000 - j.started_at)}</span>`;
+        } else if (j.status === "done" && j.started_at) {
+          timing = elapsed(j.updated_at - j.started_at);
+        } else if (j.status === "pending" && j.run_after > Date.now() / 1000) {
+          timing = `Retry ${esc(new Date(j.run_after * 1000).toLocaleTimeString())}`;
+        }
+        return details.length || timing ? `<small class="job-meta">${details.map(esc).join(" · ")}${details.length && timing ? " · " : ""}${timing}</small>` : "";
       }
       function reviewIds(scene, shot, sel) {
         return `data-scene="${scene}" data-shot="${shot}" data-revision="${sel.revision}"`;
       }
-      function textInput(id, placeholder) {
-        return `<textarea id="${id}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"></textarea>`;
+      function textInput(id, placeholder, version) {
+        return `<textarea ${draftAttrs(id, version)} placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}">${esc(draftValue(id, version))}</textarea>`;
       }
       function refCard(asset) {
         const selected = data.state.assets[asset.id] || {
@@ -524,14 +660,14 @@
         } else {
           content += `<h3>Location reference</h3>${front || waiting(current)}`;
         }
-        content += `<details><summary>Reference prompt</summary><p class="muted">${esc(asset.prompt)}</p></details>`;
+        content += `${jobMeta(current)}<details><summary>Reference prompt</summary><p class="muted">${esc(asset.prompt)}</p></details>`;
         if (ready && !selected.approved) {
           content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
           if (character || narrator)
             content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
           if (narrator)
             content += `<p class="muted">Changing the narration voice after production starts will regenerate affected narration shots.</p>`;
-          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)")}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
+          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)", selected.version)}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
         }
         return content + "</article>";
       }
@@ -571,50 +707,150 @@
         const voice = voiceJob?.payload.voice || shot.voice || "cdwhy";
         return `${who || "Narrator"} (voice ${voice})`;
       }
+      function shotJobs(scene, shot) {
+        const sel = data.shots[scene.id + "/" + shot.id];
+        const key = { scene: scene.id, shot: shot.id, version: sel.version };
+        const take = { ...key, keyframe: sel.keyframe, take: sel.take };
+        return {
+          sel,
+          k: job("film_keyframe", { ...key, keyframe: sel.keyframe }),
+          v: job("film_check", take),
+          c: job("film_clip", take),
+          a: job("film_voice", key),
+        };
+      }
+      function shotStage(scene, shot) {
+        const { sel, k, v, a } = shotJobs(scene, shot);
+        if (sel.take_approved) return "approved";
+        if (sel.still_approved && v?.status === "done" && findMedia(v, ".mp4")) return "video";
+        if (!sel.still_approved && k?.status === "done" && a?.status === "done" && findMedia(k, ".png")) return "still";
+        return "generating";
+      }
+      function matchesFilter(scene, shot, filter = shotFilter) {
+        if (filter === "all") return true;
+        if (filter === "revision") {
+          const { sel, k, v, c, a } = shotJobs(scene, shot);
+          const last = sel.reviews.at(-1)?.verdict || "";
+          return !sel.take_approved && (last.includes("reject") || last.includes("revise") ||
+            [k, v, c, a].some((j) => j?.status === "failed"));
+        }
+        return shotStage(scene, shot) === filter;
+      }
+      function readyForReview(scene, shot) {
+        return ["still", "video"].includes(shotStage(scene, shot));
+      }
+      function sceneList() {
+        return data.plan.scenes;
+      }
+      function selectScene(sceneId) {
+        currentScene = sceneId;
+        writeLocal(viewKey("scene"), currentScene);
+      }
+      function advanceReview(after) {
+        if (!after) return null;
+        const ordered = sceneList().flatMap((scene) => scene.shots.map((shot) => ({ scene, shot })));
+        const index = ordered.findIndex(({ scene, shot }) => scene.id === after.scene && shot.id === after.shot);
+        const remaining = [...ordered.slice(index + 1), ...ordered.slice(0, index)].filter(({ scene, shot }) => readyForReview(scene, shot));
+        const next = remaining.find(({ scene, shot }) => matchesFilter(scene, shot)) || remaining[0];
+        if (!next) return null;
+        if (!matchesFilter(next.scene, next.shot)) {
+          shotFilter = "all";
+          writeLocal(viewKey("filter"), shotFilter);
+        }
+        selectScene(next.scene.id);
+        return `shot-${next.scene.id}-${next.shot.id}`;
+      }
+      function previousCandidates(scene, shot, k, v) {
+        return data.jobs.filter((j) =>
+          j.payload.scene === scene.id && j.payload.shot === shot.id &&
+          j.status === "done" && j !== k && j !== v &&
+          ((j.kind === "film_keyframe" && findMedia(j, ".png")) || (j.kind === "film_check" && findMedia(j, ".mp4")))
+        ).reverse();
+      }
+      function versionLabel(j) {
+        return [j.payload.version, j.payload.keyframe, j.payload.take].filter(Boolean).join("/");
+      }
+      function versionPair(previous, current, ext) {
+        return `<div class="comparison"><div><h4>Previous · ${esc(versionLabel(previous))}</h4>${media(previous, ext)}</div>
+          <div><h4>Current${current ? " · " + esc(versionLabel(current)) : ""}</h4>${media(current, ext) || waiting(current)}</div></div>`;
+      }
+      function versionComparison(scene, shot, k, v) {
+        const candidates = previousCandidates(scene, shot, k, v);
+        if (!candidates.length) return "";
+        const first = candidates[0], video = first.kind === "film_check";
+        return `<details class="review-history"><summary>Compare versions (${candidates.length})</summary>
+          <label>Previous candidate<select data-compare-scene="${scene.id}" data-compare-shot="${shot.id}">
+          ${candidates.map((j) => `<option value="${j.id}">${j.kind === "film_check" ? "Video" : "Still"} · ${esc(versionLabel(j))}</option>`).join("")}</select></label>
+          <div id="compare-${scene.id}-${shot.id}">${versionPair(first, video ? v : k, video ? ".mp4" : ".png")}</div></details>`;
+      }
       function shotCard(scene, shot) {
-        const sel = data.shots[scene.id + "/" + shot.id],
-          ids = reviewIds(scene.id, shot.id, sel),
-          key = { scene: scene.id, shot: shot.id, version: sel.version };
-        const k = job("film_keyframe", { ...key, keyframe: sel.keyframe }),
-          v = job("film_check", {
-            ...key,
-            keyframe: sel.keyframe,
-            take: sel.take,
-          }),
-          c = job("film_clip", {
-            ...key,
-            keyframe: sel.keyframe,
-            take: sel.take,
-          }),
-          a = job("film_voice", key),
-          img = media(k, ".png"),
-          video = media(v, ".mp4");
-        const tag = sel.take_approved
-          ? "Video approved"
-          : sel.still_approved
-            ? "Storyboard approved"
-            : k?.status === "done"
-              ? "Storyboard review"
-              : "Preparing";
-        const id = `${scene.id}-${shot.id}`;
-        return `<article class="panel shot"><h3>Shot ${shot.id} · ${shot.seconds}s</h3><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}</span>${img || waiting(k)}${shotReferences(k, shot, sel, id)}<p>${esc(shot.still)}</p><p class="muted">${esc(shot.motion)}</p>${shot.dialogue ? `<p>Dialogue · ${esc(speakerLabel(shot, a))}: ${esc(shot.dialogue)}</p>` : ""}${media(a, ".wav")}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}${img && !sel.still_approved ? `<label><input type="checkbox" class="still-check" ${ids}> Select still for approval</label>${textInput("still-" + id, "Describe changes to this still")}${btn("Request still change", "still-reject", ids)}` : ""}${sel.still_approved ? `<h3>Generated take</h3>${video || waiting(v || c)}${video ? `${textInput("take-" + id, "Reason or improved motion for retake")}${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}` : ""}${textInput("revise-" + id, "Change the storyboard for this shot")}${btn("Revise storyboard", "revise", ids)}` : `<details><summary>Revise duration or dialogue</summary>${textInput("revise-" + id, "Reason for revision")}<label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" id="seconds-${id}" value="${shot.seconds}"></label><label>Dialogue<textarea id="dialogue-${id}">${esc(shot.dialogue || "")}</textarea></label>${btn("Save revision", "revise", ids)}</details>`}${
-          sel.reviews.length
-            ? `<details><summary>Review history (${sel.reviews.length})</summary>${sel.reviews.map((r) => `<p><b>${esc(labels[r.verdict.split(":").at(-1)] || r.verdict)}</b> ${esc(r.feedback)} <small>${new Date(r.at * 1000).toLocaleString()}</small></p>`).join("")}${data.jobs
-                .filter(
-                  (j) =>
-                    j.kind === "film_check" &&
-                    j.payload.scene === scene.id &&
-                    j.payload.shot === shot.id &&
-                    j.status === "done" &&
-                    j !== v,
-                )
-                .map(
-                  (j) =>
-                    `<h3>${esc(j.payload.version + "/" + j.payload.take)}</h3>${media(j, ".mp4")}`,
-                )
-                .join("")}</details>`
-            : ""
-        }</article>`;
+        const { sel, k, v, c, a } = shotJobs(scene, shot);
+        const ids = reviewIds(scene.id, shot.id, sel);
+        const img = media(k, ".png"), video = media(v, ".mp4");
+        const stage = shotStage(scene, shot), id = `${scene.id}-${shot.id}`;
+        const tag = { approved: "Video approved", video: "Video review", still: "Storyboard review", generating: "In production" }[stage];
+        let body = `<article class="panel shot" id="shot-${id}">
+          <h3>Shot ${shot.id} · ${shot.seconds}s</h3><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}</span>`;
+        if (sel.still_approved) {
+          body += `<div class="shot-media"><div><h4>Approved still</h4>${img || waiting(k)}${img ? jobMeta(k) : ""}</div>
+            <div><h4>Generated take</h4>${video || waiting(v?.status === "failed" || c?.status === "done" ? v : c || v)}
+            ${video ? jobMeta(c) + jobMeta(v) : ""}</div></div>`;
+        } else {
+          body += img || waiting(k);
+          if (img) body += jobMeta(k);
+        }
+        body += `${shotReferences(k, shot, sel, id)}<p>${esc(shot.still)}</p><p class="muted">${esc(shot.motion)}</p>
+          ${shot.dialogue ? `<p>Dialogue · ${esc(speakerLabel(shot, a))}: ${esc(shot.dialogue)}</p>` : ""}
+          ${media(a, ".wav") || waiting(a)}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}`;
+        if (stage === "still") {
+          body += `<label><input type="checkbox" class="still-check" ${ids}> Select still for scene approval</label>
+            ${textInput("still-" + id, "Describe changes to this still", sel.revision)}
+            ${btn("Approve still", "still-approve", ids, true)}${btn("Request still change", "still-reject", ids)}`;
+        }
+        if (video) {
+          body += `${textInput("take-" + id, "Reason or improved motion for retake", sel.revision)}
+            ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}`;
+        }
+        body += `<details><summary>Revise storyboard, duration or dialogue</summary>
+          ${textInput("revise-" + id, "Reason for revision", sel.revision)}
+          <label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" ${draftAttrs("seconds-" + id, sel.revision)} value="${esc(draftValue("seconds-" + id, sel.revision, shot.seconds))}"></label>
+          <label>Dialogue<textarea ${draftAttrs("dialogue-" + id, sel.revision)}>${esc(draftValue("dialogue-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
+          ${btn("Save revision", "revise", ids)}</details>`;
+        body += versionComparison(scene, shot, k, v);
+        if (sel.reviews.length) {
+          body += `<details><summary>Review history (${sel.reviews.length})</summary>${sel.reviews.map((r) =>
+            `<p><b>${esc(labels[r.verdict.split(":").at(-1)] || r.verdict)}</b> ${esc(r.feedback)} <small>${new Date(r.at * 1000).toLocaleString()}</small></p>`).join("")}</details>`;
+        }
+        return body + "</article>";
+      }
+      function sceneInbox() {
+        const scenes = sceneList();
+        if (!scenes.length) return '<p>No scenes in this episode.</p>';
+        const index = Math.max(0, scenes.findIndex((s) => s.id === currentScene));
+        const scene = scenes[index];
+        if (currentScene !== scene.id) selectScene(scene.id);
+        const visible = scene.shots.filter((shot) => matchesFilter(scene, shot));
+        const remaining = scenes.flatMap((s) => s.shots.filter((shot) => readyForReview(s, shot))).length;
+        const ready = scene.shots.filter((shot) => readyForReview(scene, shot)).length;
+        const label = (s) => s.id + " · " + s.title + " (" +
+          s.shots.filter((sh) => readyForReview(s, sh)).length + " ready)";
+        return `<div class="scene-toolbar">
+          <label>Scene<select id="scene-select">${scenes.map((s) => `<option value="${esc(s.id)}" ${s.id === scene.id ? "selected" : ""}>${esc(label(s))}</option>`).join("")}</select></label>
+          <label>Show<select id="shot-filter">${Object.entries(filters).map(([key, text]) => `<option value="${key}" ${key === shotFilter ? "selected" : ""}>${esc(text)}</option>`).join("")}</select></label>
+          <button data-action="scene-prev" ${index === 0 ? "disabled" : ""}>← Previous</button>
+          <button data-action="scene-next" ${index === scenes.length - 1 ? "disabled" : ""}>Next →</button>
+          <button data-action="next-review" ${remaining ? "" : "disabled"}>Next unreviewed shot</button>
+          </div>
+          <section class="scene"><div class="scene-head"><div><h2>${esc(scene.id)} · ${esc(scene.title)}</h2>
+          <small>${visible.length}/${scene.shots.length} shots shown · ${ready} ready in scene · ${remaining} ready in episode</small></div>
+          ${btn("Approve selected stills", "batch", `data-scene="${scene.id}"`, true)}</div>
+          <div class="grid">${visible.map((shot) => shotCard(scene, shot)).join("")}</div>
+          ${visible.length ? "" : '<p class="muted">No shots match this filter in the selected scene.</p>'}</section>`;
+      }
+      function qualityPicker() {
+        const options = { auto: "Auto", "480p": "480p Smooth", original: "Original HD" };
+        return `<label class="quality-picker">Playback quality <select id="playback-quality">
+          ${Object.entries(options).map(([key, name]) => `<option value="${key}" ${quality === key ? "selected" : ""}>${name}</option>`).join("")}</select></label>`;
       }
       function render() {
         if (!data) return;
@@ -633,6 +869,7 @@
           state.export && job("film_merge", { version: state.export.version });
         const exportVideo = media(exportJob, ".mp4");
         let body = `<div class="status">${esc(plan.story)} / Episode ${esc(plan.episode)}</div><h1>${esc(plan.title)}</h1><p class="muted">${esc(plan.style)}</p><div class="stats"><div class="metric"><span class="muted">References approved</span><strong>${count(refs, "approved")}/${refs.length}</strong></div><div class="metric"><span class="muted">Stills approved</span><strong>${count(values, "still_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Video approved</span><strong>${count(values, "take_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Active jobs</span><strong>${waitingJobs}</strong></div></div><div class="section tabs">${["inbox", "plan", "references", "jobs", "final"].map((t) => `<button class="${tab === t ? "active" : ""}" data-action="tab" data-tab="${t}">${labels[t]}</button>`).join("")}</div>`;
+        if (tab === "inbox" || tab === "final") body += qualityPicker();
         if (tab === "plan" || (!state.approved && tab === "inbox")) {
           body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((sh) => `<p><b>${sh.id}</b> ${esc(sh.still)} — ${esc(sh.motion)}${sh.dialogue ? `<br><span class="muted">${esc(speakerLabel(sh, job("film_voice", { scene: s.id, shot: sh.id })))}: ${esc(sh.dialogue)}</span>` : ""}</p>`).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
         }
@@ -656,19 +893,20 @@
           visualRefs.every((a) => a.approved) &&
           state.approved
         ) {
-          body += `<p class="muted">Approve stills as a scene batch; each approved still queues its video, made one at a time.</p>${plan.scenes.map((s) => `<section class="scene"><div class="scene-head"><h2>${esc(s.id)} · ${esc(s.title)}</h2>${btn("Approve selected stills", "batch", `data-scene="${s.id}"`, true)}</div><div class="grid">${s.shots.map((x) => shotCard(s, x)).join("")}</div></section>`).join("")}`;
+          body += sceneInbox();
         }
         if (tab === "jobs") {
-          body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile and dispatch", "sync")}${jobs.map((j) => `<div class="job"><b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br><small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}${j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}</div>`).join("")}</section>`;
+          body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile and dispatch", "sync")}${jobs.map((j) => `<div class="job"><b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br><small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>${jobMeta(j)}${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}${j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}</div>`).join("")}</section>`;
         }
         if (tab === "final") {
           body += `<section class="panel"><h2>Final episode</h2>${exportVideo || waiting(exportJob)}${media(exportJob, ".srt")} ${exportVideo ? (state.export.approved ? '<p class="good">Final episode approved</p>' : btn("Approve full episode", "final", "", true)) : ""}<p class="muted">The export contains only individually approved video takes. Return to the scene to revise a shot.</p></section>`;
         }
         $("#main").innerHTML = body;
       }
-      async function refresh(force = false) {
+      async function refresh(force = false, advance = null) {
         if (!base) return;
-        if (!force && (refreshRequest || busy || editing || playbackActive() || document.hidden || $("#zoom").open))
+        if (!force && (refreshRequest || busy || editing || document.activeElement?.dataset.draft ||
+          playbackActive() || document.hidden || $("#zoom").open))
           return;
         refreshRequest?.abort();
         const controller = new AbortController();
@@ -678,10 +916,13 @@
           const response = await request(base, { headers, signal: controller.signal });
           if (response.status === 304) return;
           const result = await response.json();
-          if (controller.signal.aborted || (!force && (busy || editing || playbackActive() || $("#zoom").open))) return;
+          if (controller.signal.aborted || (!force && (busy || editing || document.activeElement?.dataset.draft ||
+            playbackActive() || $("#zoom").open))) return;
           etag = response.headers.get("ETag") || "";
           data = result;
+          const next = advanceReview(advance);
           render();
+          if (next) document.getElementById(next)?.scrollIntoView({ behavior: "smooth", block: "start" });
         } catch (e) {
           if (e.name !== "AbortError") notice(e.message);
         } finally {
@@ -702,6 +943,7 @@
             return;
           }
           base = "/api/episodes/" + $("#episode").value;
+          loadView();
           await refresh(true);
         } catch (e) {
           $("#main").textContent = e.message;
@@ -711,6 +953,7 @@
         base = "/api/episodes/" + $("#episode").value;
         etag = "";
         editing = false;
+        loadView();
         refresh(true);
       };
       $("#refresh").onclick = () => {
@@ -718,7 +961,37 @@
         refresh(true);
       };
       $("#closeZoom").onclick = () => $("#zoom").close();
-      document.addEventListener("input", () => (editing = true));
+      document.addEventListener("input", (e) => {
+        const control = e.target;
+        if (control.dataset.draft) writeLocal(control.dataset.draft, control.value);
+        if (control.matches('input[type="checkbox"], select[id^="voice-"]')) editing = true;
+      });
+      $("#main").onchange = (e) => {
+        const control = e.target;
+        if (control.id === "scene-select") {
+          selectScene(control.value);
+          editing = false;
+          render();
+        } else if (control.id === "shot-filter") {
+          shotFilter = control.value;
+          writeLocal(viewKey("filter"), shotFilter);
+          editing = false;
+          render();
+        } else if (control.id === "playback-quality") {
+          quality = control.value;
+          writeLocal("tellio-film-quality", quality);
+          stopClip();
+        } else if (control.dataset.compareShot) {
+          const scene = sceneList().find((s) => s.id === control.dataset.compareScene);
+          const shot = scene.shots.find((s) => s.id === control.dataset.compareShot);
+          const { k, v } = shotJobs(scene, shot);
+          const previous = data.jobs.find((j) => j.id === Number(control.value));
+          if (!previous) return;
+          const video = previous.kind === "film_check";
+          stopClip();
+          document.getElementById(`compare-${scene.id}-${shot.id}`).innerHTML = versionPair(previous, video ? v : k, video ? ".mp4" : ".png");
+        }
+      };
       $("#main").onclick = (e) => {
         const clip = e.target.closest("button.clip-preview");
         if (clip) {
@@ -741,6 +1014,36 @@
             expected_revision: Number(d.revision),
           };
         switch (d.action) {
+          case "scene-prev":
+          case "scene-next": {
+            const scenes = sceneList();
+            const index = scenes.findIndex((s) => s.id === currentScene);
+            const next = scenes[index + (d.action === "scene-prev" ? -1 : 1)];
+            if (next) {
+              selectScene(next.id);
+              editing = false;
+              render();
+              $("#scene-select")?.scrollIntoView({ block: "center" });
+            }
+            break;
+          }
+          case "next-review": {
+            const scenes = sceneList();
+            const current = scenes.findIndex((s) => s.id === currentScene);
+            const ordered = [...scenes.slice(current), ...scenes.slice(0, current)];
+            const next = ordered.flatMap((scene) => scene.shots.map((shot) => ({ scene, shot })))
+              .find(({ scene, shot }) => readyForReview(scene, shot));
+            if (!next) break;
+            if (!matchesFilter(next.scene, next.shot)) {
+              shotFilter = "all";
+              writeLocal(viewKey("filter"), shotFilter);
+            }
+            selectScene(next.scene.id);
+            editing = false;
+            render();
+            document.getElementById(`shot-${next.scene.id}-${next.shot.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            break;
+          }
           case "tab":
             tab = d.tab;
             history.replaceState(null, "", "#" + tab);
@@ -781,7 +1084,7 @@
             post("/assets/approve", {
               expected_revision: data.state.revision,
               assets,
-            });
+            }, { clear: assets.map((asset) => "asset-" + asset) });
             break;
           }
           case "asset-approve":
@@ -792,7 +1095,7 @@
               verdict: d.action.split("-")[1],
               feedback: $("#asset-" + d.asset).value,
               voice: $("#voice-" + d.asset)?.value || null,
-            });
+            }, { clear: ["asset-" + d.asset] });
             break;
           case "batch": {
             const reviews = [
@@ -808,9 +1111,17 @@
               notice("Select at least one still.");
               break;
             }
-            post(`/scenes/${d.scene}/approve-stills`, { reviews });
+            post(`/scenes/${d.scene}/approve-stills`, { reviews }, {
+              clear: reviews.map((item) => `still-${d.scene}-${item.shot}`),
+              advance: { scene: d.scene, shot: reviews.at(-1).shot },
+            });
             break;
           }
+          case "still-approve":
+            post(`/scenes/${d.scene}/approve-stills`, {
+              reviews: [{ shot: d.shot, expected_revision: Number(d.revision), verdict: "approve" }],
+            }, { clear: ["still-" + id], advance: detail });
+            break;
           case "still-reject":
             post(`/scenes/${d.scene}/approve-stills`, {
               reviews: [
@@ -825,7 +1136,7 @@
                   ].map((x) => x.value),
                 },
               ],
-            });
+            }, { clear: ["still-" + id] });
             break;
           case "take-approve":
           case "take-reject":
@@ -833,7 +1144,7 @@
               ...detail,
               verdict: d.action.split("-")[1],
               feedback: $("#take-" + id).value,
-            });
+            }, { clear: ["take-" + id], advance: d.action === "take-approve" ? detail : null });
             break;
           case "revise":
             post("/revise", {
@@ -843,7 +1154,7 @@
                 ? Number($("#seconds-" + id).value)
                 : null,
               dialogue: $("#dialogue-" + id)?.value ?? null,
-            });
+            }, { clear: ["revise-" + id, "seconds-" + id, "dialogue-" + id] });
             break;
           case "final":
             post("/export", {
@@ -870,6 +1181,11 @@
       }, true);
       init();
       setInterval(() => refresh(false), 15000);
+      setInterval(() => {
+        for (const timer of document.querySelectorAll("[data-started]")) {
+          timer.textContent = elapsed(Date.now() / 1000 - Number(timer.dataset.started));
+        }
+      }, 1000);
     </script>
   </body>
 </html>

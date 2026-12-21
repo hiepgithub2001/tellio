@@ -224,6 +224,34 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(image.size, (768, 432))
         self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
 
+    def test_review_480p_playback_and_progress(self):
+        from tellio.adapters.ffmpeg import info
+        self.prepare()
+        self.approve_stills()
+        job = next(j for j in self.jobs("film_check") if j.payload["shot"] == "001")
+        path = self.project.take_dir(job.payload) / "preview.mp4"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24", "-t", "1", "-c:v", "libx264",
+               "-preset", "ultrafast", str(path))
+        self.complete_take("001")
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        url = "/api/episodes/story/0001"
+        overview = client.get(url, headers=headers).json()
+        check = next(j for j in overview["jobs"] if j["id"] == job.id)
+        self.assertEqual(check["provider"], "NAS FFmpeg")
+        self.assertIsNotNone(check["started_at"])
+        artifact = url + "/artifacts/" + check["media"][0]["id"]
+        response = client.get(artifact + "?quality=480p", headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertLess(len(response.content), path.stat().st_size)
+        proxy = next((self.store.path.parent / "film-review-cache").glob("*.mp4"))
+        self.assertIn("854x480", info(proxy))
+        partial = client.get(artifact + "?quality=480p", headers={**headers, "Range": "bytes=0-63"})
+        self.assertEqual((partial.status_code, partial.content), (206, response.content[:64]))
+        self.assertEqual(partial.headers["etag"], response.headers["etag"])
+        self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
+
     def test_review_dispatch_after_dependency_jobs_are_saved(self):
         self.prepare()
         client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
