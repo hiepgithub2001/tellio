@@ -142,15 +142,28 @@ class Client:
         if video:
             slider = visible(self.page.get_by_role("slider", name="Length"))
             if slider is not None:
-                slider.focus()
-                slider.press("Home")
-                for _ in range(seconds - 3):
-                    slider.press("ArrowRight")
+                self._set_length(slider, seconds)
             else:
                 self._option(rf"\b{seconds}\s*(?:s|sec)\b")
         self.page.keyboard.press("Escape")
         if video and not re.search(rf"\b{seconds}s\b", settings.inner_text()):
             raise Unavailable("Flow did not select the requested clip duration")
+
+    def _set_length(self, slider, seconds):
+        """Flow's Length slider starts at 3 s and moves 1 s a key. Keys pressed back to back get
+        dropped (a 6 s clip came out 5 s), so press one at a time and read the value after each."""
+        target = seconds - 3
+        if not int(slider.get_attribute("min") or 0) <= target <= int(slider.get_attribute("max") or 0):
+            raise Unavailable(f"Flow cannot make a {seconds} s clip")
+        slider.focus()
+        slider.press("Home")
+        for _ in range(40):
+            self.page.wait_for_timeout(200)
+            now = int(slider.input_value())
+            if now == target:
+                return
+            slider.press("ArrowRight" if now < target else "ArrowLeft")
+        raise Unavailable("Flow did not select the requested clip duration")
 
     def assets(self):
         results = self.page.locator(TILE).evaluate_all("""(tiles, generated) => tiles.flatMap(tile => {

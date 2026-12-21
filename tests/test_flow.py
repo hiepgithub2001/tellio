@@ -102,6 +102,19 @@ class FlowPageTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.client.wait([], video=False, timeout=1)
 
+    def test_length_slider_reaches_the_asked_length_when_keys_are_dropped(self):
+        # 21 Dec: keys pressed back to back were dropped and a 6 s clip was set to 5 s.
+        self.page.set_content("""<input type="range" aria-label="Length" min="0" max="12" step="1" value="7">
+            <script>let last = 0; document.querySelector('input').addEventListener('keydown', e => {
+                const now = Date.now(); if (now - last < 150) e.preventDefault(); last = now; });</script>""")
+        slider = self.page.get_by_role("slider", name="Length")
+        self.client._set_length(slider, 6)
+        self.assertEqual(slider.input_value(), "3")
+        self.client._set_length(slider, 15)
+        self.assertEqual(slider.input_value(), "12")
+        with self.assertRaisesRegex(fb.Unavailable, "16 s"):
+            self.client._set_length(slider, 16)
+
     def test_download_uses_the_tile_download_button(self):
         self.show(tile("up-2", "gray", generated=False, name="reference-2.png"), tile("gen-1", "blue", generated=True))
         target = Path(self.tmp.name) / "result.png"
