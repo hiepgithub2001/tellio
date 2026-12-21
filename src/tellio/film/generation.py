@@ -344,6 +344,10 @@ def speech_direction(spec, names, voice_seconds):
     speaker = names.get(spec.get("speaker"))
     if not line or not speaker:
         return "No one speaks on camera; mouths stay closed."
+    if spec["speaker"] not in spec.get("assets", [spec["speaker"]]):
+        # A point-of-view or memory shot: the speaker is not in frame. Flow animated the only face it saw.
+        return (f"{speaker} is not in this shot; the line is heard off camera. Everyone on screen keeps their mouth "
+                "closed and does not speak. Do not add audible speech, music or subtitles.")
     end = "" if line[-1] in ".?!…" else "."
     return (f'On camera, {speaker} speaks one short line in Vietnamese: "{line}"{end} {speaker}\'s lips and jaw move '
             f"naturally with the words from the first frame, for about {voice_seconds:.1f} s, then the "

@@ -381,6 +381,12 @@ class FilmTests(unittest.TestCase):
         said = generation.speech_direction({"dialogue": "Cảm ơn.", "speaker": "vuong"}, names, 1.73)
         self.assertIn('Vương Trạch Vinh speaks one short line in Vietnamese: "Cảm ơn."', said)
         self.assertIn("from the first frame, for about 1.7 s", said)
+        # 004/005: a view from Vương's eyes shows only Trịnh, and Flow moved Trịnh's lips.
+        pov = generation.speech_direction({"dialogue": "Cảm ơn.", "speaker": "vuong", "assets": ["trinh"]}, names, 1.7)
+        self.assertTrue(pov.startswith("Vương Trạch Vinh is not in this shot; the line is heard off camera."))
+        self.assertNotIn("lips", pov)
+        on_camera = {"dialogue": "Cảm ơn.", "speaker": "vuong", "assets": ["vuong", "trinh"]}
+        self.assertIn("lips and jaw move", generation.speech_direction(on_camera, names, 1.7))
         for spec in ({"dialogue": "Ba năm trôi qua."}, {"dialogue": "", "speaker": "vuong"}):  # narration, silence
             self.assertEqual(generation.speech_direction(spec, names, 2), "No one speaks on camera; mouths stay closed.")
 
