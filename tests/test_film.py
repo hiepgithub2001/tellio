@@ -137,6 +137,12 @@ class FilmTests(unittest.TestCase):
         self.assertFalse(p.state()["export"]["approved"])
         self.assertIsNone(p.selection("001", "001")["still_approved"])
         self.assertEqual(p.spec("001", "001", "v002")["seconds"], 2)
+        # An approved take can still be retaken: the approval and the export approval are cleared.
+        review.review_take(p, self.store, "001", "002", p.selection("001", "002")["revision"], "reject",
+                           "Mouth should move with the line")
+        self.assertEqual(p.selection("001", "002")["take"], "t002")
+        self.assertIsNone(p.selection("001", "002")["take_approved"])
+        self.assertFalse(p.state()["export"]["approved"])
 
     def test_still_rejection_and_recovery(self):
         self.prepare()

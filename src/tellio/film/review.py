@@ -367,8 +367,8 @@ def review_take(project, store, scene, shot, expected, verdict, feedback=""):
         sel = project.selection(scene, shot)
         action = f"take:{verdict}"
         if not replay(sel, expected, action, feedback):
-            if sel["take_approved"]:
-                raise ValueError("Take already approved. Revise the storyboard to change it.")
+            if sel["take_approved"] and verdict == "approve":
+                raise ValueError("Take already approved")
             payload = take_payload(project, scene, shot, sel)
             item, _ = result(store, "film_check", payload, project)
             if verdict == "approve":
@@ -378,7 +378,12 @@ def review_take(project, store, scene, shot, expected, verdict, feedback=""):
                             for s, sh in project.shots())
                 if extra >= load_config("film.json")["max_extra_takes"]:
                     raise ValueError("Retake budget reached. Increase the approved budget in film.json.")
-                sel.update(take=next_id(sel["take"]), feedback=feedback)
+                # A retake may follow an approval: the new take needs approving again before export.
+                sel.update(take=next_id(sel["take"]), feedback=feedback, take_approved=None)
+                state = project.state()
+                if state.get("export") and state["export"]["approved"]:
+                    state["export"]["approved"] = False
+                    save(project.folder / "episode.json", state)
             else:
                 raise ValueError("Choose approve or reject with feedback")
             record(project.selection_path(scene, shot), sel, action, feedback, {**payload, "artifact": item["artifact"]})
