@@ -711,7 +711,11 @@ and its location in the shot’s `assets` list, even for characters described on
 `assets`, `dialogue` and `voice`. A line with a `speaker` (a character) must also set `delivery`:
 `"speech"` when the character says it aloud on camera (the video prompt moves their lips), or `"thought"`
 when it is their inner voice (same voice, mouth closed; the line is not quoted to the video model). A plan
-without it is rejected. A line with no `speaker` is narration. If the speaker is not among the shot's `assets`
+without it is rejected. A line spoken on camera also needs `dialogue_zh`, the same line in Mandarin: Flow
+speaks it, so the lips move for real, and our Vietnamese voice goes on top (thuyết minh). The check step keeps
+Flow's own sound (ambience and effects; the prompt asks for no music) as a bed, starts our voice where Flow's
+Chinese line starts, and lowers the bed by `original_audio.duck_db` (film.json, default −14 dB) while either voice
+plays. It warns when Flow made no audible line or its line runs past the shot. A line with no `speaker` is narration. If the speaker is not among the shot's `assets`
 (a point-of-view or memory shot), the line is heard off camera. On an existing shot, "Request retake" can switch
 the line between speech and thought and keeps the approved still. Approving a shot's still queues its video at once; videos are made one at a time.
 Visual prompts and the review interface use English; dialogue, narration and subtitles use Vietnamese.

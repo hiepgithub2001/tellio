@@ -3,18 +3,53 @@
 import tempfile
 
 from tellio.adapters.config import load_config
-from tellio.adapters.ffmpeg import duration, ffmpeg, info, part
+from tellio.adapters.ffmpeg import duration, ffmpeg, info, part, sound_spans
 from tellio.film.project import object_hash, read, save
 from tellio.shared.subtitles import stamp
 
 
-def normalize(video, audio, target, seconds, width, height, fps):
+VOICE_BAND = "highpass=f=300,lowpass=f=3400"   # where speech is; most ambience and effects sit outside it
+
+
+def normalize(video, audio, target, seconds, width, height, fps, mix=None):
+    """Picture from video, sound from audio. mix (a take): keep video's own sound as a bed under the voice,
+    {"offset": s, "duck": (start, end), "bed_db": dB, "duck_db": dB}; the voice starts at offset and the bed
+    drops by duck_db between start and end (Flow's Chinese line and our voice), with 0.15 s ramps."""
     temporary = part(target)
     scale = f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps}"
-    ffmpeg("-i", str(video), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0", "-vf", scale,
-           "-af", "apad", "-t", str(seconds), "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(temporary))
+    encode = ["-vf", scale, "-t", str(seconds), "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+              "-c:a", "aac", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(temporary)]
+    if mix is None or "Audio:" not in info(video):
+        delay = int(round((mix or {}).get("offset", 0) * 1000))
+        ffmpeg("-i", str(video), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
+               "-af", f"adelay={delay}:all=1,apad", *encode)
+    else:
+        start, end = mix.get("duck") or (-1, -1)
+        low = 10 ** (mix["duck_db"] / 20)
+        graph = (f"[1:a]aresample=48000,adelay={int(round(mix['offset'] * 1000))}:all=1,apad[voice];"
+                 f"[0:a]aresample=48000,volume={mix['bed_db']}dB,"
+                 f"volume='max({low:.4f},min(1,max(({start}-t)/0.15,(t-{end})/0.15)))':eval=frame,apad[bed];"
+                 "[bed][voice]amix=inputs=2:normalize=0:duration=longest[a]")
+        ffmpeg("-i", str(video), "-i", str(audio), "-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", *encode)
     temporary.replace(target)
+
+
+def take_mix(clip, spec, delivery, seconds, voice_length, cfg):
+    """Where our voice goes and when Flow's bed is lowered. A spoken line starts with Flow's Chinese line."""
+    sound = cfg.get("original_audio", {})
+    mix = {"offset": 0.0, "duck": None, "bed_db": sound.get("bed_db", 0), "duck_db": sound.get("duck_db", -14)}
+    if not spec.get("dialogue", "").strip():
+        return mix, None
+    speech = None
+    if spec.get("dialogue_zh") and (delivery or spec.get("delivery")) == "speech":
+        spans = sound_spans(clip, VOICE_BAND)
+        speech = (spans[0][0], spans[-1][1]) if spans else None
+    if speech:
+        mix["offset"] = round(min(max(speech[0], 0.0), max(seconds - voice_length, 0.0)), 2)
+    voice = (mix["offset"], mix["offset"] + voice_length)
+    mix["duck"] = (round(min(voice[0], speech[0] if speech else voice[0]) - 0.1, 2),
+                   round(max(voice[1], speech[1] if speech else voice[1]) + 0.1, 2))
+    return mix, speech
 
 
 def check(project, job, ctx):
@@ -31,18 +66,27 @@ def check(project, job, ctx):
     ffmpeg("-xerror", "-i", str(clip), "-f", "null", "-")
     cfg = load_config("film.json")
     preview = directory / "preview.mp4"
-    normalize(clip, audio, preview, spec["seconds"], cfg["width"], cfg["height"], cfg["fps"])
+    mix, speech = take_mix(clip, spec, p.get("delivery"), spec["seconds"], voice_length, cfg)
+    warnings = []
+    if spec.get("dialogue_zh") and (p.get("delivery") or spec.get("delivery")) == "speech":
+        if not speech:
+            warnings.append("Flow made no audible line: the mouth may not move")
+        elif speech[1] > spec["seconds"]:
+            warnings.append("Flow's Chinese line runs past the end of the shot")
+    normalize(clip, audio, preview, spec["seconds"], cfg["width"], cfg["height"], cfg["fps"], mix)
     poster = directory / "poster.jpg"
     ffmpeg("-i", str(preview), "-frames:v", "1", str(part(poster)))
     part(poster).replace(poster)
     subtitles = directory / "preview.vtt"
-    cue = f"00:00:00.000 --> {stamp(min(voice_length, spec['seconds'])).replace(',', '.')}\n{spec.get('dialogue', '')}\n"
+    cue = (f"{stamp(mix['offset']).replace(',', '.')} --> "
+           f"{stamp(min(mix['offset'] + voice_length, spec['seconds'])).replace(',', '.')}\n{spec.get('dialogue', '')}\n")
     subtitle_tmp = subtitles.with_suffix(".part.vtt")
     subtitle_tmp.write_text("WEBVTT\n\n" + (cue if spec.get("dialogue") else ""), encoding="utf-8")
     subtitle_tmp.replace(subtitles)
     manifest = {"artifact": project.manifest(preview), "extras": [project.manifest(poster), project.manifest(subtitles)],
                 "duration": duration(preview),
-                "voice_duration": voice_length, "warnings": [], "input_hash": object_hash([read(directory / "result.json"), spec])}
+                "voice_duration": voice_length, "voice_offset": mix["offset"], "flow_speech": speech,
+                "warnings": warnings, "input_hash": object_hash([read(directory / "result.json"), spec])}
     path = directory / "check.json"
     save(path, manifest)
     ctx.save(stage="checked", manifest=project.relative(path), output=project.relative(preview))
@@ -75,8 +119,9 @@ def merge(project, job, ctx):
             normalize(preview, preview, segment, shot["seconds"], cfg["export_width"], cfg["export_height"], cfg["fps"])
             lines.append(f"file '{segment.name}'")
             if shot["dialogue"].strip():
-                end = elapsed + min(shot.get("voice_seconds", shot["seconds"]), shot["seconds"])
-                entries.append(f"{len(entries) + 1}\n{stamp(elapsed)} --> {stamp(end)}\n{shot['dialogue']}\n")
+                start = elapsed + shot.get("voice_offset", 0)
+                end = min(start + shot.get("voice_seconds", shot["seconds"]), elapsed + shot["seconds"])
+                entries.append(f"{len(entries) + 1}\n{stamp(start)} --> {stamp(end)}\n{shot['dialogue']}\n")
             elapsed += shot["seconds"]
         listing = temp / "concat.txt"
         listing.write_text("\n".join(lines), encoding="utf-8")

@@ -200,6 +200,7 @@ def sync(project, store):
                 manifest = read(project.path(store.get(check).checkpoint["manifest"]))
                 selected.append({"scene": scene, "shot": sid, "take": sel["take_approved"], "check_job": check,
                                  "seconds": spec["seconds"], "voice_seconds": manifest.get("voice_duration", spec["seconds"]),
+                                 "voice_offset": manifest.get("voice_offset", 0),
                                  "dialogue": spec.get("dialogue", "")})
     if len(selected) != sum(1 for _ in project.shots()):
         return

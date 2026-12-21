@@ -14,6 +14,7 @@
   "flow_cdp_url": "http://127.0.0.1:9225",
   "flow_timeout_seconds": 600,
   "gpu_fallback": false,
+  "original_audio": {"bed_db": 0, "duck_db": -14},
   "comfy_port": 8188,
   "comfy_timeout_seconds": 3600,
   "retention_days": 14,

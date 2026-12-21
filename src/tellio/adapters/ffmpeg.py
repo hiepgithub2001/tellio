@@ -26,6 +26,27 @@ def info(path):
                           capture_output=True, text=True, errors="replace").stderr
 
 
+def sound_spans(path, audio_filter, noise_db=-32, min_silence=0.25):
+    """(start, end) of each stretch that is not silent after audio_filter; [] when there is no sound."""
+    if "Audio:" not in info(path):
+        return []
+    log = subprocess.run([FFMPEG, "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
+                          f"{audio_filter},silencedetect=noise={noise_db}dB:d={min_silence}", "-f", "null", "-"],
+                         capture_output=True, text=True, errors="replace").stderr
+    spans, cursor, silent = [], 0.0, False
+    for kind, value in re.findall(r"silence_(start|end): (-?[\d.]+)", log):
+        if kind == "start":
+            if float(value) > cursor + 0.05:
+                spans.append((round(cursor, 2), round(float(value), 2)))
+            silent = True
+        else:
+            cursor, silent = max(float(value), 0.0), False
+    length = duration(path) or 0
+    if not silent and cursor < length - 0.05:
+        spans.append((round(cursor, 2), round(length, 2)))
+    return spans
+
+
 def duration(path):
     """Length in seconds; None when ffmpeg finds none."""
     m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", info(path))

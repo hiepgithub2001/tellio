@@ -2,6 +2,7 @@
 
 import json
 from contextlib import nullcontext
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -408,15 +409,55 @@ class FilmTests(unittest.TestCase):
         spoken = {**thought, "delivery": "speech"}
         self.assertIn("lips do not move", generation.speech_direction(spoken, names, 2.5, "thought"))
 
+    def test_a_spoken_line_is_said_in_mandarin_with_effects_and_no_music(self):
+        names = {"vuong": "Vương Trạch Vinh"}
+        spoken = {"dialogue": "Cảm ơn.", "speaker": "vuong", "assets": ["vuong"], "delivery": "speech", "dialogue_zh": "谢谢。"}
+        said = generation.speech_direction(spoken, names, 1.2)
+        self.assertIn('says this one line aloud in Mandarin Chinese, starting within the first second: "谢谢。"', said)
+        self.assertNotIn("Cảm ơn", said)
+        self.assertIn("Natural ambient sound and sound effects", said)
+        self.assertIn("No music. No subtitles", said)
+        silent = generation.speech_direction({"dialogue": ""}, names, 0)
+        self.assertIn("No speech or voices. Natural ambient sound", silent)
+
+    def test_flows_sound_stays_under_our_voice_from_its_chinese_line(self):
+        from tellio.adapters.ffmpeg import FFMPEG, duration, sound_spans
+        clip, voice, out = (self.root / name for name in ("clip.mp4", "voice.wav", "out.mp4"))
+        # Flow's clip: 4 s, quiet low rumble (ambience), and a 1 kHz "line" from 1.0 s to 2.5 s.
+        subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=gray:s=320x180:d=4:r=24",
+                        "-f", "lavfi", "-i", "sine=f=60:d=4", "-f", "lavfi", "-i", "sine=f=1000:d=1.5",
+                        "-filter_complex", "[1:a]volume=0.3[r];[2:a]adelay=1000:all=1[l];[r][l]amix=inputs=2:normalize=0[a]",
+                        "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac", "-t", "4", str(clip)], check=True)
+        subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=1.2", str(voice)], check=True)
+        spans = sound_spans(clip, assembly.VOICE_BAND)
+        self.assertAlmostEqual(spans[0][0], 1.0, delta=0.15)
+        self.assertAlmostEqual(spans[-1][1], 2.5, delta=0.15)
+        spec = {"dialogue": "Cảm ơn.", "dialogue_zh": "谢谢。", "delivery": "speech", "seconds": 4}
+        mix, speech = assembly.take_mix(clip, spec, None, 4, 1.2, {"original_audio": {"bed_db": 0, "duck_db": -14}})
+        self.assertAlmostEqual(mix["offset"], 1.0, delta=0.15)       # our voice starts with Flow's line
+        self.assertLessEqual(mix["duck"][0], mix["offset"])
+        self.assertGreaterEqual(mix["duck"][1], speech[1])           # the bed stays low until Flow's line ends
+        assembly.normalize(clip, voice, out, 4, 320, 180, 24, mix)
+        self.assertAlmostEqual(duration(out), 4, delta=0.1)
+        self.assertIn("Audio:", assembly.info(out))
+        # A thought: no Flow line is looked for; the voice starts at 0 and the bed dips under it.
+        mix, speech = assembly.take_mix(clip, {**spec, "delivery": "thought"}, None, 4, 1.2, {})
+        self.assertEqual((mix["offset"], speech), (0.0, None))
+        self.assertEqual(mix["duck"], (-0.1, 1.3))
+
     def test_a_plan_must_say_whether_a_line_is_spoken_or_thought(self):
         plan = draft()
         shot = plan["scenes"][0]["shots"][0]
         shot.update(dialogue="Cảm ơn.", speaker="actor")
         with self.assertRaisesRegex(ValueError, "001/001: set delivery"):
             planning.validate(plan)
-        for value in ("speech", "thought"):
-            shot["delivery"] = value
+        shot["delivery"] = "thought"
+        planning.validate(plan)
+        shot["delivery"] = "speech"     # said on camera: Flow speaks it in Mandarin
+        with self.assertRaisesRegex(ValueError, "needs dialogue_zh"):
             planning.validate(plan)
+        shot["dialogue_zh"] = "谢谢。"
+        planning.validate(plan)
         shot["delivery"] = "whisper"
         self.assertRaises(ValueError, planning.validate, plan)
         del shot["speaker"], shot["delivery"]   # narration needs no delivery

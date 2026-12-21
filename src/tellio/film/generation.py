@@ -337,7 +337,9 @@ def keyframe(project, job, ctx):
     render(project, job, ctx, target, target.with_suffix(".json"), prompt, refs)
 
 
-QUIET = "Do not add audible speech, music, subtitles, captions or any on-screen text."
+# Flow's own sound is kept under our Vietnamese voice (thuyết minh), so ask for effects, never music or text.
+SOUND = "Natural ambient sound and sound effects that match the scene. No music. No subtitles, captions or any on-screen text."
+QUIET = f"No speech or voices. {SOUND}"
 
 
 def speech_direction(spec, names, voice_seconds, delivery=None):
@@ -357,7 +359,13 @@ def speech_direction(spec, names, voice_seconds, delivery=None):
         return (f"{speaker} is silent, lost in thought: his inner voice is heard over the shot, but his mouth stays "
                 f"closed and his lips do not move at any time. The thought shows only in his eyes and expression. "
                 f"No one on screen speaks. {QUIET}")
-    end = "" if line[-1] in ".?!…" else "."
+    chinese = spec.get("dialogue_zh", "").strip()
+    if chinese:
+        # Flow speaks the line in Mandarin, so the lips move for real; our Vietnamese voice goes on top at assembly.
+        return (f'On camera, {speaker} says this one line aloud in Mandarin Chinese, starting within the first second: '
+                f'"{chinese}" Only {speaker} speaks; the line is said once, at a natural pace, then the mouth closes. '
+                f"{SOUND}")
+    end = "" if line[-1] in ".?!…" else "."   # an older plan with no Chinese line: mime the timing
     return (f'On camera, {speaker} speaks one short line in Vietnamese: "{line}"{end} {speaker}\'s lips and jaw move '
             f"naturally with the words from the first frame, for about {voice_seconds:.1f} s, then the "
             f"mouth closes. No other character speaks. {QUIET}")
