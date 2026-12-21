@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+import re
 import shutil
 
 from PIL import Image
@@ -152,11 +153,15 @@ def reference(project, job, ctx):
             ctx.save(stage="reused", manifest=project.relative(directory / "manifest.json"), output=approved["path"],
                      input_hash=existing["input_hash"])
             return
-    prompt = f"{project.plan()['style']}. {asset['prompt']}. {p.get('feedback', '')}"
-    if asset["category"] == "characters":
-        prompt = (f"Realistic live-action Chinese drama casting reference. {asset['prompt']}. {p.get('feedback', '')}. "
-                  "Straight-on head and shoulders, clearly visible face, neutral studio background, "
-                  "natural light, no supernatural effects.")
+    prompt = job.checkpoint.get("reference_prompt")
+    if prompt is None:
+        style = project.plan()["style"] if job.checkpoint.get("front", {}).get("input_hash") else film_style(project)
+        prompt = f"{style}. {asset['prompt']}. {p.get('feedback', '')}"
+        if asset["category"] == "characters":
+            prompt = (f"Realistic live-action Chinese drama casting reference. {asset['prompt']}. {p.get('feedback', '')}. "
+                      "Straight-on head and shoulders, clearly visible face, neutral studio background, "
+                      "natural light, no supernatural effects.")
+        ctx.save(reference_prompt=prompt)
     front = directory / "front.png"
     manifest = reference_image(project, job, ctx, asset, directory, "front", prompt)
     if asset["category"] == "characters":
@@ -181,15 +186,26 @@ def reference(project, job, ctx):
     ctx.save(stage="copied", manifest=project.relative(path), output=project.relative(front), input_hash=manifest["input_hash"])
 
 
+def film_style(project):
+    # Legacy screenplays sometimes put a story-specific visual effect into the series style.
+    # The shot specification controls whether that effect is visible.
+    return ", ".join(part for part in project.plan()["style"].split(", ") if not re.search(r"\baura\b", part, re.I))
+
+
+def shot_description(spec):
+    return re.sub(r"\b(?:no|without) (?:visible )?aura\b", "clear air and ordinary natural lighting", spec["still"], flags=re.I)
+
+
 def storyboard_prompt(project, spec, references, feedback=""):
-    lines = [project.plan()["style"], "Use the attached reference images as follows:"]
+    lines = [film_style(project), f"Shot: {shot_description(spec)}.", "Use the attached reference images as follows:"]
     for binding in reference_bindings(project, references):
         role = ("Preserve this character's facial identity, hair, age and clothing."
                 if binding["category"] == "characters" else "Preserve this location's period, layout and furnishings.")
         lines.append(f"Image {binding['index']} — {binding['name']} ({binding['view']}): {binding['description']} {role}")
-    lines.extend(["Keep every character visually distinct and match the correct reference to each person.",
-                  "Follow the shot's framing, pose, action and expression. Show supernatural effects only if the shot calls for them.",
-                  f"Shot: {spec['still']}."])
+    lines.extend(["Compose one coherent cinematic frame. Each visible named character appears once with their own identity, "
+                  "gender, age and wardrobe. Any background extras have distinct faces.",
+                  "Follow the shot's framing, positions, pose, action, injuries and expression. "
+                  "Use only the visual effects explicitly described for this shot."])
     if feedback:
         lines.append(f"Review correction: {feedback}")
     return "\n".join(lines)
@@ -231,7 +247,11 @@ def clip(project, job, ctx):
                                              for s, sh in project.shots() if sh.get("pilot")):
             raise ValueError("Three representative video takes must be approved first")
     still = project.verify(p["approval"]["artifact"])
-    prompt = f"{project.plan()['style']}. {spec['motion']}. Preserve cast identity and wardrobe. {p.get('feedback', '')}"
+    prompt = job.checkpoint.get("prompt")
+    if prompt is None:
+        style = project.plan()["style"] if job.checkpoint.get("input_hash") else film_style(project)
+        prompt = f"{style}. {spec['motion']}. Preserve cast identity and wardrobe. {p.get('feedback', '')}"
+        ctx.save(prompt=prompt)
     target = project.take_dir(p) / "clip.mp4"
     render(project, job, ctx, target, target.with_name("result.json"), prompt, [still], spec["seconds"])
 

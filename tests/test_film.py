@@ -313,6 +313,22 @@ class FilmTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.review_stills(p, self.store, "001", [{**correction, "reference_assets": ["actor"]}])
 
+    def test_shot_effects_are_not_inherited_from_global_style(self):
+        self.prepare()
+        p = self.project
+        plan = p.plan()
+        plan["style"] = "Realistic drama, subtle supernatural aura effects visible only to the protagonist, natural daylight"
+        spec = p.spec("001", "001", "v001")
+        refs = self.jobs("film_keyframe")[0].payload["references"]
+        with patch.object(p, "plan", return_value=plan):
+            prompt = generation.storyboard_prompt(p, {**spec, "still": "A man in hospital, no aura"}, refs)
+            self.assertIn("Realistic drama, natural daylight", prompt)
+            self.assertIn("clear air and ordinary natural lighting", prompt)
+            self.assertNotIn("aura", prompt)
+            effect = generation.storyboard_prompt(p, {**spec, "still": "Faint white haze above his head"}, refs)
+            self.assertIn("Faint white haze above his head", effect)
+            self.assertNotIn("supernatural aura effects", effect)
+
     def test_reference_checkpoint_resume(self):
         review.approve_plan(self.project, self.store, 0)
         job = self.jobs("film_reference")[0]

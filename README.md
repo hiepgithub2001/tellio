@@ -696,7 +696,8 @@ register with the existing kernel.
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
 in each scene. Three approved representative video takes unlock the remaining videos. Review
 individual generated takes before the merge. An approved final export is recorded separately.
-The storyboard review exposes the exact linked reference images and model prompt. Changing the reference selection
+The storyboard review exposes the exact linked reference images and model prompt.
+Keep plot-specific visual effects in the relevant shot descriptions, with realistic continuity in other shots. Changing the reference selection
 when requesting another still preserves the shot’s voice job and records a new keyframe candidate.
 Storyboard revisions create new specification versions. Retakes preserve earlier candidates
 and use a new take ID. If a local clip needs an alternative provider, import the manually
