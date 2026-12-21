@@ -22,6 +22,17 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   the shot duration while preserving natural pauses.
 - Character dialogue must identify the speaker and set `delivery` to `speech` or `thought`. Narration has no
   character speaker and uses the approved narrator voice.
+- Write every Vietnamese line for natural speech and TTS delivery. Read each line aloud in the intended voice
+  before finalizing it. Use idiomatic Vietnamese, clear, concise phrasing, natural word order and short clauses
+  with appropriate pauses. Avoid literal translation, redundant pronouns, bureaucratic or essay-like phrasing,
+  and awkwardly long constructions that sound mechanical when voiced.
+- Match the delivery to the person and moment: dialogue should sound like an actual conversation, inner thoughts
+  like spontaneous private speech, and narration like fluent storytelling. Keep the character's vocabulary,
+  relationships and emotional state consistent. Meaning and natural rhythm take priority over filling every
+  available second; never pad a short thought with redundant words to meet a duration target.
+- Review synthesized voice when it is available. Revise the wording or punctuation and render the voice again when
+  a line sounds stiff, rushed, repetitive, or unnatural. Preserve the intended meaning and use the existing visuals
+  for narration and thought revisions.
 - Preserve the chapter's sequence, character motivations, continuity, visible effects and important plot details.
   Check every shot for a nonempty `dialogue` and review every adjacent-shot and scene transition before submitting
   the screenplay.

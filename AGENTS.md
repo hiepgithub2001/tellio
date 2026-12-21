@@ -6,4 +6,6 @@ Use GPT-6.2 Astra with high reasoning for screenplay authoring when available.
 Every scene and shot requires speech, thought, or narration, and a six-second
 narration shot should contain roughly four to six seconds of informative voice-over.
 Review consecutive shots and scenes for natural storytelling connections or deliberate transitions.
+Write Vietnamese lines for natural spoken delivery, and read them aloud before finalizing.
+Prioritize idiomatic speech, the character's own voice, and natural TTS rhythm over filling time.
 Use audio-only revisions when improving narration or inner thoughts for existing visual assets.
