@@ -343,7 +343,7 @@ def speech_direction(spec, names, voice_seconds):
         return "No one speaks on camera; mouths stay closed."
     end = "" if line[-1] in ".?!…" else "."
     return (f'On camera, {speaker} speaks one short line in Vietnamese: "{line}"{end} {speaker}\'s lips and jaw move '
-            f"naturally with the words, starting about 0.5 s in and lasting about {voice_seconds:.1f} s, then the "
+            f"naturally with the words from the first frame, for about {voice_seconds:.1f} s, then the "
             "mouth closes. No other character speaks. Do not add audible speech, music or subtitles.")
 
 
