@@ -390,7 +390,8 @@ class FilmTests(unittest.TestCase):
         self.assertIn("from the first frame, for about 1.7 s", said)
         # 004/005: a view from Vương's eyes shows only Trịnh, and Flow moved Trịnh's lips.
         pov = generation.speech_direction({"dialogue": "Cảm ơn.", "speaker": "vuong", "assets": ["trinh"]}, names, 1.7)
-        self.assertTrue(pov.startswith("Vương Trạch Vinh is not in this shot; the line is heard off camera."))
+        self.assertTrue(pov.startswith("Vương Trạch Vinh is not in this shot. Everyone on screen keeps their mouth closed"))
+        self.assertNotIn("heard", pov)
         self.assertNotIn("lips", pov)
         on_camera = {"dialogue": "Cảm ơn.", "speaker": "vuong", "assets": ["vuong", "trinh"]}
         self.assertIn("lips and jaw move", generation.speech_direction(on_camera, names, 1.7))
@@ -405,6 +406,9 @@ class FilmTests(unittest.TestCase):
         said = generation.speech_direction(thought, names, 2.5)
         self.assertIn("mouth stays closed and his lips do not move", said)
         self.assertNotIn("Từ hôm nay", said)
+        # 003/001: "his inner voice is heard over the shot" made Flow add a Vietnamese voice-over of its own.
+        self.assertNotIn("heard", said)
+        self.assertIn("no voice-over, no narration, no inner monologue", said)
         # A retake's choice wins over the spec, both ways.
         self.assertIn("lips and jaw move", generation.speech_direction(thought, names, 2.5, "speech"))
         spoken = {**thought, "delivery": "speech"}
@@ -419,7 +423,7 @@ class FilmTests(unittest.TestCase):
         self.assertIn("Natural ambient sound and sound effects", said)
         self.assertIn("No music. No subtitles", said)
         silent = generation.speech_direction({"dialogue": ""}, names, 0)
-        self.assertIn("No speech or voices. Natural ambient sound", silent)
+        self.assertIn("The clip has no voice at all: no dialogue, no voice-over, no narration, no inner monologue. Natural ambient sound", silent)
 
     def test_flows_sound_stays_under_our_voice_from_its_chinese_line(self):
         from tellio.adapters.ffmpeg import FFMPEG, duration, sound_spans

@@ -732,7 +732,9 @@ speaks it, so the lips move for real, and our Vietnamese voice goes on top (thuy
 Flow's own sound (ambience and effects; the prompt asks for no music) as a bed, starts our voice where Flow's
 Chinese line starts, and lowers the bed by `original_audio.duck_db` (film.json, default −14 dB) while either voice
 plays. It warns when Flow made no audible line or its line runs past the shot. A line with no `speaker` is narration. If the speaker is not among the shot's `assets`
-(a point-of-view or memory shot), the line is heard off camera. On an existing shot, "Request retake" can switch
+(a point-of-view or memory shot), the line is added off camera. For a thought, narration or an off-camera line, the
+video prompt asks for no voice at all (no dialogue, voice-over, narration or inner monologue): saying a voice
+"is heard" made Flow invent one. On an existing shot, "Request retake" can switch
 the line between speech and thought and keeps the approved still. Approving a shot's still queues its video at once; videos are made one at a time.
 Visual prompts and the review interface use English; dialogue, narration and subtitles use Vietnamese.
 The planning job freezes the source text hash and shot specifications. Before screenplay

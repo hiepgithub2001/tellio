@@ -345,7 +345,8 @@ def keyframe(project, job, ctx):
 
 # Flow's own sound is kept under our Vietnamese voice (thuyết minh), so ask for effects, never music or text.
 SOUND = "Natural ambient sound and sound effects that match the scene. No music. No subtitles, captions or any on-screen text."
-QUIET = f"No speech or voices. {SOUND}"
+# Saying a voice "is heard" made Flow invent one: a Vietnamese voice-over in 003/001. Ask for no voice at all.
+QUIET = f"The clip has no voice at all: no dialogue, no voice-over, no narration, no inner monologue. {SOUND}"
 
 
 def speech_direction(spec, names, voice_seconds, delivery=None):
@@ -358,12 +359,11 @@ def speech_direction(spec, names, voice_seconds, delivery=None):
         return f"No one speaks on camera; mouths stay closed. {QUIET}"
     if spec["speaker"] not in spec.get("assets", [spec["speaker"]]):
         # A point-of-view or memory shot: the speaker is not in frame. Flow animated the only face it saw.
-        return (f"{speaker} is not in this shot; the line is heard off camera. Everyone on screen keeps their mouth "
-                f"closed and does not speak. {QUIET}")
+        return (f"{speaker} is not in this shot. Everyone on screen keeps their mouth closed and does not speak. "
+                f"{QUIET}")
     if (delivery or spec.get("delivery", "speech")) == "thought":
         # The line is not quoted: Flow drew a quoted line on screen as a subtitle (005/010).
-        return (f"{speaker} is silent, lost in thought: his inner voice is heard over the shot, but his mouth stays "
-                f"closed and his lips do not move at any time. The thought shows only in his eyes and expression. "
+        return (f"{speaker} is silent, lost in thought: his mouth stays closed and his lips do not move at any time. The thought shows only in his eyes and expression. "
                 f"No one on screen speaks. {QUIET}")
     chinese = spec.get("dialogue_zh", "").strip()
     if chinese:
