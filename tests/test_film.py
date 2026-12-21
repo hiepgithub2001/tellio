@@ -350,6 +350,24 @@ class FilmTests(unittest.TestCase):
                                   "Body", [target], phase="body")
         self.assertNotEqual(self.store.get(job.id).checkpoint.get("body", {}).get("provider"), "local")
 
+    def test_a_generation_flow_never_started_is_clicked_again(self):
+        review.approve_plan(self.project, self.store, 0)
+        job = self.jobs("film_reference")[0]
+        cfg = {**generation.load_config("film.json"), "image_provider": "flow", "gpu_fallback": False}
+        target = self.project.asset_dir(self.project.plan()["assets"][0], "v001") / "front.png"
+        client = MagicMock()
+        client.open_project.return_value = "https://flow.google.com/project/test"
+        client.prepare.return_value = ["reference"]
+        client.wait.side_effect = generation.flow_browser.NotStarted("no generation in progress")
+        with (patch.object(generation, "load_config", return_value=cfg),
+              patch.object(generation.flow_browser, "connection", return_value=nullcontext(client))):
+            with self.assertRaises(generation.flow_browser.NotStarted):   # first attempt: retried
+                generation.render(self.project, job, Context(self.store, job), target, target.with_suffix(".json"),
+                                  "Portrait", phase="front")
+        front = self.store.get(job.id).checkpoint["front"]
+        self.assertNotIn("flow_before", front)    # so the retry clicks Generate again
+        self.assertEqual(front["provider"], "flow")
+
     def test_speech_direction_names_the_speaker_and_line_length(self):
         names = {"vuong": "Vương Trạch Vinh"}
         said = generation.speech_direction({"dialogue": "Cảm ơn.", "speaker": "vuong"}, names, 1.73)

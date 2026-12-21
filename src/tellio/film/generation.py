@@ -157,8 +157,11 @@ def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=No
         try:
             render_flow(project, target, manifest_path, cfg, values, refs, seconds, progress, checkpoint)
         except (flow_browser.Unavailable, TimeoutError) as error:
-            if isinstance(error, TimeoutError) and job.attempts < 2:
-                raise
+            if isinstance(error, flow_browser.NotStarted):
+                # Nothing was made: forget the baseline so the next attempt clicks Generate again.
+                checkpoint(flow_before=None, stage=None)
+            if isinstance(error, (TimeoutError, flow_browser.NotStarted)) and job.attempts < 2:
+                raise   # one more try first: Flow sometimes drops or delays a request
             if not cfg.get("gpu_fallback", True):
                 # config/film.json "gpu_fallback": false keeps Flow failures failed instead of rendering locally.
                 raise ValueError(f"Flow failed and GPU fallback is off: {error}") from error

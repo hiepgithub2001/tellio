@@ -102,6 +102,22 @@ class FlowPageTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.client.wait([], video=False, timeout=1)
 
+    def test_a_generation_that_never_starts_fails_in_minutes_not_twenty(self):
+        # 21 Dec: Flow dropped a request (no chat, no video) and the job waited 2 x 10 minutes.
+        self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
+        with patch.object(fb, "START_SECONDS", 0.5), self.assertRaisesRegex(fb.NotStarted, "no generation in progress"):
+            self.client.wait([], video=False, timeout=30)
+
+    def test_a_removed_generation_fails_with_flows_reason(self):
+        # 21 Dec: Flow deleted a video (its chat said "Video has been deleted"); the job waited 2 x 10 minutes.
+        self.show('<flow-pending-tile>11%</flow-pending-tile>'
+                  '<script>setTimeout(() => document.querySelector("flow-pending-tile").remove(), 700)</script>')
+        self.client.chat_url = "data:text/html,<main><p>Prompt</p><p>Video has been deleted</p></main>"
+        with patch.object(fb, "GONE_SECONDS", 0.5), self.assertRaises(fb.Unavailable) as caught:
+            self.client.wait([], video=True, timeout=30)
+        self.assertNotIsInstance(caught.exception, fb.NotStarted)
+        self.assertIn("removed or refused the generation: Video has been deleted", str(caught.exception))
+
     def test_length_slider_reaches_the_asked_length_when_keys_are_dropped(self):
         # 21 Dec: keys pressed back to back were dropped and a 6 s clip was set to 5 s.
         self.page.set_content("""<input type="range" aria-label="Length" min="0" max="12" step="1" value="7">

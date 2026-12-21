@@ -29,6 +29,17 @@ class Unavailable(RuntimeError):
     pass
 
 
+class NotStarted(Unavailable):
+    """Generate was clicked but Flow never showed the generation in progress: nothing was made,
+    so the next attempt may click Generate again."""
+
+
+REFUSED = re.compile(r"(?:video|image) has been deleted|couldn.t generate|could not generate|unable to generate|"
+                     r"violat|policy|not allowed|try again", re.I)
+START_SECONDS = 120   # Flow shows the progress tile within seconds of Generate
+GONE_SECONDS = 30     # after the progress tile goes, how long a result may take to appear
+
+
 class Busy(RuntimeError):
     pass
 
@@ -279,21 +290,40 @@ class Client:
         self._click(self.page.locator(PROMPT_BAR).get_by_role("button", name=re.compile(
             r"generate|start generation|iniciar generaci|tạo", re.I)), "Generate")
         self.page.wait_for_url(re.compile(r"/chat/(?!new(?:\?|$))[^/?]+"), timeout=30000)
+        self.chat_url = self.page.url
+
+    def _refusal(self):
+        """Flow says why a generation went away in its chat, not in the media grid."""
+        url = getattr(self, "chat_url", None)
+        if not url:
+            return "no reason shown"
+        self.page.goto(url, wait_until="domcontentloaded")
+        self.page.wait_for_timeout(4000)
+        lines = [line.strip() for line in self.page.locator("body").inner_text().splitlines()]
+        return next((line for line in lines if REFUSED.search(line)), "no reason shown")
 
     def wait(self, before, *, video, timeout):
         self.show_media()
         end = time.monotonic() + timeout
         previous = {self._asset_key(asset) for asset in before}
+        started, seen, last_seen = time.monotonic(), False, None
         while time.monotonic() < end:
             expected = "video" if video else "image"
             # An uploaded reference can reach the grid after the baseline: never take it for the result.
             fresh = [item for item in self.assets()
                      if self._asset_key(item["id"]) not in previous and self._asset_key(item["src"]) not in previous
                      and item["kind"] == expected and item["generated"]]
-            if len(fresh) == 1 and not self.page.locator("flow-pending-tile").count():
+            pending = self.page.locator("flow-pending-tile").count()
+            if len(fresh) == 1 and not pending:
                 return fresh[0]["id"]
             if len(fresh) > 1:
                 raise Unavailable("Flow produced multiple unexpected candidates")
+            if pending:
+                seen, last_seen = True, time.monotonic()
+            elif not fresh and seen and time.monotonic() - last_seen > GONE_SECONDS:
+                raise Unavailable(f"Flow removed or refused the generation: {self._refusal()}")
+            elif not fresh and not seen and time.monotonic() - started > START_SECONDS:
+                raise NotStarted(f"Flow shows no generation in progress and no result: {self._refusal()}")
             error = self.page.get_by_text(re.compile(
                 r"could not generate|couldn.t generate|generation failed|failed to generate|"
                 r"usage limit|not enough credits|try again later", re.I))
