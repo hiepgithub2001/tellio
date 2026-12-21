@@ -1,0 +1,119 @@
+"""The Flow browser adapter against a local page shaped like Flow's media grid (headless Chromium)."""
+
+import base64
+import io
+import os
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from PIL import Image  # noqa: E402
+
+from tellio.adapters import flow_browser as fb  # noqa: E402
+
+# On the NAS the browser lives on the SSD, not in ~/.cache on the small system disk.
+NAS_BROWSERS = Path("/mnt/ssd/cache/lehiep/ms-playwright")
+if NAS_BROWSERS.is_dir():
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(NAS_BROWSERS))
+
+try:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as _p:
+        _p.chromium.launch().close()
+    CHROMIUM = True
+except Exception:          # no browser installed (CI): the adapter's page tests are skipped
+    CHROMIUM = False
+
+
+def png(color, size=(40, 24)):
+    data = io.BytesIO()
+    Image.new("RGB", size, color).save(data, format="PNG")
+    return base64.b64encode(data.getvalue()).decode()
+
+
+def tile(media_id, color, *, generated, name=""):
+    """A Flow tile: a generated result has "Reuse prompt"; an upload shows only its file name."""
+    data = png(color)
+    label = '<button aria-label="Reuse prompt">Reuse prompt</button>' if generated else f'<button aria-label="{name}">{name}</button>'
+    return (f'<flow-tile-container style="display:block"><img class="image" data-media-id="{media_id}" '
+            f'src="data:image/png;base64,{data}">'
+            f'<button aria-label="Download" onclick="save(\'{data}\', \'{media_id}.png\')">download</button>'
+            f'<button aria-label="More options">more_vert</button>{label}</flow-tile-container>')
+
+
+PAGE = """<html><head><style>
+flow-tile-container button { display: none }            /* Flow shows a tile's buttons on hover only */
+flow-tile-container:hover button { display: inline }
+</style></head><body><script>
+function save(data, name) {
+  const a = document.createElement('a');
+  a.href = 'data:image/png;base64,' + data; a.download = name; document.body.appendChild(a); a.click();
+}
+</script>%s</body></html>"""
+
+
+class LinkTests(unittest.TestCase):
+    def test_a_saved_project_link_opens_in_english(self):
+        # 21 Dec: a resumed job opened its project in Vietnamese and found no "All media".
+        base = "https://flow.google.com/project/p1/chat/new"
+        self.assertEqual(fb.english(base), base + "?hl=en")
+        self.assertEqual(fb.english(base + "?hl=vi&x=1"), base + "?x=1&hl=en")
+
+
+@unittest.skipUnless(CHROMIUM, "headless Chromium is not installed")
+class FlowPageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = patch.object(fb, "TRANSFER", Path(self.tmp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.playwright = sync_playwright().start()
+        self.addCleanup(self.playwright.stop)
+        # Production drives a running Chrome over its debugging port; do the same here, so the
+        # download goes through that Chrome's own default context as it does in Flow.
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        chrome = self.playwright.chromium.launch(args=[f"--remote-debugging-port={port}"])
+        self.addCleanup(chrome.close)
+        self.browser = self.playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        self.page = self.browser.contexts[0].new_page()
+        self.client = fb.Client(self.browser, self.page)
+
+    def show(self, *tiles):
+        self.page.set_content(PAGE % "".join(tiles))
+        self.page.wait_for_function("[...document.images].every(i => i.complete && i.naturalWidth)")
+
+    def test_a_late_upload_is_not_taken_for_the_result(self):
+        # 21 Dec: reference-2 reached the grid after the baseline and was taken for the result.
+        self.show(tile("up-1", "gray", generated=False, name="reference-1.png"),
+                  tile("up-2", "gray", generated=False, name="reference-2.png"),
+                  tile("gen-1", "blue", generated=True))
+        self.assertEqual(self.client.wait(["up-1"], video=False, timeout=5), "gen-1")
+
+    def test_only_an_upload_new_means_still_waiting(self):
+        self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
+        with self.assertRaises(TimeoutError):
+            self.client.wait([], video=False, timeout=1)
+
+    def test_download_uses_the_tile_download_button(self):
+        self.show(tile("up-2", "gray", generated=False, name="reference-2.png"), tile("gen-1", "blue", generated=True))
+        target = Path(self.tmp.name) / "result.png"
+        self.client.download("gen-1", target, "2K")
+        with Image.open(target) as image:
+            self.assertEqual(image.getpixel((0, 0)), (0, 0, 255))
+
+    def test_download_refuses_an_uploaded_reference(self):
+        self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
+        with self.assertRaisesRegex(fb.Unavailable, "uploaded reference"):
+            self.client.download("up-2", Path(self.tmp.name) / "result.png", "2K")
+
+
+if __name__ == "__main__":
+    unittest.main()

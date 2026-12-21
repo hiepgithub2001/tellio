@@ -21,6 +21,8 @@ HOME = "https://flow.google.com/?hl=en"
 TRANSFER = ROOT / "secrets" / "flow-transfer"
 PROMPT_BAR = "flow-base-prompt-box"
 TILE = "flow-tile-container"
+# Only a generated result offers "Reuse prompt"; an uploaded reference shows its file name instead.
+GENERATED = "Reuse prompt"
 
 
 class Unavailable(RuntimeError):
@@ -73,6 +75,13 @@ def connection(url):
         os.close(lock)
 
 
+def english(url):
+    """The same Flow link with hl=en, whatever language the account uses."""
+    parts = urlparse(url)
+    query = [item for item in parts.query.split("&") if item and not item.startswith("hl=")]
+    return parts._replace(query="&".join([*query, "hl=en"])).geturl()
+
+
 def visible(locator):
     return next((item for item in locator.all() if item.is_visible()), None)
 
@@ -92,7 +101,8 @@ class Client:
     def open_project(self, project_url=None):
         if project_url is not None and (urlparse(project_url).hostname != "flow.google.com" or "/project/" not in project_url):
             raise ValueError("Invalid Flow project URL")
-        self.page.goto(project_url or HOME, wait_until="domcontentloaded")
+        # Every control is found by its English name: a saved project link must also ask for English.
+        self.page.goto(english(project_url) if project_url else HOME, wait_until="domcontentloaded")
         if project_url is None:
             self._click(self.page.get_by_text("Projects", exact=True), "Projects")
             self._click(self.page.get_by_role("button", name=re.compile(r"new project|proyecto nuevo|dự án mới", re.I)), "New project")
@@ -143,12 +153,13 @@ class Client:
             raise Unavailable("Flow did not select the requested clip duration")
 
     def assets(self):
-        results = self.page.locator(TILE).evaluate_all("""tiles => tiles.flatMap(tile => {
+        results = self.page.locator(TILE).evaluate_all("""(tiles, generated) => tiles.flatMap(tile => {
             const img = tile.querySelector('img.image, img.thumbnail, img');
             if (!img || !img.src || !img.complete || img.naturalWidth === 0) return [];
             return [{id: img.dataset.mediaId || img.src, src: img.src,
-                     kind: tile.querySelector('flow-video-tile') || img.src.includes('/video/') ? 'video' : 'image'}];
-        })""")
+                     kind: tile.querySelector('flow-video-tile') || img.src.includes('/video/') ? 'video' : 'image',
+                     generated: [...tile.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === generated)}];
+        })""", GENERATED)
         return results
 
     def show_media(self):
@@ -249,9 +260,10 @@ class Client:
         previous = {self._asset_key(asset) for asset in before}
         while time.monotonic() < end:
             expected = "video" if video else "image"
+            # An uploaded reference can reach the grid after the baseline: never take it for the result.
             fresh = [item for item in self.assets()
                      if self._asset_key(item["id"]) not in previous and self._asset_key(item["src"]) not in previous
-                     and item["kind"] == expected]
+                     and item["kind"] == expected and item["generated"]]
             if len(fresh) == 1 and not self.page.locator("flow-pending-tile").count():
                 return fresh[0]["id"]
             if len(fresh) > 1:
@@ -265,20 +277,25 @@ class Client:
         raise TimeoutError("Flow generation is still unfinished")
 
     def download(self, asset, target, resolution):
+        """Save a generated result with its tile's Download button. Flow's Download gives the
+        generated size (2K here) in one click; it no longer offers an "original size" menu."""
         self.show_media()
         key = self._asset_key(asset)
         image = self.page.locator(f'img[data-media-id={json.dumps(key)}], img[src*={json.dumps(key)}], '
                                   f'video[src*={json.dumps(key)}]')
-        tile = self.page.locator(TILE).filter(has=image)
-        tile.first.hover(force=True)
+        tile = self.page.locator(TILE).filter(has=image).first
+        try:
+            tile.wait_for(state="visible", timeout=15000)
+        except BrowserTimeout as error:
+            raise Unavailable("Flow result is not in the project") from error
+        if not tile.locator(f'button[aria-label="{GENERATED}"]').count():   # hidden until hover: not by role
+            raise Unavailable("Flow asset is an uploaded reference, not a generated result")
+        tile.hover(force=True)
         with TemporaryDirectory(dir=TRANSFER) as folder:
             session = self.browser.new_browser_cdp_session()
             session.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": folder})
             try:
-                self._click(tile.first.get_by_role("button", name="More options"), "result options")
-                self.page.get_by_role("menuitem", name="Download").hover()
-                original = self.page.get_by_role("menuitem").filter(has_text=re.compile(r"original size", re.I))
-                self._click(original, "original resolution download")
+                self._click(tile.get_by_role("button", name="Download", exact=True), "result download")
                 end = time.monotonic() + 180
                 while time.monotonic() < end:
                     files = [p for p in Path(folder).iterdir()
