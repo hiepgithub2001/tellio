@@ -25,6 +25,15 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   thoughts and narration lead naturally from one to the next. A narrator can establish a character's situation or
   reaction, followed by that character's own words or thoughts. Each line should advance the same story beat
   without repeating the previous line. For deliberate cuts, use a clear narrative cue when the viewer needs one.
+- Make the picture flow smoothly from shot to shot, not only the words. Within a scene, keep the same place,
+  time of day, light, weather, wardrobe, props and the characters' positions, and set `continues_from` to the
+  previous shot (as "scene/shot") when the new shot picks up its last frame. Plan each cut on purpose: continue a
+  movement across the cut, cut along a look to what the character sees, or move from a wide shot to a closer one
+  as the moment intensifies. Keep each character on the same side of the frame and moving in the same direction
+  between connected shots, and avoid a jump between two near-identical framings of the same subject.
+- When the scene changes time or place, open it with a short establishing shot of the new place, with narration
+  that says where and when, or end the previous scene on a closing beat (a look, a door closing, a fade to black)
+  that leads into it. Mention the transition in the shot's `motion`, so the change is visible, not abrupt.
 - For a six-second shot, aim for 4–6 seconds of natural Vietnamese narration. Write a sufficiently informative
   line, typically around 20–28 Vietnamese syllables, and adjust it to the measured TTS duration. Fit the voice to
   the shot duration while preserving natural pauses.
