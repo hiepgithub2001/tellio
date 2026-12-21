@@ -1,6 +1,6 @@
 # Screenplay authoring instructions
 
-Use GPT-6.3 Astra (`gpt-6.3-astra`) with `xhigh` reasoning for screenplay authoring and narrative continuity
+Use GPT-6.2 Astra (`gpt-6.2-astra`) with `high` reasoning for screenplay authoring and narrative continuity
 review when available. Read the complete source chapter and review the sequence as a whole before finalizing the JSON.
 
 Use the source chapter and recurring character, location and voice references to write the episode JSON for Tellio.
