@@ -118,6 +118,11 @@ class FlowPageTests(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, fb.NotStarted)
         self.assertIn("removed or refused the generation: Video has been deleted", str(caught.exception))
 
+    def test_a_refusal_in_vietnamese_is_read_too(self):
+        # 21 Dec: Flow switched to Vietnamese and the reason came back as "no reason shown".
+        self.client.chat_url = "data:text/html;charset=utf-8,<main><p>Prompt</p><p>warning</p><p>Đã xoá video</p></main>"
+        self.assertEqual(self.client._refusal(), "Đã xoá video")
+
     def test_length_slider_reaches_the_asked_length_when_keys_are_dropped(self):
         # 21 Dec: keys pressed back to back were dropped and a 6 s clip was set to 5 s.
         self.page.set_content("""<input type="range" aria-label="Length" min="0" max="12" step="1" value="7">

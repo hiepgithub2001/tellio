@@ -34,8 +34,10 @@ class NotStarted(Unavailable):
     so the next attempt may click Generate again."""
 
 
+# Flow shows its interface in the account's language: English and Vietnamese ("Đã xoá video" = video deleted).
 REFUSED = re.compile(r"(?:video|image) has been deleted|couldn.t generate|could not generate|unable to generate|"
-                     r"violat|policy|not allowed|try again", re.I)
+                     r"violat|policy|not allowed|try again|"
+                     r"đã xo[áà] (?:video|hình ảnh|ảnh)|không thể tạo|vi phạm|chính sách|thử lại", re.I)
 START_SECONDS = 120   # Flow shows the progress tile within seconds of Generate
 GONE_SECONDS = 30     # after the progress tile goes, how long a result may take to appear
 
