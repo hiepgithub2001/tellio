@@ -26,7 +26,7 @@ def draft():
     return {"title": "Test scene", "style": "Drama", "assets": [{"category": "characters", "id": "actor", "prompt": "A man"}],
             "scenes": [{"id": "001", "title": "Scene", "shots": [
                 {"id": f"{n:03d}", "seconds": 1, "still": "Portrait", "motion": "Slow pan", "assets": ["actor"],
-                 "dialogue": "", "pilot": n < 4} for n in range(1, 5)]}]}
+                 "dialogue": ""} for n in range(1, 5)]}]}
 
 
 class FilmTests(unittest.TestCase):
@@ -95,17 +95,18 @@ class FilmTests(unittest.TestCase):
         self.complete(job, self.project.take_dir(job.payload) / "preview.mp4")
         return job
 
-    def test_approval_retake_pilot_gate_and_final_export(self):
+    def test_approval_retake_and_final_export(self):
         p = self.project
         self.assertFalse(self.jobs("film_clip"))
         self.prepare()
         self.approve_stills()
-        self.assertEqual(len(self.jobs("film_clip")), 3)
-        self.assertEqual(len(self.jobs("film_check")), 3)
+        # Every approved still queues its video at once.
+        self.assertEqual(len(self.jobs("film_clip")), 4)
+        self.assertEqual(len(self.jobs("film_check")), 4)
         self.complete_take("001")
         review.review_take(p, self.store, "001", "001", 1, "reject", "Face drift")
         review.review_take(p, self.store, "001", "001", 1, "reject", "Face drift")
-        self.assertEqual(len(self.jobs("film_clip")), 4)
+        self.assertEqual(len(self.jobs("film_clip")), 5)
         self.complete_take("001", "t002")
         review.review_take(p, self.store, "001", "001", 2, "approve")
         for shot in ("002", "003"):
@@ -462,8 +463,8 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(read(self.project.path(job.checkpoint["manifest"]))["provider"], "Example")
         self.assertIsNone(self.project.selection("001", "001")["take_approved"])
         self.assertEqual(self.jobs("film_check")[0].status, "pending")
-        with self.assertRaises(ValueError):
-            import_take.adopt(self.project, self.store, "001", "004", source, "Example")
+        with self.assertRaisesRegex(ValueError, "waiting or failed"):
+            import_take.adopt(self.project, self.store, "001", "001", source, "Example")
 
     def test_real_check_and_assembly(self):
         p = self.project

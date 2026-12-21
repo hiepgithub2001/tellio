@@ -14,7 +14,7 @@ def validate(plan):
             raise ValueError("Invalid or duplicate series asset")
         ids.add(asset["id"])
     characters = {asset["id"] for asset in assets if asset["category"] == "characters"}
-    scenes, pilots = set(), 0
+    scenes = set()
     for scene in plan["scenes"]:
         sid = number(scene["id"])
         if sid in scenes or not scene["shots"]:
@@ -31,9 +31,6 @@ def validate(plan):
             if shot.get("speaker") and shot["speaker"] not in characters:
                 raise ValueError("Shot speaker must be a series character")
             identifier(shot.get("voice", "cdwhy"), r"[\w -]{1,80}")
-            pilots += bool(shot.get("pilot"))
-    if pilots != 3:
-        raise ValueError("Select exactly three representative pilot shots")
     return plan
 
 

@@ -334,15 +334,12 @@ def keyframe(project, job, ctx):
 def clip(project, job, ctx):
     p = job.payload
     spec = project.spec(p["scene"], p["shot"], p["version"])
-    # The exact approved still, current candidate, and pilot gate are checked again at execution.
+    # The exact approved still and current candidate are checked again at execution.
     with project.lock():
         selection = project.selection(p["scene"], p["shot"])
         if (selection["still_approved"] != p["approval"] or selection["version"] != p["version"] or
                 selection["keyframe"] != p["keyframe"] or selection["take"] != p["take"]):
             raise ValueError("Shot approval is missing or superseded")
-        if not spec.get("pilot") and not all(project.selection(s, sh["id"])["take_approved"]
-                                             for s, sh in project.shots() if sh.get("pilot")):
-            raise ValueError("Three representative video takes must be approved first")
     still = project.verify(p["approval"]["artifact"])
     prompt = job.checkpoint.get("prompt")
     if prompt is None:

@@ -167,7 +167,6 @@ def sync(project, store):
                 if state.get("export") and state["export"]["approved"]:
                     state["export"]["approved"] = False
                     save(project.folder / "episode.json", state)
-    pilot_done = all(project.selection(scene, shot["id"])["take_approved"] for scene, shot in project.shots() if shot.get("pilot"))
     selected = []
     for scene, shot in project.shots():
         sid = shot["id"]
@@ -190,7 +189,7 @@ def sync(project, store):
         refs = reference_images(spec, assets, reference_ids)
         frame = {**candidate(project, scene, sid, sel), "references": refs, "feedback": sel.get("still_feedback", "")}
         still = enqueue(store, "film_keyframe", frame, [voice, *[asset_jobs[aid] for aid in reference_ids]])
-        if sel["still_approved"] and (pilot_done or shot.get("pilot")):
+        if sel["still_approved"]:
             take = {**take_payload(project, scene, sid, sel), "approval": sel["still_approved"], "feedback": sel["feedback"]}
             clip = enqueue(store, "film_clip", take, [still, voice])
             check = enqueue(store, "film_check", take, [clip])
