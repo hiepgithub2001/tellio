@@ -19,6 +19,14 @@ class FilmHandler(Handler):
         return {"flow_browser": 1}
 
     def can_start(self, job):
+        if self.kind != "film_plan":
+            try:
+                project = Project.from_payload(job.payload)
+                with project.lock():
+                    if review.current_job_is_superseded(project, job):
+                        return "Job belongs to a superseded revision or approval"
+            except (ValueError, KeyError, FileNotFoundError, StopIteration):
+                pass   # the job itself reports a broken input
         if self.kind == "film_keyframe" and "prompt" not in job.checkpoint:
             # A shot that continues another is drawn from that shot's approved picture: wait for it.
             try:

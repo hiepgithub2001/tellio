@@ -94,6 +94,30 @@ def take_payload(project, scene, shot, sel):
     return {**candidate(project, scene, shot, sel), "take": sel["take"]}
 
 
+def job_is_superseded(job, state, shots):
+    payload = job.payload
+    if "scene" in payload and "shot" in payload:
+        selection = shots.get(f"{payload['scene']}/{payload['shot']}")
+        return (selection is None or any(payload[field] != selection.get(field)
+                for field in ("version", "keyframe", "take") if field in payload)
+                or ("approval" in payload and payload["approval"] != selection.get("still_approved")))
+    if "asset" in payload:
+        selection = state["assets"].get(payload["asset"])
+        return selection is None or payload["version"] != selection["version"]
+    if job.kind == "film_merge":
+        export = state.get("export") or {}
+        return payload["version"] != export.get("version") or payload["input_hash"] != export.get("input_hash")
+    return False
+
+
+def current_job_is_superseded(project, job):
+    scene, shot = job.payload.get("scene"), job.payload.get("shot")
+    shots = {}
+    if scene and shot and any(s == scene and item["id"] == shot for s, item in project.shots()):
+        shots[f"{scene}/{shot}"] = project.selection(scene, shot)
+    return job_is_superseded(job, project.state(), shots)
+
+
 def completed(store, kind, payload):
     wanted = key(kind, payload)
     return next((j for j in store.all().values() if j.key == wanted and j.status == "done"), None)

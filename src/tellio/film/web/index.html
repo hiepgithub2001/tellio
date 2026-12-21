@@ -413,6 +413,7 @@
         running: "Running",
         done: "Done",
         failed: "Failed",
+        superseded: "Superseded",
         approve: "Approve",
         reject: "Reject",
       };
@@ -615,7 +616,7 @@
       function waiting(j, reason = "") {
         // Show the job row as the jobs table has it; a step with no row yet says so.
         const dependencies = dependencyMessage(j);
-        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.superseded ? "superseded" : j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
       }
       function elapsed(seconds) {
         const n = Math.max(0, Math.floor(seconds));
@@ -637,8 +638,8 @@
         return details.length || timing ? `<small class="job-meta">${details.map(esc).join(" · ")}${details.length && timing ? " · " : ""}${timing}</small>` : "";
       }
       function jobGroups(jobs) {
-        return ["running", "failed", "pending", "done"].map((status) => {
-          const group = jobs.filter((j) => j.status === status);
+        return ["running", "failed", "pending", "done", "superseded"].map((status) => {
+          const group = jobs.filter((j) => (j.superseded ? "superseded" : j.status) === status);
           const key = viewKey("jobs:" + status);
           const saved = readLocal(key);
           const open = saved === null
@@ -647,13 +648,14 @@
           return `<details class="job-group" data-job-group="${esc(key)}" ${open ? "open" : ""}>
             <summary>${labels[status]} <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
             ${group.map((j) => `<div class="job">
-              <b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br>
+              <b>#${j.id} ${esc(j.kind)} · ${esc(labels[status])}</b><br>
               <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>
               ${jobMeta(j)}
-              ${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}
+              ${j.superseded ? '<p class="muted">Replaced by a newer revision or approval.</p>' : ""}
+              ${j.error ? `<p class="${j.superseded ? "muted" : "error"}">${esc(j.error)}</p>` : ""}
               ${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}
               ${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}
-              ${j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}
+              ${!j.superseded && (j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error)) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}
             </div>`).join("") || '<p class="muted">No jobs with this status.</p>'}
           </details>`;
         }).join("");
@@ -955,7 +957,7 @@
             .map(([, value]) => value),
           count = (a, k) => a.filter((x) => x[k]).length;
         const waitingJobs = jobs.filter(
-          (j) => j.status === "pending" || j.status === "running",
+          (j) => !j.superseded && (j.status === "pending" || j.status === "running"),
         ).length;
         const exportJob =
           state.export && job("film_merge", { version: state.export.version });

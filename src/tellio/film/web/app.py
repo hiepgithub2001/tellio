@@ -205,6 +205,7 @@ def create_app(root=None, database=None, owner=None):
                 if not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
                     continue
                 item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
+                        "superseded": job.status in ("pending", "failed") and review.job_is_superseded(job, state, shots),
                         "error": job.last_error, "blocked": job.blocked_reason, "depends_on": job.depends_on,
                         "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"],
                         "attempts": job.attempts, "started_at": job.started_at, "updated_at": job.updated_at,
@@ -303,11 +304,13 @@ def create_app(root=None, database=None, owner=None):
     @app.post("/api/episodes/{story}/{episode}/jobs/{job_id}/retry", dependencies=auth)
     def retry(story: str, episode: str, job_id: int, background_tasks: BackgroundTasks):
         p = project(story, episode)
-        with JobStore(database) as store:
+        with JobStore(database) as store, p.lock():
             job = store.get(job_id)
             if not job or not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
                 raise HTTPException(404, "Job not found")
             try:
+                if review.current_job_is_superseded(p, job):
+                    raise ValueError("Job belongs to a superseded revision or approval. Review the current shot instead.")
                 store.retry(job_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None

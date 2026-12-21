@@ -15,12 +15,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
 from tellio.film import archive, assembly, generation, import_take, planning, review  # noqa: E402
-from tellio.film import project as film_project
+from tellio.film import project as film_project  # noqa: E402
 from tellio.film.project import with_chinese  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
-from tellio.kernel.job import Done, Job  # noqa: E402
+from tellio.kernel.job import Done, Fatal, Job  # noqa: E402
 from tellio.kernel.registry import HANDLERS, load_kinds  # noqa: E402
 from tellio.kernel.store import JobStore  # noqa: E402
 
@@ -319,6 +319,37 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(client.post(url + f"/jobs/{clip.id}/retry", headers=headers).status_code, 200)
             self.assertEqual(dispatch.call_count, 2)
 
+    def test_superseded_film_jobs_cannot_be_retried(self):
+        self.prepare()
+        p = self.project
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+        clip = self.jobs("film_clip")[0]
+        check = self.jobs("film_check")[0]
+        self.store.claim(clip.id)
+        self.store.finish(clip.id, Fatal("Flow failed"))
+        client = TestClient(create_app(p.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test", "X-Tellio-Review": "1"}
+        url = "/api/episodes/story/0001"
+        before = {j["id"]: j for j in client.get(url, headers=headers).json()["jobs"]}
+        self.assertFalse(before[clip.id]["superseded"])
+        review.revise_still(p, self.store, "001", "001", 1, "Different framing")
+        after = {j["id"]: j for j in client.get(url, headers=headers).json()["jobs"]}
+        self.assertTrue(after[clip.id]["superseded"])
+        self.assertTrue(after[check.id]["superseded"])
+        self.assertEqual(after[clip.id]["status"], "failed")
+        load_kinds(["film_clip", "film_check"])
+        with patch.object(film_project, "ROOT", self.root):
+            for job in (clip, check):
+                self.assertIn("superseded", HANDLERS[job.kind]({"peak": {}}).can_start(job))
+        with patch("tellio.film.web.app.request_dispatch") as dispatch:
+            for job in (clip, check):
+                response = client.post(url + f"/jobs/{job.id}/retry", headers=headers)
+                self.assertEqual(response.status_code, 409)
+                self.assertIn("superseded", response.json()["detail"])
+            dispatch.assert_not_called()
+        self.assertEqual(self.store.get(clip.id).status, "failed")
+        self.assertEqual(self.store.get(check.id).status, "pending")
+
     def test_workflow_templates_and_registry(self):
         kinds = ["film_plan", "film_reference", "film_voice", "film_keyframe", "film_clip", "film_check", "film_merge"]
         load_kinds(kinds)
@@ -440,7 +471,8 @@ class FilmTests(unittest.TestCase):
         self.assertIn('says this one line aloud in Cantonese', generation.speech_direction(spoken, names, 1.2, None, "Cantonese"))
         silent = generation.speech_direction({"dialogue": ""}, names, 0)
         self.assertIn("Any voice in this clip speaks Mandarin Chinese.", silent)
-        self.assertIn("The clip has no voice at all: no dialogue, no voice-over, no narration, no inner monologue. Natural ambient sound", silent)
+        self.assertIn("The clip has no voice at all: no dialogue, no voice-over, no narration, no inner monologue. "
+                      "Natural ambient sound", silent)
 
     def test_flows_sound_stays_under_our_voice_from_its_chinese_line(self):
         from tellio.adapters.ffmpeg import FFMPEG, duration, sound_spans
