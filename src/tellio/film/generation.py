@@ -364,6 +364,30 @@ def speech_direction(spec, names, voice_seconds, delivery=None):
             f"mouth closes. No other character speaks. {QUIET}")
 
 
+def character_look(asset):
+    """The casting description, as one phrase: "27-year-old Chinese male county clerk, ... dark trousers"."""
+    text = re.sub(r"^(?:an?\s+)?(?:fictional\s+)?", "", asset["prompt"].strip(), flags=re.I)
+    return text.split(". ")[0].rstrip(".")
+
+
+def shot_context(project, scene_id, spec):
+    """What Flow needs beside the picture: where the shot sits, what just happened, and who is who."""
+    plan = project.plan()
+    scene = next(s for s in plan["scenes"] if s["id"] == scene_id)
+    ids = [shot["id"] for shot in scene["shots"]]
+    index = ids.index(spec["id"]) if spec.get("id") in ids else None
+    lines = [f'Scene "{scene.get("title", scene_id)}"' + (f", shot {index + 1} of {len(ids)}." if index is not None else ".")]
+    if index:
+        before_id = ids[index - 1]
+        before = project.spec(scene_id, before_id, project.selection(scene_id, before_id)["version"])
+        lines.append(f"Just before: {shot_description(before)}; {before['motion']}.")
+    lines.append(f"The first frame is the attached image: {shot_description(spec)}.")
+    people = [a for a in plan["assets"] if a["id"] in spec.get("assets", []) and a["category"] == "characters"]
+    if people:
+        lines.append("People: " + " ".join(f"{a.get('name', a['id'])} is the {character_look(a)}." for a in people))
+    return " ".join(lines)
+
+
 def clip(project, job, ctx):
     p = job.payload
     spec = project.spec(p["scene"], p["shot"], p["version"])
@@ -380,7 +404,9 @@ def clip(project, job, ctx):
         names = {asset["id"]: asset["name"] for asset in project.plan()["assets"]}
         audio = project.audio(p)
         speech = speech_direction(spec, names, duration(audio) if audio.exists() else 0, p.get("delivery"))
-        prompt = f"{style}. {spec['motion']}. {speech} Preserve cast identity and wardrobe. {p.get('feedback', '')}"
+        context = shot_context(project, p["scene"], {"id": p["shot"], **spec})
+        prompt = (f"{style}. {context} Action: {spec['motion']}. {speech} Preserve cast identity and wardrobe. "
+                  f"{p.get('feedback', '')}")
         ctx.save(prompt=prompt)
     target = project.take_dir(p) / "clip.mp4"
     render(project, job, ctx, target, target.with_name("result.json"), prompt, [still], spec["seconds"])

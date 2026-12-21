@@ -532,6 +532,19 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(new_voice.payload["voice"], sample.payload["voice"])
         self.assertEqual(new_voice.depends_on, [sample.id])
 
+    def test_video_prompt_says_where_the_shot_sits_and_who_is_who(self):
+        # 21 Dec: "Vương gently separates them" reached Flow with nothing saying who "them" were or who Vương was.
+        p = self.project
+        context = generation.shot_context(p, "001", p.spec("001", "002", "v001"))
+        self.assertIn('Scene "Scene", shot 2 of 4.', context)
+        self.assertIn("Just before: Portrait; Slow pan.", context)
+        self.assertIn("The first frame is the attached image: Portrait.", context)
+        self.assertIn("People: actor is the man.", context)
+        first = generation.shot_context(p, "001", p.spec("001", "001", "v001"))
+        self.assertNotIn("Just before", first)
+        self.assertEqual(generation.character_look({"prompt": "A fictional 27-year-old clerk, blue shirt. Neutral."}),
+                         "27-year-old clerk, blue shirt")
+
     def test_still_rejection_adds_missing_reference_with_identified_prompt(self):
         p = self.project
         changed = draft()
