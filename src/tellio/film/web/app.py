@@ -1,13 +1,18 @@
 """FastAPI review API. Bind to loopback behind Tailscale Serve."""
 
+import hashlib
 import logging
 import os
 import subprocess
 import sys
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
+from threading import Lock
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from tellio.adapters.config import ROOT
@@ -15,6 +20,16 @@ from tellio.film import review
 from tellio.film.project import Project, object_hash, read, review_assets
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
+
+
+@lru_cache(maxsize=128)
+def image_preview(path, _version):
+    """Keep small review images in memory, keyed by the source file version."""
+    with Image.open(path) as image:
+        image.thumbnail((768, 768), Image.Resampling.LANCZOS)
+        buffer = BytesIO()
+        image.convert("RGB").save(buffer, format="WEBP", quality=82)
+        return buffer.getvalue()
 
 
 def request_dispatch(database):
@@ -66,6 +81,12 @@ def create_app(root=None, database=None, owner=None):
     database = Path(database or DATABASE)
     owner = owner or os.environ.get("TELLIO_FILM_OWNER")
     app = FastAPI(title="Tellio Film Review", docs_url=None, redoc_url=None, openapi_url=None)
+    artifact_lock = Lock()
+
+    @lru_cache(maxsize=16)
+    def artifact_index(story, episode, _database_version):
+        with JobStore(database) as store:
+            return review.artifact_paths(Project(story, episode, root), store)
 
     def authenticate(request: Request):
         if not owner or request.headers.get("Tailscale-User-Login") != owner:
@@ -103,13 +124,15 @@ def create_app(root=None, database=None, owner=None):
         return [{"story": path.parents[2].name, "episode": path.parent.name} for path in sorted(root.glob("*/episodes/*/episode.json"))]
 
     @app.get("/api/episodes/{story}/{episode}", dependencies=auth)
-    def overview(story: str, episode: str):
+    def overview(story: str, episode: str, request: Request):
         p = project(story, episode)
         with JobStore(database) as store, p.lock():
             state = p.state()
             plan = p.plan()
             plan["assets"] = review_assets(plan)
-            shots = {f"{scene}/{shot['id']}": p.selection(scene, shot["id"]) for scene, shot in p.shots()}
+            shots = {f"{scene['id']}/{shot['id']}": p.selection(scene["id"], shot["id"])
+                     for scene in plan["scenes"] for shot in scene["shots"]}
+            definitions = {asset["id"]: asset for asset in plan["assets"]}
             for scene in plan["scenes"]:
                 scene["shots"] = [p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"])
                                   for shot in scene["shots"]]
@@ -121,32 +144,48 @@ def create_app(root=None, database=None, owner=None):
                 item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
                         "error": job.last_error, "blocked": job.blocked_reason, "depends_on": job.depends_on,
                         "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"]}
+                manifest = read(p.path(job.checkpoint["manifest"])) if job.status == "done" and job.checkpoint.get("manifest") else None
                 item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
-                                 for m in review.job_media(p, job)]
+                                 for m in review.job_media(p, job, manifest)]
                 if job.kind == "film_keyframe":
                     item["references"] = [{**binding, "id": object_hash(binding["artifact"]["path"])}
-                                          for binding in review.reference_bindings(p, job.payload["references"])]
+                                          for binding in review.reference_bindings(p, job.payload["references"], definitions)]
                     item["generation_prompt"] = job.checkpoint.get("prompt")
-                if job.status == "done" and job.checkpoint.get("manifest"):
-                    manifest = read(p.path(job.checkpoint["manifest"]))
+                if manifest is not None:
                     item["duration"] = manifest.get("duration")
                     item["warnings"] = manifest.get("warnings", [])
                     if job.kind == "film_keyframe":
                         item["generation_prompt"] = manifest.get("generation", {}).get("prompt")
                 jobs.append(item)
-            return {"plan": plan, "state": state, "shots": shots, "jobs": jobs, "voice_options": review.voice_options()}
+            content = {"plan": plan, "state": state, "shots": shots, "jobs": jobs, "voice_options": review.voice_options()}
+        response = JSONResponse(content)
+        etag = '"' + hashlib.sha256(response.body).hexdigest() + '"'
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if request.headers.get("If-None-Match") == etag:
+            return Response(status_code=304, headers=headers)
+        response.headers.update(headers)
+        return response
 
     @app.get("/api/episodes/{story}/{episode}/artifacts/{artifact_id}", dependencies=auth)
-    def artifact(story: str, episode: str, artifact_id: str):
+    def artifact(story: str, episode: str, artifact_id: str, thumbnail: bool = False):
         p = project(story, episode)
-        with JobStore(database) as store:
-            item = review.artifact_paths(p, store).get(artifact_id)
-            if not item:
-                raise HTTPException(404, "Artifact not found")
-            path = p.path(item["path"])
-            if not path.is_file():
-                raise HTTPException(404, "Artifact was removed")
-            return FileResponse(path, headers={"Cache-Control": "private, no-store"})
+        with artifact_lock:
+            stat = database.stat()
+            item = artifact_index(story, episode, (stat.st_ino, stat.st_mtime_ns, stat.st_size)).get(artifact_id)
+        if not item:
+            raise HTTPException(404, "Artifact not found")
+        path = p.path(item["path"])
+        if not path.is_file():
+            raise HTTPException(404, "Artifact was removed")
+        headers = {"Cache-Control": "private, max-age=300"}
+        if thumbnail and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            stat = path.stat()
+            try:
+                content = image_preview(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                raise HTTPException(404, "Image preview unavailable") from None
+            return Response(content, media_type="image/webp", headers=headers)
+        return FileResponse(path, headers=headers)
 
     @app.post("/api/episodes/{story}/{episode}/plan", dependencies=auth)
     def approve_plan(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):

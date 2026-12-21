@@ -151,6 +151,28 @@
         background: #0d0f12;
         border-radius: 8px;
       }
+      .clip-preview {
+        position: relative;
+        padding: 0;
+        overflow: hidden;
+        border: 0;
+      }
+      .clip-preview img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+      .clip-play {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: #101219df;
+        color: var(--text);
+        padding: 0.65rem 1rem;
+        border-radius: 8px;
+        white-space: nowrap;
+      }
       .media-placeholder {
         display: grid;
         place-items: center;
@@ -332,12 +354,14 @@
           );
       let base = "",
         data = null,
-        previous = "",
+        etag = "",
         tab = Object.hasOwn(labels, location.hash.slice(1))
           ? location.hash.slice(1)
           : "inbox",
         busy = false,
-        editing = false;
+        editing = false,
+        refreshRequest = null,
+        activeClip = null;
       function notice(message) {
         $("#toast").textContent = message;
         $("#toast").hidden = false;
@@ -347,15 +371,19 @@
           7000,
         );
       }
-      async function get(url, opts) {
+      async function request(url, opts) {
         const r = await fetch(url, { ...opts, cache: "no-store" });
+        if (r.status === 304) return r;
         if (!r.ok) {
           const e = await r.json().catch(() => ({ detail: r.statusText }));
           throw Error(
             typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail),
           );
         }
-        return r.json();
+        return r;
+      }
+      async function get(url, opts) {
+        return (await request(url, opts)).json();
       }
       async function post(route, body = {}) {
         if (busy) return;
@@ -398,16 +426,58 @@
           const captions = j?.media?.find(
             (m) => m.available && m.name.endsWith(".vtt"),
           );
-          const track = captions
-            ? `<track kind="subtitles" srclang="vi" label="Vietnamese" src="${base}/artifacts/${captions.id}" default>`
+          const poster = j?.media?.find(
+            (m) => m.available && m.name === "poster.jpg",
+          );
+          const posterUrl = poster ? `${base}/artifacts/${poster.id}?thumbnail=1` : "";
+          const image = poster
+            ? `<img src="${posterUrl}" alt="" loading="lazy" decoding="async">`
             : "";
-          return `<video class="media" controls playsinline loop preload="metadata" src="${url}">${track}</video>`;
+          return `<button type="button" class="media clip-preview" data-action="play-clip" data-src="${url}" data-poster="${posterUrl}" data-captions="${captions ? base + "/artifacts/" + captions.id : ""}">${image}<span class="clip-play">▶ Play clip</span></button>`;
         }
         if (ext.endsWith(".wav"))
-          return `<audio controls preload="metadata" src="${url}"></audio>`;
+          return `<audio controls preload="none" src="${url}"></audio>`;
         if (ext === ".srt")
           return `<a href="${url}" download>Vietnamese subtitles</a>`;
-        return `<img class="media zoom" src="${url}" alt="Generated reference or storyboard candidate" loading="lazy">`;
+        return `<img class="media zoom" src="${url}?thumbnail=1" data-full-src="${url}" alt="Generated reference or storyboard candidate" loading="lazy" decoding="async">`;
+      }
+      function stopClip() {
+        if (!activeClip) return;
+        const { video, button } = activeClip;
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        video.replaceWith(button);
+        activeClip = null;
+      }
+      function playClip(button) {
+        stopClip();
+        const video = document.createElement("video");
+        video.className = "media";
+        video.controls = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        video.src = button.dataset.src;
+        if (button.dataset.poster) video.poster = button.dataset.poster;
+        if (button.dataset.captions) {
+          const track = document.createElement("track");
+          track.kind = "subtitles";
+          track.srclang = "vi";
+          track.label = "Vietnamese";
+          track.src = button.dataset.captions;
+          track.default = true;
+          video.append(track);
+        }
+        video.addEventListener("error", () => notice("Unable to load clip. Refresh and try again."));
+        video.addEventListener("ended", () => {
+          if (activeClip?.video === video) stopClip();
+        });
+        button.replaceWith(video);
+        activeClip = { video, button };
+        video.play().catch(() => {});
+      }
+      function playbackActive() {
+        return [...document.querySelectorAll("video,audio")].some((v) => !v.paused);
       }
       function dependencyMessage(j) {
         return j?.status === "pending" && j.waiting_on?.length
@@ -471,7 +541,7 @@
         const previews = refs
           .map(
             (r) =>
-              `<figure><img class="media zoom" src="${base}/artifacts/${r.id}" alt="${esc(r.name + " " + r.view)}" loading="lazy"><figcaption>${r.index}. ${esc(r.name)} · ${esc(r.view)}</figcaption></figure>`,
+              `<figure><img class="media zoom" src="${base}/artifacts/${r.id}?thumbnail=1" data-full-src="${base}/artifacts/${r.id}" alt="${esc(r.name + " " + r.view)}" loading="lazy" decoding="async"><figcaption>${r.index}. ${esc(r.name)} · ${esc(r.view)}</figcaption></figure>`,
           )
           .join("");
         const options = [...data.plan.assets]
@@ -548,6 +618,7 @@
       }
       function render() {
         if (!data) return;
+        stopClip();
         const { plan, state, shots, jobs } = data;
         const values = Object.values(shots),
           refs = Object.values(state.assets),
@@ -597,24 +668,24 @@
       }
       async function refresh(force = false) {
         if (!base) return;
-        if (
-          !force &&
-          (editing ||
-            [...document.querySelectorAll("video,audio")].some(
-              (v) => !v.paused,
-            ))
-        )
+        if (!force && (refreshRequest || busy || editing || playbackActive() || document.hidden || $("#zoom").open))
           return;
+        refreshRequest?.abort();
+        const controller = new AbortController();
+        refreshRequest = controller;
         try {
-          const d = await get(base);
-          const s = JSON.stringify(d);
-          if (force || s !== previous) {
-            previous = s;
-            data = d;
-            render();
-          }
+          const headers = !force && etag ? { "If-None-Match": etag } : {};
+          const response = await request(base, { headers, signal: controller.signal });
+          if (response.status === 304) return;
+          const result = await response.json();
+          if (controller.signal.aborted || (!force && (busy || editing || playbackActive() || $("#zoom").open))) return;
+          etag = response.headers.get("ETag") || "";
+          data = result;
+          render();
         } catch (e) {
-          notice(e.message);
+          if (e.name !== "AbortError") notice(e.message);
+        } finally {
+          if (refreshRequest === controller) refreshRequest = null;
         }
       }
       async function init() {
@@ -638,6 +709,7 @@
       }
       $("#episode").onchange = () => {
         base = "/api/episodes/" + $("#episode").value;
+        etag = "";
         editing = false;
         refresh(true);
       };
@@ -648,9 +720,14 @@
       $("#closeZoom").onclick = () => $("#zoom").close();
       document.addEventListener("input", () => (editing = true));
       $("#main").onclick = (e) => {
+        const clip = e.target.closest("button.clip-preview");
+        if (clip) {
+          playClip(clip);
+          return;
+        }
         const image = e.target.closest("img.zoom");
         if (image) {
-          $("#zoom img").src = image.src;
+          $("#zoom img").src = image.dataset.fullSrc || image.src;
           $("#zoom").showModal();
           return;
         }
@@ -785,8 +862,14 @@
       document.addEventListener("keydown", (e) => {
         if (e.code === "Escape") editing = false;
       });
+      document.addEventListener("play", (e) => {
+        if (!(e.target instanceof HTMLMediaElement)) return;
+        for (const media of document.querySelectorAll("video,audio")) {
+          if (media !== e.target) media.pause();
+        }
+      }, true);
       init();
-      setInterval(() => refresh(false), 5000);
+      setInterval(() => refresh(false), 15000);
     </script>
   </body>
 </html>

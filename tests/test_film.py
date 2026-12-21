@@ -178,9 +178,16 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(client.get("/api/episodes").status_code, 403)
         self.assertEqual(client.get("/api/episodes", headers=headers).json(), [{"story": "story", "episode": "0001"}])
         url = "/api/episodes/story/0001"
-        overview = client.get(url, headers=headers).json()
+        response = client.get(url, headers=headers)
+        self.assertEqual(client.get(url, headers={**headers, "If-None-Match": response.headers["etag"]}).status_code, 304)
+        overview = response.json()
         ref = next(j for j in overview["jobs"] if j["kind"] == "film_reference")
-        self.assertEqual(client.get(url + "/artifacts/" + ref["media"][0]["id"], headers=headers).content, b"media")
+        artifact = url + "/artifacts/" + ref["media"][0]["id"]
+        self.assertEqual(client.get(artifact, headers=headers).content, b"media")
+        partial = client.get(artifact, headers={**headers, "Range": "bytes=0-1"})
+        self.assertEqual((partial.status_code, partial.content), (206, b"me"))
+        self.assertIn("private", partial.headers["cache-control"])
+        self.assertEqual(client.get(artifact).status_code, 403)
         self.assertEqual(client.get(url + "/artifacts/unknown", headers=headers).status_code, 404)
         with patch("tellio.film.web.app.request_dispatch") as dispatch:
             self.assertEqual(client.post(url + "/sync", headers=headers).status_code, 403)
@@ -189,6 +196,33 @@ class FilmTests(unittest.TestCase):
             dispatch.assert_called_once_with(self.store.path)
         self.assertEqual(client.get("/", headers=headers).status_code, 200)
         self.assertRaises(ValueError, self.project.path, "../secrets/token")
+
+    def test_review_thumbnail_and_new_media_after_cache(self):
+        self.prepare()
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        url = "/api/episodes/story/0001"
+        response = client.get(url, headers=headers)
+        ref = next(j for j in response.json()["jobs"] if j["kind"] == "film_reference")
+        client.get(url + "/artifacts/" + ref["media"][0]["id"], headers=headers)
+        review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0,
+                                                                "verdict": "reject", "feedback": "New image"}])
+        keyframe = self.jobs("film_keyframe")[-1]
+        path = self.project.keyframe(keyframe.payload)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1536, 864), "blue").save(path)
+        self.complete(keyframe, path)
+        updated = client.get(url, headers={**headers, "If-None-Match": response.headers["etag"]})
+        self.assertEqual(updated.status_code, 200)
+        job = next(j for j in updated.json()["jobs"] if j["id"] == keyframe.id)
+        artifact = url + "/artifacts/" + job["media"][0]["id"]
+        preview = client.get(artifact + "?thumbnail=1", headers=headers)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.headers["content-type"], "image/webp")
+        from io import BytesIO
+        with Image.open(BytesIO(preview.content)) as image:
+            self.assertEqual(image.size, (768, 432))
+        self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
 
     def test_review_dispatch_after_dependency_jobs_are_saved(self):
         self.prepare()

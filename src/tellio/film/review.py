@@ -73,8 +73,9 @@ def reference_images(spec, assets, reference_ids=None):
     return refs
 
 
-def reference_bindings(project, references):
-    definitions = {asset["id"]: asset for asset in project.plan()["assets"]}
+def reference_bindings(project, references, definitions=None):
+    if definitions is None:
+        definitions = {asset["id"]: asset for asset in project.plan()["assets"]}
     bindings = []
     for index, item in enumerate(references, 1):
         path = Path(item["path"])
@@ -431,10 +432,11 @@ def approve_export(project, store, expected, export_version):
             record(project.folder / "episode.json", state, f"export:{export_version}", "", item["artifact"])
 
 
-def job_media(project, job):
+def job_media(project, job, manifest=None):
     """Expose completed, durable candidate phases while a reference job is still working."""
     if job.status == "done" and job.checkpoint.get("manifest"):
-        manifest = read(project.path(job.checkpoint["manifest"]))
+        if manifest is None:
+            manifest = read(project.path(job.checkpoint["manifest"]))
         return [manifest["artifact"], *manifest.get("extras", [])]
     if job.kind == "film_reference":
         items = []
