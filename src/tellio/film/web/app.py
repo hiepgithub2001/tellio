@@ -98,6 +98,13 @@ def request_dispatch(database):
         logging.getLogger(__name__).exception("Film review dispatch failed; the scheduled tick will retry")
 
 
+class Upload(BaseModel):
+    expected_revision: int = Field(ge=0)
+    version: str
+    playlist_id: str = Field(default="", max_length=64)
+    playlist_name: str = Field(default="", max_length=150)
+
+
 class Decision(BaseModel):
     expected_revision: int = Field(ge=0)
     verdict: str = "approve"
@@ -208,7 +215,8 @@ def create_app(root=None, database=None, owner=None):
             all_jobs = store.all()
             config = load_config("film.json")
             for job in all_jobs.values():
-                if not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
+                if not (job.kind.startswith("film_") or job.payload.get("film")) or any(
+                        job.payload.get(k) != v for k, v in review.base(p).items()):
                     continue
                 item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
                         "superseded": job.status in ("pending", "failed") and review.job_is_superseded(job, state, shots),
@@ -316,6 +324,20 @@ def create_app(root=None, database=None, owner=None):
     @app.post("/api/episodes/{story}/{episode}/export", dependencies=auth)
     def export(story: str, episode: str, action: Decision):
         return execute(review.approve_export, project(story, episode), action.expected_revision, action.version)
+
+    @app.post("/api/episodes/{story}/{episode}/upload", dependencies=auth)
+    def upload(story: str, episode: str, action: Upload, background_tasks: BackgroundTasks):
+        return execute(review.upload_export, project(story, episode), action.expected_revision, action.version,
+                       action.playlist_id, action.playlist_name, background_tasks=background_tasks)
+
+    @app.get("/api/youtube/playlists", dependencies=auth)
+    def playlists():
+        from tellio.adapters import youtube
+        from tellio.kinds.youtube_upload import film
+        try:
+            return {"playlists": film.playlists(youtube.login(interactive=False))}
+        except Exception as error:   # quota or sign-in: the page still offers a new playlist by name
+            return {"playlists": [], "error": str(error)[:300]}
 
     @app.post("/api/episodes/{story}/{episode}/jobs/{job_id}/retry", dependencies=auth)
     def retry(story: str, episode: str, job_id: int, background_tasks: BackgroundTasks):

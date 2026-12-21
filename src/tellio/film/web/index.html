@@ -625,6 +625,28 @@
         if (!u) return btn("Upscale on local GPU", "take-upscale", ids);
         return `<div><small>GPU upscale #${u.id} · ${esc(u.status)}${u.status === "pending" ? " (waits for ComfyUI on the GPU PC)" : ""}</small>${jobMeta(u)}${u.blocked ? `<small>${esc(u.blocked)}</small>` : ""}${u.error ? `<small class="error">${esc(u.error)}</small>` : ""}${u.status === "failed" ? btn("Retry", "retry", `data-job="${u.id}"`) : ""}</div>`;
       }
+      let playlists = null;
+      function loadPlaylists() {
+        if (playlists) return;
+        playlists = { loading: true, items: [] };
+        get("/api/youtube/playlists").then((r) => {
+          playlists = { items: r.playlists || [], error: r.error };
+          render();
+        }).catch(() => { playlists = { items: [], error: "Could not list playlists" }; render(); });
+      }
+      function uploadPanel(exp) {
+        // "Upload to YouTube" approves the final episode and queues its upload ahead of other uploads.
+        const u = exp.upload_job && data.jobs.find((j) => j.id === exp.upload_job);
+        if (exp.youtube_id) return `<p class="good">On YouTube: <a href="https://youtu.be/${esc(exp.youtube_id)}" target="_blank" rel="noopener">youtu.be/${esc(exp.youtube_id)}</a></p>`;
+        if (u) return `<div><small>YouTube upload #${u.id} · ${esc(u.status)}${u.status === "pending" && u.run_after * 1000 > Date.now() ? " · next try " + new Date(u.run_after * 1000).toLocaleTimeString() : ""}</small>${u.error ? `<small class="error">${esc(u.error)}</small>` : ""}<small class="muted">A failed try is retried by the upload schedule every 10 minutes.</small></div>`;
+        loadPlaylists();
+        const options = playlists.loading ? '<option value="">Loading playlists…</option>'
+          : playlists.items.map((p) => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("");
+        return `<label>Playlist<select id="upload-playlist" onchange="document.getElementById('upload-new').hidden = this.value !== 'new'">${options}<option value="new">New playlist…</option></select></label>
+          <label id="upload-new" ${playlists.loading || playlists.items.length ? "hidden" : ""}>New playlist name<input id="upload-name" maxlength="150"></label>
+          ${playlists.error ? `<small class="error">${esc(playlists.error)}</small>` : ""}
+          ${btn("Upload to YouTube", "upload", "", true)}<small class="muted">Public, with Vietnamese subtitles. Uploading also approves the final episode.</small>`;
+      }
       function elapsed(seconds) {
         const n = Math.max(0, Math.floor(seconds));
         return n >= 60 ? `${Math.floor(n / 60)}m ${n % 60}s` : `${n}s`;
@@ -1017,7 +1039,7 @@
           body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile and dispatch", "sync")}${jobGroups(jobs)}</section>`;
         }
         if (tab === "final") {
-          body += `<section class="panel"><h2>Final episode</h2>${exportVideo || waiting(exportJob)}${media(exportJob, ".srt")} ${exportVideo ? (state.export.approved ? '<p class="good">Final episode approved</p>' : btn("Approve full episode", "final", "", true)) : ""}<p class="muted">The export contains only individually approved video takes. Return to the scene to revise a shot.</p></section>`;
+          body += `<section class="panel"><h2>Final episode</h2>${exportVideo || waiting(exportJob)}${media(exportJob, ".srt")} ${exportVideo ? uploadPanel(state.export) : ""}<p class="muted">The export contains only individually approved video takes. Return to the scene to revise a shot.</p></section>`;
         }
         $("#main").innerHTML = body;
       }
@@ -1298,6 +1320,16 @@
               dialogue_zh: $("#thought-zh-" + id).value,
             }, { clear: ["thought-" + id, "thought-zh-" + id] });
             break;
+          case "upload": {
+            const choice = $("#upload-playlist").value;
+            post("/upload", {
+              expected_revision: data.state.revision,
+              version: data.state.export.version,
+              playlist_id: choice === "new" ? "" : choice,
+              playlist_name: choice === "new" ? $("#upload-name").value : "",
+            });
+            break;
+          }
           case "final":
             post("/export", {
               expected_revision: data.state.revision,

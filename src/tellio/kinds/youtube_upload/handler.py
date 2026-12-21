@@ -3,6 +3,8 @@ Payload: {story, chapters: [n, ...]}. Checkpoint: upload_uri, upload_size, uploa
 (a resumable session), youtube_id (the video exists), duration. A rerun never starts a second
 video: it resumes the session, or adds only what the existing video still lacks."""
 
+from functools import partial
+
 from tellio.adapters import youtube
 from tellio.adapters.storage import load_json, save_chapters, story_dir
 from tellio.adapters.youtube import QuotaExceeded, UploadSession, UploadUncertain
@@ -62,13 +64,18 @@ class YoutubeUpload(Handler):
 
     def run(self, job, ctx, client=youtube.login):
         story, numbers = job.payload.get("story"), job.payload.get("chapters")
-        if not story or not numbers:
+        if job.payload.get("film"):   # an AI film episode, from the review page's "Upload to YouTube"
+            from tellio.kinds.youtube_upload import film
+            upload = partial(film.upload, job, ctx, client)
+        elif not story or not numbers:
             return Fatal("payload needs story and chapters")
+        else:
+            upload = partial(self._upload, job, ctx, story, numbers, client)
         with youtube.upload_lock() as locked:
             if not locked:
                 return Retry(now() + 10 * 60, "another upload is running")
             try:
-                return self._upload(job, ctx, story, numbers, client)
+                return upload()
             except QuotaExceeded as e:
                 hours = self.config.get("cooldown_after_quota_h", 2)
                 return Cooldown(now() + hours * 3600, self._message(job, e.__cause__ or e))

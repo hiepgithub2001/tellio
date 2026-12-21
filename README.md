@@ -771,6 +771,13 @@ on the take's 720p original (kept as `clip-720p.mp4`), in place of `clip.mp4`; t
 the video needs approving again. Older takes stored Flow's signed `/asb/` link, which Flow re-signs on each page
 load; their download then uses the project's one generated video (each take has its own Flow project).
 
+The final episode has no separate approve button. **Upload to YouTube** on the final panel approves the export
+and queues a `youtube_upload` job for it (payload `film: true`), ahead of the audiobook uploads, and starts
+the dispatcher at once. Pick one of the channel's playlists, or "New playlist…" with a name (found by name or
+created). The video is public, titled from the book and the screenplay ("Quan Khí – Tập 1: …"), with the
+Vietnamese subtitles. A failed or quota-limited try stays queued, and the 10-minute upload cron retries it;
+the panel shows the job and then the YouTube link.
+
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
 in each scene. Three approved representative video takes unlock the remaining videos. Review
 individual generated takes before the merge. An approved final export is recorded separately.

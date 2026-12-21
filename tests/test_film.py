@@ -161,6 +161,27 @@ class FilmTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already upscaled"):
             review.review_take(p, self.store, "001", "001", len(sel["reviews"]), "upscale")
 
+    def check_film_upload(self, job):
+        from tellio.kinds.youtube_upload import film
+        p = self.project
+        (p.export_dir("v001") / "episode.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nXin chào\n")
+        yt = MagicMock()
+        yt.playlists().list().execute.return_value = {"items": [{"id": "PL1", "snippet": {"title": "Quan Khí (Phim)"}}]}
+        yt.playlistItems().list().execute.return_value = {"items": []}
+        with patch.object(film.Project, "from_payload", lambda payload: p), \
+                patch.object(film, "metadata", lambda project: {"snippet": {}}), \
+                patch.object(film, "prepare_resumable", lambda request, video, session: {"id": "vid1"}), \
+                patch.object(film, "upload_subtitles") as captions:
+            film.upload(job, Context(self.store, job), lambda interactive: yt)
+        captions.assert_called_once()
+        self.assertEqual({k: job.checkpoint[k] for k in ("playlist_id", "youtube_id", "youtube_captions", "youtube_playlist")},
+                         {"playlist_id": "PL1", "youtube_id": "vid1", "youtube_captions": True, "youtube_playlist": True})
+        self.assertEqual(p.state()["export"]["youtube_id"], "vid1")
+        with patch.object(film.Project, "from_payload", lambda payload: p), \
+                patch.object(film, "prepare_resumable") as again:   # a rerun never uploads a second video
+            film.upload(job, Context(self.store, job), lambda interactive: yt)
+        again.assert_not_called()
+
     def test_approval_retake_and_final_export(self):
         p = self.project
         self.assertFalse(self.jobs("film_clip"))
@@ -187,8 +208,14 @@ class FilmTests(unittest.TestCase):
         frozen = read(p.export_dir("v001") / "selection.json")
         self.assertIn("t002", frozen["shots"][0]["take"]["path"])
         self.complete(merge, p.export_dir("v001") / "episode.mp4")
-        review.approve_export(p, self.store, p.state()["revision"], "v001")
+        with self.assertRaisesRegex(ValueError, "Pick a playlist"):
+            review.upload_export(p, self.store, p.state()["revision"], "v001")
+        review.upload_export(p, self.store, p.state()["revision"], "v001", playlist_name="Quan Khí (Phim)")
         self.assertTrue(p.state()["export"]["approved"])
+        upload = self.store.get(p.state()["export"]["upload_job"])
+        self.assertEqual((upload.kind, upload.priority, upload.payload["playlist_name"], upload.payload["version"]),
+                         ("youtube_upload", 100, "Quan Khí (Phim)", "v001"))
+        self.check_film_upload(upload)
         path = p.export_dir("v001") / "manifest.json"
         manifest = read(p.export_dir("v001") / "episode.json")
         save(path, {**manifest, "shots": frozen["shots"]})

@@ -583,6 +583,29 @@ def approve_export(project, store, expected, export_version):
             record(project.folder / "episode.json", state, f"export:{export_version}", "", item["artifact"])
 
 
+def upload_export(project, store, expected, export_version, playlist_id="", playlist_name=""):
+    """The final panel's "Upload to YouTube": approve the export and queue its upload ahead of other uploads.
+    A failed upload stays queued; the youtube_upload cron retries it."""
+    playlist_id, playlist_name = playlist_id.strip(), playlist_name.strip()
+    if bool(playlist_id) == bool(playlist_name):
+        raise ValueError("Pick a playlist or name a new one")
+    state = project.state()
+    export = state.get("export") or {}
+    if not export.get("approved"):
+        approve_export(project, store, expected, export_version)
+    elif export["version"] != export_version:
+        raise ValueError("Export is out of date")
+    payload = {"film": True, **base(project), "version": export_version,
+               **({"playlist_id": playlist_id} if playlist_id else {"playlist_name": playlist_name})}
+    job_id, _ = store.add("youtube_upload", payload, key=key("youtube_upload", payload), priority=100)
+    if store.get(job_id).payload != payload:
+        raise ValueError("This export is already queued for upload")
+    with project.lock():
+        state = project.state()
+        state["export"]["upload_job"] = job_id
+        save(project.folder / "episode.json", state)
+
+
 def job_media(project, job, manifest=None):
     """Expose completed, durable candidate phases while a reference job is still working."""
     if job.status == "done" and job.checkpoint.get("manifest"):
