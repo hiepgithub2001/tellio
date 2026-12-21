@@ -14,6 +14,6 @@
   "film_voice": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 4, "gpu_ram_gb": 3}},
   "film_keyframe": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 12, "gpu_ram_gb": 11.5}},
   "film_clip": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 14.5, "gpu_ram_gb": 12}},
-  "film_check": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 1, "cpu": 0.2}},
+  "film_check": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 1, "cpu": 0.2}},
   "film_merge": {"enabled": false, "max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 5, "cpu": 0.2}}
 }
