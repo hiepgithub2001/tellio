@@ -618,6 +618,13 @@
         const dependencies = dependencyMessage(j);
         return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.superseded ? "superseded" : j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
       }
+      function upscaleStatus(sel, scene, shot, ids) {
+        // The take's GPU upscale: the button, its job while it runs, or the result.
+        const u = job("film_upscale", { scene: scene.id, shot: shot.id, version: sel.version, keyframe: sel.keyframe, take: sel.take });
+        if (sel.upscale === "gpu") return '<p class="good">Upscaled to 1080p on the local GPU · the video above is the upscaled one</p>';
+        if (!u) return btn("Upscale on local GPU", "take-upscale", ids);
+        return `<div><small>GPU upscale #${u.id} · ${esc(u.status)}${u.status === "pending" ? " (waits for ComfyUI on the GPU PC)" : ""}</small>${jobMeta(u)}${u.blocked ? `<small>${esc(u.blocked)}</small>` : ""}${u.error ? `<small class="error">${esc(u.error)}</small>` : ""}${u.status === "failed" ? btn("Retry", "retry", `data-job="${u.id}"`) : ""}</div>`;
+      }
       function elapsed(seconds) {
         const n = Math.max(0, Math.floor(seconds));
         return n >= 60 ? `${Math.floor(n / 60)}m ${n % 60}s` : `${n}s`;
@@ -907,7 +914,7 @@
         if (video) {
           body += `${textInput("take-" + id, "Reason or improved motion for retake", sel.revision)}
             ${shot.speaker && shot.dialogue ? `<label>Line on the retake<select id="delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>` : ""}
-            ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}${sel.upscale === "gpu" ? "<small>Upscaled to 1080p on the GPU</small>" : btn("Upscale on local GPU", "take-upscale", ids)}`;
+            ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}${upscaleStatus(sel, scene, shot, ids)}`;
         }
         body += `<details><summary>Revise storyboard, duration or dialogue</summary>
           ${textInput("revise-" + id, "Reason for revision", sel.revision)}

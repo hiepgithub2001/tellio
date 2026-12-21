@@ -70,6 +70,8 @@ def job_provider(job, manifest, config):
         return "VieNeu-TTS"
     if job.kind in ("film_check", "film_merge"):
         return "NAS FFmpeg"
+    if job.kind == "film_upscale":
+        return "local"
     if job.kind not in ("film_reference", "film_keyframe", "film_clip"):
         return None
     if manifest and manifest.get("provider"):
