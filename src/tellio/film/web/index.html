@@ -661,13 +661,14 @@
           content += `<h3>Location reference</h3>${front || waiting(current)}`;
         }
         content += `${jobMeta(current)}<details><summary>Reference prompt</summary><p class="muted">${esc(asset.prompt)}</p></details>`;
-        if (ready && !selected.approved) {
-          content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
+        if (ready) {
+          if (!selected.approved)
+            content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
           if (character || narrator)
             content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
           if (narrator)
             content += `<p class="muted">Changing the narration voice after production starts will regenerate affected narration shots.</p>`;
-          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)", selected.version)}${btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
+          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)", selected.version)}${selected.approved ? "" : btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
         }
         return content + "</article>";
       }

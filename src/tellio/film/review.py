@@ -255,7 +255,7 @@ def review_asset(project, store, asset_id, expected, verdict, feedback="", voice
         action = f"asset:{asset_id}:{verdict}" + (f":{voice}" if voice else "")
         if not replay(state, expected, action, feedback):
             selected = state["assets"][asset_id]
-            if selected["approved"]:
+            if selected["approved"] and verdict == "approve":
                 raise ValueError("Asset already approved for this episode")
             item, _ = result(store, asset_kind(asset), asset_payload(project, asset, selected), project)
             if verdict == "approve":
@@ -269,6 +269,13 @@ def review_asset(project, store, asset_id, expected, verdict, feedback="", voice
                     save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
                          {"asset_hash": object_hash(asset), "selection": selected})
             elif verdict == "reject" and (feedback.strip() or (voice and voice != item.get("voice"))):
+                if selected["approved"]:
+                    # A new candidate for an approved reference: it needs approving again, and shot work that
+                    # waits for every reference waits again. Forget the saved approval so a plan rebuild does too.
+                    selected.update(approved=False)
+                    selected.pop("approved_media", None)
+                    with project.series_lock():
+                        (project.asset_dir(asset, selected["version"]).parent / "approved.json").unlink(missing_ok=True)
                 if voice:
                     if asset["category"] not in ("characters", "narration") or voice not in voice_options():
                         raise ValueError("Invalid character voice")

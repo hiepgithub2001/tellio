@@ -661,6 +661,19 @@ class FilmTests(unittest.TestCase):
         self.assertFalse(self.jobs("film_voice"))
         review.approve_plan(p, self.store, 1)
         self.assertEqual(len(self.jobs("film_keyframe")), 4)
+        # An approved reference can still be regenerated: it needs approving again, and its saved approval goes.
+        old = p.state()["assets"]["actor"]["version"]
+        pointer = p.asset_dir(asset, old).parent / "approved.json"
+        self.assertTrue(pointer.exists())
+        with self.assertRaisesRegex(ValueError, "already approved"):
+            review.review_asset(p, self.store, "actor", p.state()["revision"], "approve")
+        review.review_asset(p, self.store, "actor", p.state()["revision"], "reject", "Rounder face")
+        selected = p.state()["assets"]["actor"]
+        self.assertFalse(selected["approved"])
+        self.assertNotIn("approved_media", selected)
+        self.assertNotEqual(selected["version"], old)
+        self.assertFalse(pointer.exists())
+        self.assertEqual(len(self.jobs("film_reference")), 2)   # the new candidate is queued
 
     def test_manual_alternative_keeps_review_gate(self):
         self.prepare()
