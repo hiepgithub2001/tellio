@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
 from tellio.film import archive, assembly, generation, import_take, planning, review  # noqa: E402
+from tellio.film import project as film_project  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
@@ -532,16 +533,69 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(new_voice.payload["voice"], sample.payload["voice"])
         self.assertEqual(new_voice.depends_on, [sample.id])
 
+    def test_a_continuing_shot_waits_for_and_attaches_the_previous_picture(self):
+        # 21 Dec: Vương's bandage vanished between shots: each picture was drawn knowing nothing of the one before.
+        p = self.project
+        review.approve_plan(p, self.store, 0)
+        self.complete_reference(self.jobs("film_reference")[0], p.plan()["assets"][0])
+        review.review_asset(p, self.store, "actor", 1, "approve")
+        load_kinds(["film_keyframe"])
+        handler = HANDLERS["film_keyframe"]({"peak": {}})
+        self.enterContext(patch.object(film_project, "ROOT", self.root))   # the handler opens the job's project
+        frames = {j.payload["shot"]: j for j in self.jobs("film_keyframe")}
+        self.assertIsNone(handler.can_start(frames["001"]))                       # the first shot of a scene
+        self.assertIn("picture of 001/001 to be approved", handler.can_start(frames["002"]))
+        for job in self.jobs("film_voice"):
+            self.complete(job, p.audio(job.payload), duration=1)
+        self.complete(frames["001"], p.keyframe(frames["001"].payload))
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+        self.assertIsNone(handler.can_start(frames["002"]))
+        seen = {}
+
+        def render(project, job, ctx, target, manifest, prompt, refs, *args, **kwargs):
+            seen.update(prompt=prompt, refs=refs)
+
+        with patch.object(generation, "render", side_effect=render):
+            generation.keyframe(p, frames["002"], Context(self.store, frames["002"]))
+        self.assertIn("Image 2 — the previous shot (001/001): this shot continues it", seen["prompt"])
+        self.assertEqual(seen["refs"][-1], p.keyframe(frames["001"].payload))
+        # The video prompt says it carries on; a shot set to a new moment says so instead.
+        self.assertIn("continues straight on from the previous shot: Portrait",
+                      generation.shot_context(p, "001", p.spec("001", "002", "v001")))
+        self.assertIsNone(generation.continued_shot(p, "001", {"id": "003", "continues_from": None}))
+        self.assertEqual(generation.continued_shot(p, "001", {"id": "004", "continues_from": "001/001"}), ("001", "001"))
+        rev = p.selection("001", "003")["revision"]
+        review.revise_still(p, self.store, "001", "003", rev, "A flashback", {"continues_from": ""})
+        spec = p.spec("001", "003", p.selection("001", "003")["version"])
+        self.assertIsNone(spec["continues_from"])
+        self.assertIn("starts a new moment", generation.shot_context(p, "001", spec))
+        with self.assertRaisesRegex(ValueError, "earlier shot"):
+            review.revise_still(p, self.store, "001", "002", p.selection("001", "002")["revision"], "x",
+                                {"continues_from": "001/004"})
+        # Full-body pictures give way so Flow still gets at most four images.
+        body = {"path": "a/body.png"}
+        self.assertEqual(generation.with_room([{"path": "f.png"}] * 3 + [body], {"path": "k.png"}), [{"path": "f.png"}] * 3)
+        self.assertEqual(generation.with_room([{"path": "f.png"}, body], {"path": "k.png"}), [{"path": "f.png"}, body])
+
+    def test_plan_continuity_must_name_an_earlier_shot(self):
+        plan = draft()
+        plan["scenes"][0]["shots"][1]["continues_from"] = "001/004"
+        with self.assertRaisesRegex(ValueError, "continues_from"):
+            planning.validate(plan)
+        plan["scenes"][0]["shots"][1]["continues_from"] = "001/001"
+        plan["scenes"][0]["shots"][2]["continues_from"] = None
+        planning.validate(plan)
+
     def test_video_prompt_says_where_the_shot_sits_and_who_is_who(self):
         # 21 Dec: "Vương gently separates them" reached Flow with nothing saying who "them" were or who Vương was.
         p = self.project
         context = generation.shot_context(p, "001", p.spec("001", "002", "v001"))
         self.assertIn('Scene "Scene", shot 2 of 4.', context)
-        self.assertIn("Just before: Portrait; Slow pan.", context)
+        self.assertIn("continues straight on from the previous shot: Portrait; Slow pan.", context)
         self.assertIn("The first frame is the attached image: Portrait.", context)
         self.assertIn("People: actor is the man.", context)
         first = generation.shot_context(p, "001", p.spec("001", "001", "v001"))
-        self.assertNotIn("Just before", first)
+        self.assertIn("starts a new moment", first)
         self.assertEqual(generation.character_look({"prompt": "A fictional 27-year-old clerk, blue shirt. Neutral."}),
                          "27-year-old clerk, blue shirt")
 

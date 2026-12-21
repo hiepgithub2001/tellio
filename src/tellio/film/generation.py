@@ -3,6 +3,7 @@
 import hashlib
 import math
 import re
+from pathlib import Path
 
 from PIL import Image
 
@@ -292,12 +293,16 @@ def shot_description(spec):
     return re.sub(r"\b(?:no|without) (?:visible )?aura\b", "clear air and ordinary natural lighting", spec["still"], flags=re.I)
 
 
-def storyboard_prompt(project, spec, references, feedback=""):
+def storyboard_prompt(project, spec, references, feedback="", continuity=None):
     lines = [film_style(project), f"Shot: {shot_description(spec)}.", "Use the attached reference images as follows:"]
     for binding in reference_bindings(project, references):
         role = ("Preserve this character's facial identity, hair, age and clothing."
                 if binding["category"] == "characters" else "Preserve this location's period, layout and furnishings.")
         lines.append(f"Image {binding['index']} — {binding['name']} ({binding['view']}): {binding['description']} {role}")
+    if continuity:
+        lines.append(f"Image {len(references) + 1} — the previous shot ({continuity}): this shot continues it. Keep the same "
+                     "place, time of day, lighting, clothing, injuries, bandages and props; change only the framing "
+                     "and action this shot describes. Do not copy its composition.")
     lines.extend(["Compose one coherent cinematic frame. Each visible named character appears once with their own identity, "
                   "gender, age and wardrobe. Any background extras have distinct faces.",
                   "Follow the shot's framing, positions, pose, action, injuries and expression. "
@@ -316,7 +321,7 @@ def keyframe(project, job, ctx):
     if (not all(approved) or approved != p["references"] or selected["version"] != p["version"] or
             selected["keyframe"] != p["keyframe"]):
         raise ValueError("Reference approval or storyboard candidate is missing or superseded")
-    refs = [project.verify(item) for item in p["references"]]
+    references = list(p["references"])
     prompt = job.checkpoint.get("prompt")
     if prompt is None:
         # A render started before the new wrapper must resume with its original input hash.
@@ -324,8 +329,16 @@ def keyframe(project, job, ctx):
             prompt = (f"{project.plan()['style']}. Match the people and location in the reference images. "
                       f"{spec['still']}. {p.get('feedback', '')}")
         else:
-            prompt = storyboard_prompt(project, spec, p["references"], p.get("feedback", ""))
+            # The picture of the shot this one continues goes in last, so the scene stays the same across the cut.
+            previous = continuity_still(project, p["scene"], {"id": p["shot"], **spec})
+            if previous:
+                ctx.save(continuity=previous)
+            shot = continued_shot(project, p["scene"], {"id": p["shot"], **spec})
+            prompt = storyboard_prompt(project, spec, with_room(references, previous), p.get("feedback", ""),
+                                       "/".join(shot) if previous else None)
         ctx.save(prompt=prompt)
+    previous = job.checkpoint.get("continuity")
+    refs = [project.verify(item) for item in [*with_room(references, previous), *([previous] if previous else [])]]
     target = project.keyframe(p)
     render(project, job, ctx, target, target.with_suffix(".json"), prompt, refs)
 
@@ -370,6 +383,39 @@ def character_look(asset):
     return text.split(". ")[0].rstrip(".")
 
 
+def continued_shot(project, scene_id, spec):
+    """The shot this one carries on from, as (scene, shot), or None when it starts a new moment.
+    The plan's continues_from says so ("scene/shot", or null); without it, the previous shot in the same scene."""
+    if "continues_from" in spec:
+        return tuple(spec["continues_from"].split("/")) if spec["continues_from"] else None
+    scene = next(s for s in project.plan()["scenes"] if s["id"] == scene_id)
+    ids = [shot["id"] for shot in scene["shots"]]
+    index = ids.index(spec["id"]) if spec.get("id") in ids else 0
+    return (scene_id, ids[index - 1]) if index else None
+
+
+def continuity_still(project, scene_id, spec):
+    """The approved picture of the shot this one continues, or None. Raises when that picture is not approved yet."""
+    previous = continued_shot(project, scene_id, spec)
+    if not previous:
+        return None
+    approved = project.selection(*previous)["still_approved"]
+    if not approved:
+        raise Waiting(f"waits for the picture of {previous[0]}/{previous[1]} to be approved: this shot continues it")
+    return approved["artifact"]
+
+
+def with_room(references, continuity):
+    """Flow takes four reference images: the continuity picture replaces a trailing full-body picture."""
+    if continuity and len(references) >= 4 and Path(references[-1]["path"]).name == "body.png":
+        return references[:-1]
+    return references
+
+
+class Waiting(Exception):
+    """A job that cannot start yet; the dispatcher says why and leaves it pending."""
+
+
 def shot_context(project, scene_id, spec):
     """What Flow needs beside the picture: where the shot sits, what just happened, and who is who."""
     plan = project.plan()
@@ -377,10 +423,13 @@ def shot_context(project, scene_id, spec):
     ids = [shot["id"] for shot in scene["shots"]]
     index = ids.index(spec["id"]) if spec.get("id") in ids else None
     lines = [f'Scene "{scene.get("title", scene_id)}"' + (f", shot {index + 1} of {len(ids)}." if index is not None else ".")]
-    if index:
-        before_id = ids[index - 1]
-        before = project.spec(scene_id, before_id, project.selection(scene_id, before_id)["version"])
-        lines.append(f"Just before: {shot_description(before)}; {before['motion']}.")
+    previous = continued_shot(project, scene_id, spec)
+    if previous:
+        before = project.spec(*previous, project.selection(*previous)["version"])
+        lines.append(f"It continues straight on from the previous shot: {shot_description(before)}; {before['motion']}. "
+                     "Same place, time, lighting, clothing, injuries and props.")
+    else:
+        lines.append("It starts a new moment: it does not continue the previous shot.")
     lines.append(f"The first frame is the attached image: {shot_description(spec)}.")
     people = [a for a in plan["assets"] if a["id"] in spec.get("assets", []) and a["category"] == "characters"]
     if people:

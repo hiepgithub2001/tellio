@@ -746,6 +746,31 @@
         return [["speech", "Spoken on camera (lips move)"], ["thought", "Thought: inner voice, mouth closed"]]
           .map(([v, t]) => `<option value="${v}" ${v === current ? "selected" : ""}>${t}</option>`).join("");
       }
+      function continuesFrom(sceneId, shot) {
+        // The shot this one carries on from ("scene/shot"), or "" for a new moment. Without the plan's
+        // continues_from it is the previous shot in the same scene.
+        if ("continues_from" in shot) return shot.continues_from || "";
+        const shots = sceneList().find((s) => s.id === sceneId)?.shots || [];
+        const index = shots.findIndex((s) => s.id === shot.id);
+        return index > 0 ? `${sceneId}/${shots[index - 1].id}` : "";
+      }
+      function continuityLabel(sceneId, shot) {
+        const from = continuesFrom(sceneId, shot);
+        return from ? `Continues from ${from}: same place, time, clothing and injuries; its approved picture is attached`
+          : "New moment: does not continue the previous shot";
+      }
+      function continuityOptions(sceneId, shot) {
+        const current = continuesFrom(sceneId, shot);
+        const earlier = [];
+        for (const s of sceneList()) {
+          for (const x of s.shots) {
+            if (s.id === sceneId && x.id === shot.id) return [`<option value="" ${current ? "" : "selected"}>New moment</option>`, ...earlier].join("");
+            const id = `${s.id}/${x.id}`;
+            earlier.push(`<option value="${id}" ${id === current ? "selected" : ""}>${id} · ${esc(x.still.slice(0, 50))}</option>`);
+          }
+        }
+        return "";
+      }
       function speakerOptions(current) {
         // Narration: the line is a voice-over and the prompt says no one speaks on camera.
         const people = (data.plan.assets || []).filter((x) => x.category === "characters");
@@ -852,6 +877,7 @@
           if (img) body += jobMeta(k);
         }
         body += `${shotReferences(k, shot, sel, id)}<p>${esc(shot.still)}</p><p class="muted">${esc(shot.motion)}</p>
+          <p class="muted"><small>${esc(continuityLabel(scene.id, shot))}</small></p>
           ${shot.dialogue ? `<p>${lineKind(shot, sel)} · ${esc(speakerLabel(shot, a))}: ${esc(shot.dialogue)}${shot.dialogue_zh ? `<br><span class="muted">Flow says (Mandarin): ${esc(shot.dialogue_zh)}</span>` : ""}</p>` : ""}
           ${media(a, ".wav") || waiting(a)}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}`;
         if (stage === "still") {
@@ -870,6 +896,7 @@
           <label>Dialogue<textarea ${draftAttrs("dialogue-" + id, sel.revision)}>${esc(draftValue("dialogue-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
           <label>Spoken by<select id="speaker-${id}">${speakerOptions(shot.speaker)}</select></label>
           <label>Line is<select id="revise-delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>
+          <label>Continues from<select id="revise-continues-${id}">${continuityOptions(scene.id, shot)}</select></label>
           ${btn("Save revision", "revise", ids)}</details>`;
         body += versionComparison(scene, shot, k, v);
         if (sel.reviews.length) {
@@ -1228,6 +1255,7 @@
               dialogue: $("#dialogue-" + id)?.value ?? null,
               speaker: $("#speaker-" + id)?.value ?? null,
               delivery: $("#revise-delivery-" + id)?.value ?? null,
+              continues_from: $("#revise-continues-" + id)?.value ?? null,
             }, { clear: ["revise-" + id, "seconds-" + id, "dialogue-" + id] });
             break;
           case "final":

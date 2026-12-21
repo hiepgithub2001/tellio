@@ -21,6 +21,7 @@ def validate(plan):
         ids.add(asset["id"])
     characters = {asset["id"] for asset in assets if asset["category"] == "characters"}
     scenes = set()
+    earlier = set()
     for scene in plan["scenes"]:
         sid = number(scene["id"])
         if sid in scenes or not scene["shots"]:
@@ -32,11 +33,15 @@ def validate(plan):
             if shot_id in shots or not 1 <= shot["seconds"] <= 10:
                 raise ValueError("Duplicate shot or unsupported duration")
             shots.add(shot_id)
+            where = f"Shot {scene['id']}/{shot['id']}"
+            if shot.get("continues_from") and shot["continues_from"] not in earlier:
+                raise ValueError(f"{where}: continues_from must name an earlier shot as \"scene/shot\", "
+                                 "or be null when the shot starts a new moment")
+            earlier.add(f"{scene['id']}/{shot['id']}")
             if not shot["still"].strip() or not shot["motion"].strip() or not shot["assets"] or set(shot["assets"]) - ids:
                 raise ValueError("Shot needs still, motion and valid asset references")
             if shot.get("speaker") and shot["speaker"] not in characters:
                 raise ValueError("Shot speaker must be a series character")
-            where = f"Shot {scene['id']}/{shot['id']}"
             if shot.get("speaker") and shot.get("dialogue", "").strip():
                 if shot.get("delivery") not in DELIVERY:
                     raise ValueError(f"{where}: set delivery to \"speech\" (said aloud on camera) "

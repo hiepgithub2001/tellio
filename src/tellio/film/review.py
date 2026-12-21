@@ -429,10 +429,17 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
             spec["version"] = rev
             spec["still"] += "\nRevision: " + feedback
             for field, value in (changes or {}).items():
-                if field not in ("seconds", "dialogue", "motion", "speaker", "delivery"):
+                if field not in ("seconds", "dialogue", "motion", "speaker", "delivery", "continues_from"):
                     raise ValueError("Unsupported shot revision")
                 if field == "seconds" and not 1 <= value <= 10:
                     raise ValueError("Shot must be 1–10 seconds")
+                if field == "continues_from":
+                    # "scene/shot" of an earlier shot, or "" when this shot starts a new moment.
+                    earlier = [f"{sc}/{sh['id']}" for sc, sh in project.shots()]
+                    if value and (value not in earlier or earlier.index(value) >= earlier.index(f"{scene}/{shot}")):
+                        raise ValueError("continues_from must name an earlier shot")
+                    spec["continues_from"] = value or None
+                    continue
                 if field == "delivery" and value not in DELIVERY:
                     raise ValueError("Delivery must be speech or thought")
                 if field == "speaker":

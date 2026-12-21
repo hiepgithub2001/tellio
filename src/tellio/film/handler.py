@@ -19,6 +19,16 @@ class FilmHandler(Handler):
         return {"flow_browser": 1}
 
     def can_start(self, job):
+        if self.kind == "film_keyframe" and "prompt" not in job.checkpoint:
+            # A shot that continues another is drawn from that shot's approved picture: wait for it.
+            try:
+                project = Project.from_payload(job.payload)
+                spec = project.spec(job.payload["scene"], job.payload["shot"], job.payload["version"])
+                generation.continuity_still(project, job.payload["scene"], {"id": job.payload["shot"], **spec})
+            except generation.Waiting as waiting:
+                return str(waiting)
+            except (ValueError, KeyError, FileNotFoundError, StopIteration):
+                pass   # the job itself reports a broken input
         if self.kind in ("film_reference", "film_keyframe", "film_clip"):
             cfg = load_config("film.json")
             if generation.uses_local(job, cfg) and not comfyui.available(cfg["comfy_port"]):
@@ -32,6 +42,8 @@ class FilmHandler(Handler):
             return Done()
         except generation.LocalFallback as error:
             return Retry(now(), f"Flow generation unavailable; queued local fallback: {error}")
+        except generation.Waiting as error:   # approval was withdrawn after the dispatcher checked
+            return Retry(now() + 600, str(error))
         except flow_browser.Busy as error:
             return Retry(now() + 60, str(error))
         except (ValueError, KeyError, FileNotFoundError, StopIteration) as error:

@@ -714,9 +714,16 @@ The draft is a Codex-authored JSON document (`title`, `style`, `summary`, `asset
 Each scene has an ID, title and shot list. Include every recurring character visible in the shot
 and its location in the shot’s `assets` list, even for characters described only by role in the prompt. Shots include `id`, `seconds`, `still`, `motion`,
 `assets`, `dialogue` and `voice`. Flow sees one shot at a time, so its video prompt adds the scene title and
-shot number, the previous shot in the scene, the picture's description and each character's look (the first
-sentence of their casting prompt). A detail that must carry over between shots, such as an injury or a
-bandage, belongs in every shot's `still`: the picture is drawn from it, and a video only animates its picture.
+shot number, the shot this one continues, the picture's description and each character's look (the first
+sentence of their casting prompt).
+
+`continues_from` says which earlier shot a shot carries straight on from (`"003/003"`), or `null` when it
+starts a new moment: a flashback, a memory insert, a jump in time. Left out, a shot continues the previous
+shot in its scene; the first shot of a scene starts a new moment. A continuing shot's picture is drawn with
+the earlier shot's approved picture attached, told to keep the place, time, clothing, injuries and props, so
+its image job waits until that picture is approved (the job list says which). Its video prompt says it
+continues that shot; a new moment's says it does not. A detail that must carry over still belongs in each
+shot's `still` too. On the review page, Revise → "Continues from" changes it.
 A line with a `speaker` (a character) must also set `delivery`:
 `"speech"` when the character says it aloud on camera (the video prompt moves their lips), or `"thought"`
 when it is their inner voice (same voice, mouth closed; the line is not quoted to the video model). A plan
