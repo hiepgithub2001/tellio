@@ -26,5 +26,6 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   Check every shot for a nonempty `dialogue` and review every adjacent-shot and scene transition before submitting
   the screenplay.
 
-For an existing episode, improve narration using audio-only revisions so approved stills and generated clips can be
-reused. Return the complete screenplay and its scene and shot structure.
+For an existing episode, improve narration and inner thoughts using audio-only revisions so approved stills and generated
+clips can be reused. Preserve on-camera dialogue timing when the existing lip movements must be retained. Return the
+complete screenplay and its scene and shot structure.

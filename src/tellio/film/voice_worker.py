@@ -4,16 +4,16 @@ import sys
 
 from tellio.adapters.config import load_config
 from tellio.adapters.ffmpeg import ffmpeg, part
-from tellio.film.project import Project, review_assets, with_narration
+from tellio.film.project import Project, review_assets, with_audio_line
 from tellio.shared.voice import check_voice, load_tts
 
 
-def run(story, episode, scene, shot, version, voice_id=None, audio_revision=None, narration=None):
+def run(story, episode, scene, shot, version, voice_id=None, audio_revision=None, narration=None, thought=None, thought_zh=None):
     project = Project(story, episode)
     payload = {"scene": scene, "shot": shot, "version": version}
     if audio_revision:
-        payload.update(audio_revision=audio_revision, narration=narration)
-    spec = with_narration(project.spec(scene, shot, version), payload)
+        payload.update(audio_revision=audio_revision, narration=narration, thought=thought, thought_zh=thought_zh)
+    spec = with_audio_line(project.spec(scene, shot, version), payload)
     target = project.audio(payload)
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():

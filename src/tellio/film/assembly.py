@@ -4,7 +4,7 @@ import tempfile
 
 from tellio.adapters.config import load_config
 from tellio.adapters.ffmpeg import duration, ffmpeg, info, part, sound_spans
-from tellio.film.project import object_hash, read, save, with_chinese, with_narration
+from tellio.film.project import object_hash, read, save, with_chinese, with_audio_line
 from tellio.shared.subtitles import stamp
 
 
@@ -58,7 +58,7 @@ def check(project, job, ctx):
     selection = project.selection(p["scene"], p["shot"])
     if selection.get("audio_revision") != p.get("audio_revision") or selection["version"] != p["version"]:
         raise ValueError("Narration or storyboard revision is superseded")
-    spec = with_narration(with_chinese(project.spec(p["scene"], p["shot"], p["version"]), selection), p)
+    spec = with_audio_line(with_chinese(project.spec(p["scene"], p["shot"], p["version"]), selection), p)
     directory = project.check_dir(p)
     directory.mkdir(parents=True, exist_ok=True)
     clip_manifest = read(project.take_dir(p) / "result.json")
@@ -72,7 +72,13 @@ def check(project, job, ctx):
     ffmpeg("-xerror", "-i", str(clip), "-f", "null", "-")
     cfg = load_config("film.json")
     preview = directory / "preview.mp4"
-    mix, speech = take_mix(clip, spec, p.get("delivery"), spec["seconds"], voice_length, cfg)
+    if p.get("thought"):
+        # The original clip may contain the earlier Mandarin thought. Keep its ambience subdued
+        # throughout the shot while the revised Vietnamese voice-over tells the new line.
+        mix, speech = take_mix(clip, {**spec, "dialogue_zh": ""}, "thought", spec["seconds"], voice_length, cfg)
+        mix.update(duck=(0, spec["seconds"] + 0.15), duck_db=min(mix["duck_db"], -28))
+    else:
+        mix, speech = take_mix(clip, spec, p.get("delivery"), spec["seconds"], voice_length, cfg)
     warnings = []
     if spec.get("dialogue_zh") and (p.get("delivery") or spec.get("delivery")) == "speech":
         if not speech:

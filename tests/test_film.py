@@ -17,7 +17,7 @@ from PIL import Image  # noqa: E402
 from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
 from tellio.film import archive, assembly, generation, import_take, planning, review  # noqa: E402
 from tellio.film import project as film_project  # noqa: E402
-from tellio.film.project import with_chinese  # noqa: E402
+from tellio.film.project import with_chinese, with_audio_line  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
@@ -624,6 +624,35 @@ class FilmTests(unittest.TestCase):
         check = next(j for j in self.jobs("film_check") if j.payload.get("audio_revision"))
         self.assertEqual(check.depends_on, [old_clip.id, voice.id])
         self.assertNotEqual(p.check_dir(check.payload), p.check_dir(old_check.payload))
+
+    def test_thought_revision_reuses_visual_jobs_and_character_voice(self):
+        self.prepare()
+        p = self.project
+        review.revise_still(p, self.store, "001", "001", 0, "He is thinking",
+                            {"speaker": "actor", "dialogue": "Một ý nghĩ.", "delivery": "thought"})
+        voice = next(j for j in self.jobs("film_voice") if j.payload["shot"] == "001" and j.payload["version"] == "v002")
+        frame = next(j for j in self.jobs("film_keyframe") if j.payload["shot"] == "001" and j.payload["version"] == "v002")
+        self.complete(voice, p.audio(voice.payload), duration=1)
+        self.complete(frame, p.keyframe(frame.payload))
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 1, "verdict": "approve"}])
+        before = p.selection("001", "001")
+        clip = self.jobs("film_clip")[0]
+        old_check = self.jobs("film_check")[0]
+        review.revise_thought_audio(p, self.store, "001", "001", 2, "Một ý nghĩ mới.", "一个新的想法。")
+        after = p.selection("001", "001")
+        for field in ("version", "keyframe", "take", "still_approved"):
+            self.assertEqual(before[field], after[field])
+        self.assertEqual(len(self.jobs("film_clip")), 1)
+        new_voice = next(j for j in self.jobs("film_voice") if j.payload.get("audio_revision"))
+        new_check = next(j for j in self.jobs("film_check") if j.payload.get("audio_revision"))
+        self.assertEqual(new_voice.payload["voice"], voice.payload["voice"])
+        self.assertEqual(new_check.depends_on, [clip.id, new_voice.id])
+        self.assertNotEqual(p.check_dir(new_check.payload), p.check_dir(old_check.payload))
+        effective = with_audio_line(p.spec("001", "001", after["version"]), after)
+        self.assertEqual((effective["speaker"], effective["dialogue"], effective["dialogue_zh"]),
+                         ("actor", "Một ý nghĩ mới.", "一个新的想法。"))
+        with self.assertRaisesRegex(ValueError, "Narration-only"):
+            review.revise_narration_audio(p, self.store, "001", "001", after["revision"], "Lời kể.")
 
     def test_a_continuing_shot_waits_for_and_attaches_the_previous_picture(self):
         # 21 Dec: Vương's bandage vanished between shots: each picture was drawn knowing nothing of the one before.

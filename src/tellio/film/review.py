@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from tellio.adapters.config import ROOT, load_config
-from tellio.film.project import DELIVERY, immutable, is_narration, next_id, object_hash, read, review_assets, save, with_narration
+from tellio.film.project import DELIVERY, immutable, is_narration, next_id, object_hash, read, review_assets, save, with_audio_line
 
 
 def key(kind, payload):
@@ -95,9 +95,10 @@ def take_payload(project, scene, shot, sel):
     return {**candidate(project, scene, shot, sel), "take": sel["take"]}
 
 
-def narration_payload(payload, sel):
+def audio_payload(payload, sel):
     if sel.get("audio_revision"):
-        return {**payload, "audio_revision": sel["audio_revision"], "narration": sel["narration"]}
+        line = {"thought": sel["thought"], "thought_zh": sel["thought_zh"]} if sel.get("thought") else {"narration": sel["narration"]}
+        return {**payload, "audio_revision": sel["audio_revision"], **line}
     return payload
 
 
@@ -191,10 +192,10 @@ def sync(project, store):
             sid = shot["id"]
             sel = project.selection(scene, sid)
             spec = project.spec(scene, sid, sel["version"])
-            previous = existing.get(key("film_voice", narration_payload(shot_payload(project, scene, sid, sel), sel)))
-            if sel.get("audio_revision"):
+            previous = existing.get(key("film_voice", audio_payload(shot_payload(project, scene, sid, sel), sel)))
+            if sel.get("narration"):
                 if previous and previous.payload.get("voice") != narrator:
-                    target = narration_payload(take_payload(project, scene, sid, sel), sel)
+                    target = audio_payload(take_payload(project, scene, sid, sel), sel)
                     sel.update(audio_revision=next_id(sel["audio_revision"]), take_approved=None)
                     record(project.selection_path(scene, sid), sel, "narrator-voice-change", narrator, target)
                     if state.get("export"):
@@ -215,9 +216,14 @@ def sync(project, store):
         sel = project.selection(scene, sid)
         spec = project.spec(scene, sid, sel["version"])
         speaker = spec.get("speaker")
-        previous = existing.get(key("film_voice", shot_payload(project, scene, sid, sel)))
+        previous = existing.get(key("film_voice", audio_payload(shot_payload(project, scene, sid, sel), sel)))
         if speaker in assets and previous and previous.payload.get("voice") != assets[speaker]["voice"]:
-            revise_narration(project, scene, sid, sel, spec, assets[speaker]["voice"])
+            if sel.get("thought"):
+                target = audio_payload(take_payload(project, scene, sid, sel), sel)
+                sel.update(audio_revision=next_id(sel["audio_revision"]), take_approved=None)
+                record(project.selection_path(scene, sid), sel, "character-voice-change", assets[speaker]["voice"], target)
+            else:
+                revise_narration(project, scene, sid, sel, spec, assets[speaker]["voice"])
             if state.get("export") and state["export"]["approved"]:
                 state["export"]["approved"] = False
                 save(project.folder / "episode.json", state)
@@ -227,9 +233,9 @@ def sync(project, store):
         sel = project.selection(scene, sid)
         materialize_reviews(project.selection_path(scene, sid), sel)
         payload = shot_payload(project, scene, sid, sel)
-        spec = with_narration(project.spec(scene, sid, sel["version"]), sel)
+        spec = with_audio_line(project.spec(scene, sid, sel["version"]), sel)
         speaker = spec.get("speaker")
-        voice_payload = {**payload, "voice": assets[speaker]["voice"]} if speaker else narration_payload(payload, sel)
+        voice_payload = audio_payload({**payload, "voice": assets[speaker]["voice"]} if speaker else payload, sel)
         voice_deps = []
         if is_narration(spec) and "narrator" in assets:
             if not narrator_ready:
@@ -248,7 +254,7 @@ def sync(project, store):
             if sel.get("delivery"):   # only when chosen on a retake, so older takes keep their job keys
                 take["delivery"] = sel["delivery"]
             clip = enqueue(store, "film_clip", take, [still, voice])
-            check_payload = narration_payload(take, sel)
+            check_payload = audio_payload(take, sel)
             check = enqueue(store, "film_check", check_payload, [clip, voice] if sel.get("audio_revision") else [clip])
             if sel["take_approved"]:
                 manifest = read(project.path(store.get(check).checkpoint["manifest"]))
@@ -391,7 +397,7 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
     if verdict == "approve":
         if reference_ids is not None:
             raise ValueError("Regenerate with the updated references before approving")
-        audio, _ = result(store, "film_voice", narration_payload(shot_payload(project, scene, shot, sel), sel), project)
+        audio, _ = result(store, "film_voice", audio_payload(shot_payload(project, scene, shot, sel), sel), project)
         if audio["duration"] > project.spec(scene, shot, sel["version"])["seconds"] + 0.1:
             raise ValueError("Voice exceeds shot duration. Revise timing or dialogue before approving the storyboard.")
         sel["still_approved"] = {"artifact": item["artifact"], "input_hash": item["input_hash"], "revision": expected + 1}
@@ -437,7 +443,7 @@ def review_take(project, store, scene, shot, expected, verdict, feedback="", del
             if sel["take_approved"] and verdict == "approve":
                 raise ValueError("Take already approved")
             payload = take_payload(project, scene, shot, sel)
-            item, _ = result(store, "film_check", narration_payload(payload, sel), project)
+            item, _ = result(store, "film_check", audio_payload(payload, sel), project)
             if verdict == "approve":
                 sel["take_approved"] = item["artifact"]
             elif verdict == "reject" and feedback.strip():
@@ -456,28 +462,49 @@ def review_take(project, store, scene, shot, expected, verdict, feedback="", del
             else:
                 raise ValueError("Choose approve or reject with feedback")
             record(project.selection_path(scene, shot), sel, action, feedback,
-                   {**narration_payload(payload, sel), "artifact": item["artifact"]})
+                   {**audio_payload(payload, sel), "artifact": item["artifact"]})
         sync(project, store)
 
 
 def revise_narration_audio(project, store, scene, shot, expected, narration):
-    narration = narration.strip()
-    if not narration:
-        raise ValueError("Provide Vietnamese narration for the shot")
+    revise_audio_line(project, store, scene, shot, expected, narration)
+
+
+def revise_thought_audio(project, store, scene, shot, expected, thought, thought_zh):
+    if not thought_zh.strip():
+        raise ValueError("Provide the Mandarin translation of the revised thought")
+    revise_audio_line(project, store, scene, shot, expected, thought, thought_zh.strip())
+
+
+def revise_audio_line(project, store, scene, shot, expected, dialogue, thought_zh=None):
+    dialogue = dialogue.strip()
+    if not dialogue:
+        raise ValueError("Provide a Vietnamese voice line for the shot")
+    action = "revise-thought" if thought_zh is not None else "revise-narration"
+    feedback = dialogue if thought_zh is None else f"{dialogue}\nMandarin: {thought_zh}"
     with project.lock():
         sel = project.selection(scene, shot)
-        if not replay(sel, expected, "revise-narration", narration):
+        if not replay(sel, expected, action, feedback):
             spec = project.spec(scene, shot, sel["version"])
-            if spec.get("speaker") and spec.get("dialogue", "").strip():
-                raise ValueError("Narration-only editing is for narration or silent shots")
-            if not project.state()["assets"].get("narrator", {}).get("approved"):
-                raise ValueError("Approve the narrator voice first")
-            result(store, "film_voice", shot_payload(project, scene, shot, sel), project)
-            target = narration_payload(take_payload(project, scene, shot, sel), sel)
-            sel.update(narration=narration, audio_revision=next_id(sel["audio_revision"]) if sel.get("audio_revision") else "v001",
-                       take_approved=None)
-            record(project.selection_path(scene, shot), sel, "revise-narration", narration, target)
             state = project.state()
+            if thought_zh is not None:
+                speaker = spec.get("speaker")
+                if not speaker or (sel.get("delivery") or spec.get("delivery")) != "thought":
+                    raise ValueError("Thought-only editing requires an existing inner monologue")
+                if not state["assets"].get(speaker, {}).get("approved"):
+                    raise ValueError("Approve the character voice first")
+                new_line = {"thought": dialogue, "thought_zh": thought_zh}
+            else:
+                if spec.get("speaker") and spec.get("dialogue", "").strip():
+                    raise ValueError("Narration-only editing is for narration or silent shots")
+                if not state["assets"].get("narrator", {}).get("approved"):
+                    raise ValueError("Approve the narrator voice first")
+                new_line = {"narration": dialogue}
+            result(store, "film_voice", shot_payload(project, scene, shot, sel), project)
+            target = audio_payload(take_payload(project, scene, shot, sel), sel)
+            sel.update(**new_line, audio_revision=next_id(sel["audio_revision"]) if sel.get("audio_revision") else "v001",
+                       take_approved=None)
+            record(project.selection_path(scene, shot), sel, action, feedback, target)
             if state.get("export"):
                 state["export"]["approved"] = False
                 save(project.folder / "episode.json", state)
@@ -490,7 +517,7 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
     with project.lock():
         sel = project.selection(scene, shot)
         if not replay(sel, expected, "revise-storyboard", feedback):
-            spec = with_narration(project.spec(scene, shot, sel["version"]), sel)
+            spec = with_audio_line(project.spec(scene, shot, sel["version"]), sel)
             target = take_payload(project, scene, shot, sel)
             rev = next_id(sel["version"])
             spec["version"] = rev
@@ -526,6 +553,9 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
             sel.pop("delivery", None)   # the new spec says it now
             sel.pop("audio_revision", None)
             sel.pop("narration", None)
+            if sel.pop("thought", None):
+                sel.pop("dialogue_zh", None)
+                sel.pop("thought_zh", None)
             if "dialogue" in (changes or {}):
                 sel.pop("dialogue_zh", None)   # a Mandarin line added on review translated the old line
             record(project.selection_path(scene, shot), sel, "revise-storyboard", feedback, target)
@@ -590,7 +620,7 @@ def cleanup(project, store, now=None):
         for scene, shot in project.shots():
             sel = project.selection(scene, shot["id"])
             keep.add(project.take_dir(take_payload(project, scene, shot["id"], sel)))
-            keep.add(project.check_dir(narration_payload(take_payload(project, scene, shot["id"], sel), sel)))
+            keep.add(project.check_dir(audio_payload(take_payload(project, scene, shot["id"], sel), sel)))
             keep.add(project.keyframe(candidate(project, scene, shot["id"], sel)))
             for event in sel["reviews"]:
                 if event["verdict"] not in ("still:approve", "take:approve") or not event.get("target", {}).get("artifact"):

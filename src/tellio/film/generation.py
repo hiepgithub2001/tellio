@@ -10,7 +10,7 @@ from PIL import Image
 from tellio.adapters import comfyui, flow_browser, gpu
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import duration, part
-from tellio.film.project import digest, object_hash, read, review_assets, save, with_chinese, with_narration
+from tellio.film.project import digest, object_hash, read, review_assets, save, with_chinese, with_audio_line
 from tellio.film.review import reference_bindings, reference_images
 
 
@@ -521,7 +521,7 @@ def voice(project, job, ctx):
     p = job.payload
     if p.get("asset") == "narrator":
         return narrator_reference(project, job, ctx)
-    spec = with_narration(project.spec(p["scene"], p["shot"], p["version"]), p)
+    spec = with_audio_line(project.spec(p["scene"], p["shot"], p["version"]), p)
     selection = project.selection(p["scene"], p["shot"])
     if (selection["version"] != p["version"] or selection.get("audio_revision") != p.get("audio_revision")
             or not all(a["approved"] for aid, a in project.state()["assets"].items() if aid != "narrator")):
@@ -538,7 +538,7 @@ def voice(project, job, ctx):
     if not audio.exists():
         args = [project.story, project.episode, p["scene"], p["shot"], p["version"], voice_id]
         if p.get("audio_revision"):
-            args.extend([p["audio_revision"], p["narration"]])
+            args.extend([p["audio_revision"], p.get("narration", ""), p.get("thought", ""), p.get("thought_zh", "")])
         gpu.run_module("tellio.film.voice_worker", args,
                        gpu.RENDER_LOCK)
     from tellio.adapters.ffmpeg import duration

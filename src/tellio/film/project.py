@@ -191,7 +191,9 @@ def with_chinese(spec, selection):
     return {**spec, "dialogue_zh": selection["dialogue_zh"]} if selection.get("dialogue_zh") else spec
 
 
-def with_narration(spec, selection):
+def with_audio_line(spec, selection):
+    if selection.get("thought"):
+        return {**spec, "dialogue": selection["thought"], "dialogue_zh": selection["thought_zh"], "delivery": "thought"}
     if not selection.get("narration"):
         return spec
     return {**spec, "dialogue": selection["narration"], "speaker": "", "dialogue_zh": ""}

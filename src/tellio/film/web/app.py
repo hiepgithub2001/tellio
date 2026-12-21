@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import ffmpeg
 from tellio.film import generation, review
-from tellio.film.project import Project, object_hash, read, review_assets, with_narration
+from tellio.film.project import Project, object_hash, read, review_assets, with_audio_line
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
 
@@ -106,6 +106,7 @@ class Decision(BaseModel):
     version: str | None = None
     seconds: float | None = Field(default=None, ge=1, le=10)
     dialogue: str | None = None
+    dialogue_zh: str | None = None
     motion: str | None = None
     voice: str | None = None
     speaker: str | None = None
@@ -196,9 +197,11 @@ def create_app(root=None, database=None, owner=None):
                      for scene in plan["scenes"] for shot in scene["shots"]}
             definitions = {asset["id"]: asset for asset in plan["assets"]}
             for scene in plan["scenes"]:
-                scene["shots"] = [with_narration(p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"]),
-                                                 shots[f"{scene['id']}/{shot['id']}"])
-                                  for shot in scene["shots"]]
+                scene["shots"] = [
+                    with_audio_line(p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"]),
+                                    shots[f"{scene['id']}/{shot['id']}"])
+                    for shot in scene["shots"]
+                ]
             jobs = []
             all_jobs = store.all()
             config = load_config("film.json")
@@ -302,6 +305,11 @@ def create_app(root=None, database=None, owner=None):
     def narration(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
         return execute(review.revise_narration_audio, project(story, episode), action.scene, action.shot,
                        action.expected_revision, action.dialogue or "", background_tasks=background_tasks)
+
+    @app.post("/api/episodes/{story}/{episode}/thought", dependencies=auth)
+    def thought(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
+        return execute(review.revise_thought_audio, project(story, episode), action.scene, action.shot,
+                       action.expected_revision, action.dialogue or "", action.dialogue_zh or "", background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/export", dependencies=auth)
     def export(story: str, episode: str, action: Decision):
