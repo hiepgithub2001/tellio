@@ -226,7 +226,7 @@ class FilmTests(unittest.TestCase):
     def test_flow_resume_and_local_fallback(self):
         review.approve_plan(self.project, self.store, 0)
         job = self.jobs("film_reference")[0]
-        cfg = {**generation.load_config("film.json"), "image_provider": "flow"}
+        cfg = {**generation.load_config("film.json"), "image_provider": "flow", "gpu_fallback": True}
         asset = self.project.plan()["assets"][0]
         target = self.project.asset_dir(asset, "v001") / "front.png"
         manifest = target.with_suffix(".json")
@@ -252,6 +252,13 @@ class FilmTests(unittest.TestCase):
                                   "Profile", [target], phase="profile")
         self.assertEqual(self.store.get(job.id).checkpoint["profile"]["provider"], "local")
         self.assertTrue(generation.uses_local(self.store.get(job.id), cfg))
+        body = target.with_name("body.png")
+        with (patch.object(generation, "load_config", return_value={**cfg, "gpu_fallback": False}),
+              patch.object(generation.flow_browser, "connection", side_effect=generation.flow_browser.Unavailable("Login required"))):
+            with self.assertRaisesRegex(ValueError, "GPU fallback is off: Login required"):
+                generation.render(self.project, resumed, Context(self.store, resumed), body, body.with_suffix(".json"),
+                                  "Body", [target], phase="body")
+        self.assertNotEqual(self.store.get(job.id).checkpoint.get("body", {}).get("provider"), "local")
 
     def test_flow_admission_does_not_require_gpu(self):
         cfg = {**generation.load_config("film.json"), "video_provider": "flow"}

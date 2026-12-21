@@ -670,7 +670,9 @@ other GPU job kinds in `config/jobs.json` after active jobs finish.
 Google Flow is the preferred provider for visual generation. The worker uses Playwright
 to operate the signed-in Chrome interface, upload approved references and download generated media.
 Flow subscription credits pay for the video generation. The GPU's FLUX and Wan workflows
-are the fallback when Flow is unavailable. Configure the providers, models and resolutions in
+can be the fallback when Flow fails, but `"gpu_fallback": false` (the current setting) turns that off:
+a Flow failure then fails the job with its reason, to retry from the review page. Set it to `true`
+to render on the GPU instead. Configure the providers, models and resolutions in
 `config/film.json`. Set `image_provider` or `video_provider` to `local` to use ComfyUI for new jobs.
 
 On the NAS, install the existing Python requirements and start the dedicated browser:
@@ -687,7 +689,7 @@ Open the printed tailnet URL using the username `tellio` and the viewer password
 Keep it signed in. Chrome's DevTools endpoint is bound to NAS loopback port 9225 and must stay private.
 
 Each generated candidate records its Flow project URL and the original approved input hashes independently.
-The browser worker serializes work with a file lock. It records the project and visible asset baseline
+The browser worker serializes work with a file lock, and the dispatcher's `flow_browser` probe starts one Flow job at a time. It records the project and visible asset baseline
 before submitting so an interrupted job resumes without clicking Generate again. Existing ComfyUI
 checkpoints also retain their provider. The local fallback is re-admitted through the GPU resource checks.
 Browser automation depends on Flow's current interface; use the browser viewer to resolve login prompts.

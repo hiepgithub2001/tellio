@@ -13,6 +13,7 @@
   "flow_video_resolution": "720p",
   "flow_cdp_url": "http://127.0.0.1:9225",
   "flow_timeout_seconds": 600,
+  "gpu_fallback": false,
   "comfy_port": 8188,
   "comfy_timeout_seconds": 3600,
   "retention_days": 14,

@@ -159,6 +159,9 @@ def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=No
         except (flow_browser.Unavailable, TimeoutError) as error:
             if isinstance(error, TimeoutError) and job.attempts < 2:
                 raise
+            if not cfg.get("gpu_fallback", True):
+                # config/film.json "gpu_fallback": false keeps Flow failures failed instead of rendering locally.
+                raise ValueError(f"Flow failed and GPU fallback is off: {error}") from error
             checkpoint(provider="local", stage="fallback", input_hash=None, fallback_reason=str(error))
             raise LocalFallback(str(error)) from error
         return
