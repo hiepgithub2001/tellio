@@ -639,6 +639,8 @@
         const u = exp.upload_job && data.jobs.find((j) => j.id === exp.upload_job);
         if (exp.youtube_id) return `<p class="good">On YouTube: <a href="https://youtu.be/${esc(exp.youtube_id)}" target="_blank" rel="noopener">youtu.be/${esc(exp.youtube_id)}</a></p>`;
         if (u) return `<div><small>YouTube upload #${u.id} · ${esc(u.status)}${u.status === "pending" && u.run_after * 1000 > Date.now() ? " · next try " + new Date(u.run_after * 1000).toLocaleTimeString() : ""}</small>${u.error ? `<small class="error">${esc(u.error)}</small>` : ""}<small class="muted">A failed try is retried by the upload schedule every 10 minutes.</small></div>`;
+        const unapproved = Object.values(data.shots).filter((x) => !x.take_approved).length;
+        if (unapproved) return `<p class="muted">Upload to YouTube appears when every video is approved: ${unapproved} of ${Object.keys(data.shots).length} still need approval. The episode is then exported again with them.</p>`;
         loadPlaylists();
         const options = playlists.loading ? '<option value="">Loading playlists…</option>'
           : playlists.items.map((p) => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("");
