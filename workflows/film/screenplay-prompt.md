@@ -30,6 +30,11 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   like spontaneous private speech, and narration like fluent storytelling. Keep the character's vocabulary,
   relationships and emotional state consistent. Meaning and natural rhythm take priority over filling every
   available second; never pad a short thought with redundant words to meet a duration target.
+- Give each character line a dramatic purpose grounded in the source chapter and the character's psychology.
+  Consider what the character wants, fears, realizes or decides at that moment, and how their emotions evolve
+  from the preceding shot. Let their words express the motivation, conflict or discovery in a way that engages
+  the audience. When appropriate, end a scene or chapter on a thought, decision or question that naturally
+  builds anticipation for what happens next. Preserve the original facts and motivations when adapting the wording.
 - Review synthesized voice when it is available. Revise the wording or punctuation and render the voice again when
   a line sounds stiff, rushed, repetitive, or unnatural. Preserve the intended meaning and use the existing visuals
   for narration and thought revisions.

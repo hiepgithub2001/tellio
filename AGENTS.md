@@ -8,4 +8,5 @@ narration shot should contain roughly four to six seconds of informative voice-o
 Review consecutive shots and scenes for natural storytelling connections or deliberate transitions.
 Write Vietnamese lines for natural spoken delivery, and read them aloud before finalizing.
 Prioritize idiomatic speech, the character's own voice, and natural TTS rhythm over filling time.
+Use character psychology, emotional progression, and dramatic tension to shape the spoken lines while preserving the source story.
 Use audio-only revisions when improving narration or inner thoughts for existing visual assets.
