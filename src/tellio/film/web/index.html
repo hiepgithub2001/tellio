@@ -256,6 +256,17 @@
         border-bottom: 1px solid var(--line);
         padding: 10px 0;
       }
+      .job-group {
+        margin: 12px 0;
+      }
+      .job-group > summary {
+        font-weight: 650;
+        padding: 4px 0;
+      }
+      .job-group > summary small {
+        margin-left: 8px;
+        font-weight: 400;
+      }
       .job:last-child {
         border: 0;
       }
@@ -625,6 +636,28 @@
         }
         return details.length || timing ? `<small class="job-meta">${details.map(esc).join(" · ")}${details.length && timing ? " · " : ""}${timing}</small>` : "";
       }
+      function jobGroups(jobs) {
+        return ["running", "failed", "pending", "done"].map((status) => {
+          const group = jobs.filter((j) => j.status === status);
+          const key = viewKey("jobs:" + status);
+          const saved = readLocal(key);
+          const open = saved === null
+            ? group.length > 0 && ["running", "failed"].includes(status)
+            : saved === "open";
+          return `<details class="job-group" data-job-group="${esc(key)}" ${open ? "open" : ""}>
+            <summary>${labels[status]} <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
+            ${group.map((j) => `<div class="job">
+              <b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br>
+              <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>
+              ${jobMeta(j)}
+              ${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}
+              ${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}
+              ${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}
+              ${j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}
+            </div>`).join("") || '<p class="muted">No jobs with this status.</p>'}
+          </details>`;
+        }).join("");
+      }
       function reviewIds(scene, shot, sel) {
         return `data-scene="${scene}" data-shot="${shot}" data-revision="${sel.revision}"`;
       }
@@ -928,7 +961,7 @@
           body += sceneInbox();
         }
         if (tab === "jobs") {
-          body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile and dispatch", "sync")}${jobs.map((j) => `<div class="job"><b>#${j.id} ${esc(j.kind)} · ${esc(labels[j.status] || j.status)}</b><br><small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take].filter(Boolean).join(" / "))}</small>${jobMeta(j)}${j.error ? `<p class="error">${esc(j.error)}</p>` : ""}${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}${j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}</div>`).join("")}</section>`;
+          body += `<section class="panel"><h2>Production jobs</h2>${btn("Reconcile and dispatch", "sync")}${jobGroups(jobs)}</section>`;
         }
         if (tab === "final") {
           body += `<section class="panel"><h2>Final episode</h2>${exportVideo || waiting(exportJob)}${media(exportJob, ".srt")} ${exportVideo ? (state.export.approved ? '<p class="good">Final episode approved</p>' : btn("Approve full episode", "final", "", true)) : ""}<p class="muted">The export contains only individually approved video takes. Return to the scene to revise a shot.</p></section>`;
@@ -993,6 +1026,12 @@
         refresh(true);
       };
       $("#closeZoom").onclick = () => $("#zoom").close();
+      $("#main").addEventListener("toggle", (e) => {
+        const group = e.target;
+        if (group.dataset.jobGroup && group.isConnected) {
+          writeLocal(group.dataset.jobGroup, group.open ? "open" : "closed");
+        }
+      }, true);
       document.addEventListener("input", (e) => {
         const control = e.target;
         if (control.dataset.draft) writeLocal(control.dataset.draft, control.value);
