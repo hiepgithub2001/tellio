@@ -403,10 +403,18 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
             spec["version"] = rev
             spec["still"] += "\nRevision: " + feedback
             for field, value in (changes or {}).items():
-                if field not in ("seconds", "dialogue", "motion"):
+                if field not in ("seconds", "dialogue", "motion", "speaker"):
                     raise ValueError("Unsupported shot revision")
                 if field == "seconds" and not 1 <= value <= 10:
                     raise ValueError("Shot must be 1–10 seconds")
+                if field == "speaker":
+                    # A character speaks on camera; "" makes the line narration (no one speaks on camera).
+                    if value and value not in {a["id"] for a in project.plan()["assets"] if a["category"] == "characters"}:
+                        raise ValueError("Shot speaker must be a series character")
+                    spec.pop("speaker", None)
+                    if value:
+                        spec["speaker"] = value
+                    continue
                 spec[field] = value
             immutable(project.shot_dir(scene, shot) / "specs" / f"{rev}.json", spec)
             sel.update(version=rev, keyframe="k001", take="t001", still_approved=None, take_approved=None,

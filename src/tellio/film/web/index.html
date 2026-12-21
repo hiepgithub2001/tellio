@@ -701,6 +701,12 @@
           .join("");
         return `<details><summary>Reference images and generation prompt</summary><div class="comparison reference-previews">${previews}</div>${current?.generation_prompt ? `<p class="muted" style="white-space:pre-wrap">${esc(current.generation_prompt)}</p>` : ""}${!sel.still_approved && current?.status === "done" ? `<h3>References for the next candidate</h3><p class="muted">Changes apply when you request a new still.</p><div class="actions">${options}</div>` : ""}</details>`;
       }
+      function speakerOptions(current) {
+        // Narration: the line is a voice-over and the prompt says no one speaks on camera.
+        const people = (data.plan.assets || []).filter((x) => x.category === "characters");
+        return [`<option value="" ${current ? "" : "selected"}>Narrator (no one speaks on camera)</option>`,
+          ...people.map((x) => `<option value="${esc(x.id)}" ${x.id === current ? "selected" : ""}>${esc(x.name)} (on camera)</option>`)].join("");
+      }
       function speakerLabel(shot, voiceJob) {
         // Who speaks, and the voice the narration job actually uses (falls back to the plan's).
         const who = (data.plan.assets || []).find((x) => x.id === shot.speaker)?.name;
@@ -815,6 +821,7 @@
           ${textInput("revise-" + id, "Reason for revision", sel.revision)}
           <label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" ${draftAttrs("seconds-" + id, sel.revision)} value="${esc(draftValue("seconds-" + id, sel.revision, shot.seconds))}"></label>
           <label>Dialogue<textarea ${draftAttrs("dialogue-" + id, sel.revision)}>${esc(draftValue("dialogue-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
+          <label>Spoken by<select id="speaker-${id}">${speakerOptions(shot.speaker)}</select></label>
           ${btn("Save revision", "revise", ids)}</details>`;
         body += versionComparison(scene, shot, k, v);
         if (sel.reviews.length) {
@@ -1154,6 +1161,7 @@
                 ? Number($("#seconds-" + id).value)
                 : null,
               dialogue: $("#dialogue-" + id)?.value ?? null,
+              speaker: $("#speaker-" + id)?.value ?? null,
             }, { clear: ["revise-" + id, "seconds-" + id, "dialogue-" + id] });
             break;
           case "final":

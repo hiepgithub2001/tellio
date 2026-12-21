@@ -137,6 +137,14 @@ class FilmTests(unittest.TestCase):
         self.assertFalse(p.state()["export"]["approved"])
         self.assertIsNone(p.selection("001", "001")["still_approved"])
         self.assertEqual(p.spec("001", "001", "v002")["seconds"], 2)
+        # The speaker can be changed: a character speaks on camera, "" makes the line narration.
+        rev = p.selection("001", "001")["revision"]
+        review.revise_still(p, self.store, "001", "001", rev, "He speaks it", {"speaker": "actor"})
+        self.assertEqual(p.spec("001", "001", "v003")["speaker"], "actor")
+        review.revise_still(p, self.store, "001", "001", rev + 1, "A thought, not spoken", {"speaker": ""})
+        self.assertNotIn("speaker", p.spec("001", "001", "v004"))
+        with self.assertRaisesRegex(ValueError, "series character"):
+            review.revise_still(p, self.store, "001", "001", rev + 2, "Nobody", {"speaker": "nobody"})
         # An approved take can still be retaken: the approval and the export approval are cleared.
         review.review_take(p, self.store, "001", "002", p.selection("001", "002")["revision"], "reject",
                            "Mouth should move with the line")
