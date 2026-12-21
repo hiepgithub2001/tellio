@@ -497,7 +497,7 @@ class ExecutorTests(Base):
             with redirect_stderr(io.StringIO()):
                 executor.execute(self.store, self.kinds, job, after_done=lambda job=job: ticks.append(job),
                                  after_retry=due.append)
-        self.assertEqual(len(ticks), 1)
+        self.assertEqual(len(ticks), 2)   # Done, and Fatal: a failed job frees its resource too
         # A Retry and a crash (which becomes a Retry) both ask for a tick when due.
         self.assertEqual(due[0], at)
         self.assertEqual(len(due), 2)
@@ -535,7 +535,7 @@ class ExecutorTests(Base):
         with patch.object(cli.paths, "DISPATCH_LOG", log), \
                 patch.object(cli, "_dispatch", lambda store, wait: print(f"tick ran, waits {wait} s for the lock")):
             cli._tick_now(self.store)
-        self.assertEqual(log.read_text(encoding="utf-8"), "after a job is done:\ntick ran, waits 60 s for the lock\n")
+        self.assertEqual(log.read_text(encoding="utf-8"), "after a job ends:\ntick ran, waits 60 s for the lock\n")
 
 
 HOLD = """

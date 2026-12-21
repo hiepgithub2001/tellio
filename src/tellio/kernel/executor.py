@@ -11,7 +11,8 @@ from .registry import HANDLERS
 
 def execute(store, kinds: dict, job_id: int, after_done=None, after_retry=None):
     """Run one job. The job lock was inherited from the dispatcher and is held until exit.
-    after_done(): called when the job ends Done (the CLI runs a tick, so jobs that need it start now).
+    after_done(): called when the job ends Done or Fatal (the CLI runs a tick, so jobs that need it, or that
+    wait for the resource it held, start now).
     after_retry(at): called when it ends Retry, with the time the retry is due (the CLI ticks then)."""
     job = store.get(job_id)
     if job is None:
@@ -32,7 +33,7 @@ def execute(store, kinds: dict, job_id: int, after_done=None, after_retry=None):
             outcome = Retry(now() + delay, f"{type(e).__name__}: {e}"[:1500])
     store.finish(job_id, outcome)
     ctx.log(f"end: {outcome}")
-    follow = (lambda: after_done()) if isinstance(outcome, Done) and after_done else \
+    follow = (lambda: after_done()) if isinstance(outcome, (Done, Fatal)) and after_done else \
         (lambda: after_retry(outcome.after)) if isinstance(outcome, Retry) and after_retry else None
     if follow:
         try:

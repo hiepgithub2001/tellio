@@ -91,7 +91,7 @@ def _tick_when_due(store, at, lock_fd, sleep=time.sleep):
     _tick_now(store, "after a retry is due:")
 
 
-def _tick_now(store, why="after a job is done:"):
+def _tick_now(store, why="after a job ends:"):
     """A tick right after a job is done, logged with cron's ticks. It shares cron's lock and waits
     up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for an hour."""
     from contextlib import redirect_stdout
