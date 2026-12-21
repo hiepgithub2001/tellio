@@ -1,5 +1,8 @@
 # Screenplay authoring instructions
 
+Use GPT-6.3 Astra (`gpt-6.3-astra`) with `xhigh` reasoning for screenplay authoring and narrative continuity
+review when available. Read the complete source chapter and review the sequence as a whole before finalizing the JSON.
+
 Use the source chapter and recurring character, location and voice references to write the episode JSON for Tellio.
 Keep the visual descriptions, motion and generation instructions in English. Write character dialogue, thoughts and
 narration in Vietnamese. For a character's line, supply its Mandarin equivalent in `dialogue_zh`.
@@ -9,13 +12,19 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   memories, location changes and other visuals where nobody would naturally speak.
 - The narration must add story information, motivations, relationships, political context or a transition the viewer
   needs to understand. Avoid repeating an action that the viewer can already see.
+- Consider every pair of consecutive shots and scenes carefully. Decide whether the story calls for a direct
+  connection or a deliberate change of time, place or subject. When they should connect, make the action, dialogue,
+  thoughts and narration lead naturally from one to the next. A narrator can establish a character's situation or
+  reaction, followed by that character's own words or thoughts. Each line should advance the same story beat
+  without repeating the previous line. For deliberate cuts, use a clear narrative cue when the viewer needs one.
 - For a six-second shot, aim for 4–6 seconds of natural Vietnamese narration. Write a sufficiently informative
   line, typically around 20–28 Vietnamese syllables, and adjust it to the measured TTS duration. Fit the voice to
   the shot duration while preserving natural pauses.
 - Character dialogue must identify the speaker and set `delivery` to `speech` or `thought`. Narration has no
   character speaker and uses the approved narrator voice.
 - Preserve the chapter's sequence, character motivations, continuity, visible effects and important plot details.
-  Check every shot for a nonempty `dialogue` before submitting the screenplay.
+  Check every shot for a nonempty `dialogue` and review every adjacent-shot and scene transition before submitting
+  the screenplay.
 
 For an existing episode, improve narration using audio-only revisions so approved stills and generated clips can be
 reused. Return the complete screenplay and its scene and shot structure.
