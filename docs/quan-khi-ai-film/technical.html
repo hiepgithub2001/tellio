@@ -686,7 +686,7 @@ state/
 <figcaption>One existing dispatcher and one job store serve audiobook, dubbing, ingestion and AI film work. Film handlers add domain-specific admission and idempotency.</figcaption>
 </figure>
 <ul class="check-list">
-<li><b>Schedule.</b> Keep the confirmed 10-minute dispatch cron interval initially. Measure the idle gap between shot jobs during the pilot. The dispatcher remains the only job admission path.</li>
+<li><b>Schedule.</b> Dispatch runs every hour by cron and right after each finished job, so shot jobs follow each other without waiting for the cron. The dispatcher remains the only job admission path.</li>
 <li><b>GPU coordination.</b> Film jobs use ordinary resource admission: each dispatcher tick reads available VRAM and RAM and compares them with the pending kind’s configured peak. The owner intends to disable other GPU job kinds during film production, then allow active jobs to finish. Keep each film GPU kind at max_concurrent = 1 initially. Avoid holding GPU resources during human review.</li>
 <li><b>ComfyUI API.</b> Access the loopback service via SSH. Submit a pinned workflow, checkpoint its prompt_id, check queue/history and stage results on the NAS. <a href="https://docs.comfy.org/development/comfyui-server/comms_routes">ComfyUI routes</a></li>
 <li><b>Human actions.</b> Under the shot lock, save the approval and submit the next chain with deterministic job keys. If a UI action is interrupted between the file write and job submission, retry the same approval and reconcile missing jobs idempotently. The existing rule that a handler does not enqueue other jobs is preserved.</li>
@@ -701,7 +701,7 @@ state/
  <div class="row" role="row"><strong>audiobook_render</strong><span><span class="ml">VRAM</span>4 GiB</span><span class="basis"><span class="ml">WSL RAM</span>3 GiB · existing configuration</span></div>
 </div>
 <p>These numbers are proposed conservative <code>peak</code> admission thresholds, pending a local benchmark. A third-party RTX 4080 cold FLUX.2 Klein 4B test reported about 12.1 GiB peak VRAM. Wan 2.2 5B supports native memory offloading, and the intentionally conservative threshold budgets headroom for our 720p production workflow. <a href="https://noxengine.dev/benchmarks/benchmark4080/">RTX 4080 FLUX benchmark</a> · <a href="https://docs.comfy.org/tutorials/video/wan/wan2_2">Wan 2.2 workflow</a></p>
-<p>Measure peak GPU memory and WSL available RAM through model loading, denoising, decoding and preview export on the three representative test shots. Update jobs.json from observed peaks plus margin. Since probes are snapshots and a running job can allocate more memory later, manually dedicate the GPU during pilot production. The dispatcher still checks real free resources when any other GPU kind is enabled.</p>
+<p>Measure peak GPU memory and WSL available RAM through model loading, denoising, decoding and preview export on the first generated shots. Update jobs.json from observed peaks plus margin. Since probes are snapshots and a running job can allocate more memory later, manually dedicate the GPU during pilot production. The dispatcher still checks real free resources when any other GPU kind is enabled.</p>
 </section>
 <section id="review">
 <div class="sec-head"><p class="ve-label">Review experience</p><h2>One review inbox, with approvals grouped by scene</h2></div>
@@ -766,7 +766,7 @@ POST /api/jobs/{id}/retry</code></pre>
 <div class="phase-list">
 <article><h3>1. Reproducible GPU setup</h3><p>Verify actual physical-disk free space, pin ComfyUI and model revisions. Generate a face reference, a reference-conditioned keyframe and a short local clip. Measure time, VRAM, system RAM and quality.</p></article>
 <article><h3>2. Durable jobs and approvals</h3><p>Register film kinds with the existing job kernel, define versioned file contracts and test checkpoint recovery. Simulate worker interruption, duplicate claim, stale approval and a rejected take. Expose CLI status and retry.</p></article>
-<article><h3>3. Review UI and 3-shot scene</h3><p>Build the NAS review inbox and media player. Generate three representative approved storyboard shots. Test per-take rejection, retake, whole scene approval, reboot recovery and final merge.</p></article>
+<article><h3>3. Review UI and 3-shot scene</h3><p>Build the NAS review inbox and media player. Generate videos for the approved storyboard shots, one at a time. Test per-take rejection, retake, whole scene approval, reboot recovery and final merge.</p></article>
 <article><h3>4. Chapter 1 pilot</h3><p>Complete the 3–4 minute episode after validating the review process and resource admission. Calibrate timings and retention, then plan the next chapter using the reusable cast.</p></article>
 </div>
 <figcaption>The architecture choices are recorded. The proposed implementation phases will be validated during the Chapter 1 pilot.</figcaption>
@@ -777,7 +777,7 @@ POST /api/jobs/{id}/retry</code></pre>
 <p><b>Confirmed:</b> reuse the existing state/jobs.sqlite3 jobs table and dispatcher, with no additional database table. Preserve the v001/k001/t001 directory structure.</p>
 <p><b>Confirmed review interface:</b> NAS FastAPI app with Tailscale Serve. <b>Confirmed retention:</b> 14 days after final approval, then clean unreferenced files.</p>
 <p><b>GPU scheduling feedback:</b> estimate each film kind's resource peak and use the existing dispatcher to check live free resources. In practice the owner intends to dedicate the GPU manually by disabling other GPU job kinds and letting existing work finish. Exact peak thresholds remain subject to measurement.</p>
-<p><b>Dispatcher interval:</b> keep the existing 10-minute cron tick initially. Measure queue delay during the pilot before considering changes.</p>
+<p><b>Dispatcher interval:</b> hourly cron, plus a tick right after each finished job and after each review action.</p>
 
 </section>
 <section class="sources" aria-label="Sources">
@@ -1162,50 +1162,5 @@ window.veReply?.page();
 document.documentElement.dataset.veKit = "ready";
 }
 </script>
-<style data-artifact-theme>
-.artifact-theme{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;
-  margin:0 0 .75rem;color:var(--text-dim,#666);font:inherit;font-size:.875rem}
-.artifact-theme select{font:inherit;color:var(--text,#222);background:var(--surface,#eee);
-  border:1px solid var(--border-bright,#aaa);border-radius:4px;padding:.35rem .5rem}
-@media print{.artifact-theme{display:none}}
-</style>
-<script data-artifact-theme>(() => {
-  const root = document.documentElement, rules = [];
-  const walk = list => { for (const r of list) {
-    if (r.media && /prefers-color-scheme/.test(r.media.mediaText)) {
-      rules.push([r, r.media.mediaText]);
-    }
-    if (r.cssRules) walk(r.cssRules);
-  } };
-  for (const s of document.styleSheets) {
-    try { walk(s.cssRules); } catch { /* cross-origin stylesheet */ }
-  }
-  const apply = () => {
-    const t = root.dataset.theme, forced = t === "dark" || t === "light";
-    for (const [r, was] of rules) {
-      r.media.mediaText = !forced ? was : was.replace(
-        /\(prefers-color-scheme:\s*(\w+)\)/g,
-        (_, want) => want === t ? "(min-width: 0px)" : "(max-width: 0px)");
-    }
-    root.style.colorScheme = forced ? t : "light dark";
-  };
-  const storageKey = "visual-artifact-theme";
-  const control = document.createElement("label");
-  control.className = "artifact-theme";
-  control.innerHTML = 'Appearance <select aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>';
-  const select = control.querySelector("select");
-  let theme = root.dataset.theme || "system";
-  try { theme = localStorage.getItem(storageKey) || theme; } catch {}
-  if (!["system", "light", "dark"].includes(theme)) theme = "system";
-  select.value = theme;
-  root.dataset.theme = theme;
-  (document.querySelector("main header") || document.querySelector("main") || document.body).prepend(control);
-  select.addEventListener("change", () => {
-    root.dataset.theme = select.value;
-    try { localStorage.setItem(storageKey, select.value); } catch {}
-  });
-  apply();
-  new MutationObserver(apply).observe(root, {attributes: true, attributeFilter: ["data-theme"]});
-})()</script>
 </body>
 </html>

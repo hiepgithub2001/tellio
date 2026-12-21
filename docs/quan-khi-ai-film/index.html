@@ -506,7 +506,7 @@ header .pilot-meta{font-size:14px;color:var(--text-dim);margin:var(--s-2) 0}
       <li data-n="2/7">Generate reusable reference sheets and character voices, then approve them as one group. Subsequent episodes reuse these assets. <b>Human: 20–40 min · automated work: 22–56 min.</b></li>
       <li data-n="3/7">Generate inexpensive candidate keyframes using the structured shot list and approved series references. <b>Human: none · automated work: 25–65 min.</b></li>
       <li data-n="4/7">Review each scene’s storyboard as a batch, then request changes only for individual shots. Approved shot revisions become eligible for rendering. <b>Human: 15–30 min · corrections: 10–20 min.</b></li>
-      <li data-n="5/7">After three representative test shots, the NAS queues approved shot revisions for Wan scene by scene. Use free cloud credits only if local quality requires it. <b>Human: none during batch rendering · automated work: 3–6 h.</b></li>
+      <li data-n="5/7">Each approved storyboard queues its video at once, and the NAS makes the videos one at a time. Use free cloud credits only if local quality requires it. <b>Human: none during batch rendering · automated work: 3–6 h.</b></li>
       <li data-n="6/7">As each scene’s clips become available, watch every generated video clip and approve or reject its specific take. Re-render rejected shots from your feedback. <b>Human: 25–45 min · automated work: 1 h 40 min–3 h 30 min.</b></li>
       <li data-n="7/7">Assemble only individually approved video takes, voice, effects, sound and subtitles. You watch and approve the full merged video. <b>Human: 5–10 min · automated work: 23–60 min.</b></li>
     </ol>
@@ -516,7 +516,7 @@ header .pilot-meta{font-size:14px;color:var(--text-dim);margin:var(--s-2) 0}
 </figure>
 <section id="approval" aria-labelledby="approval-title">
 <div class="sec-head"><p class="ve-label">Before GPU rendering</p><h2 id="approval-title">Approve the storyboard, scene by scene</h2></div>
-<p>Codex prepares a visual review pack with one or more candidate stills for every proposed shot, grouped in story order. Review each of the five scenes as a separate batch, grouped in story order. After the three representative test shots are approved, each approved shot can enter the video queue without waiting for unrelated storyboard corrections.</p>
+<p>Codex prepares a visual review pack with one or more candidate stills for every proposed shot, grouped in story order. Review each of the five scenes as a separate batch, grouped in story order. Approving a shot's storyboard puts its video in the queue at once, without waiting for other shots or unrelated storyboard corrections.</p>
 <figure>
 <div class="approval-checks" data-ref="approval">
   <div><b>Keyframe and identity</b><span>Inspect the actual image, approved character references, face, wardrobe, age, props and setting.</span></div>
@@ -537,7 +537,7 @@ header .pilot-meta{font-size:14px;color:var(--text-dim);margin:var(--s-2) 0}
 <figcaption>Use the inexpensive storyboard review to prevent avoidable GPU retakes before the first video batch.</figcaption>
 </figure>
 <p>Approval belongs to a specific version of the shot, including the keyframe, cast and location references, action, camera direction and duration. Changing those creative inputs sends that shot back to the storyboard review. Approved shots become eligible for the GPU queue.</p>
-<p>For the experimental pilot, render three approved representative shots first (a close-up, multi-character scene and difficult motion). Review these motion tests before releasing the rest. A successful test clip can be part of the final cut. Budget additional time only if an extra preview or different settings are needed.</p>
+<p>There is no separate test batch: each approved storyboard queues its video at once, and every generated clip can be part of the final cut. Budget additional time only if an extra preview or different settings are needed.</p>
 </section>
 <section id="estimate" aria-labelledby="estimate-title">
 <div class="sec-head"><p class="ve-label">Automation-first target</p><h2 id="estimate-title">Human review takes 70–135 minutes per pilot</h2></div>
@@ -568,7 +568,7 @@ header .pilot-meta{font-size:14px;color:var(--text-dim);margin:var(--s-2) 0}
 <div class="approval-checks">
   <div><b>1. Story, cast and voices · 25–50 min</b><span>Approve series resources and the script together. Reuse approved resources across episodes.</span></div>
   <div><b>2. Storyboard · 15–30 min</b><span>Required review of all intended shots before the GPU renders video. Batch approval by scene, selective still-image corrections.</span></div>
-  <div><b>3. Every generated video · 25–45 min</b><span>Watch and approve or reject each take, including newly rendered retakes. Review the first three representative clips before releasing the full pilot batch.</span></div>
+  <div><b>3. Every generated video · 25–45 min</b><span>Watch and approve or reject each take, including newly rendered retakes. Each approved storyboard queues its video; there is no separate test batch.</span></div>
   <div><b>4. Final video · 5–10 min</b><span>Required: watch the complete episode and approve it before publication.</span></div>
 </div>
 <p><b>Recurring episodes target 50–95 minutes of human time</b> when the cast, voices, locations, effects and workflow are already approved. New assets and difficult scenes add review time.</p>
@@ -659,7 +659,7 @@ header .pilot-meta{font-size:14px;color:var(--text-dim);margin:var(--s-2) 0}
   <div><b>Request retake</b><span>Save a reason, such as face drift, motion or camera. Queue a revised take and review it after rendering.</span></div>
 </div>
 <div class="next-gates" aria-label="Pilot approval milestones"><span>Approve storyboard</span><span>Approve every video shot</span><span>Approve full merged video</span></div>
-<figcaption>Inspect the first three representative clips before releasing the full pilot batch. The review queue presents the remaining takes scene by scene, and each accepted take must have explicit human approval. Assemble the film only after every shot has an approved video version, then watch the merged episode.</figcaption>
+<figcaption>Each approved storyboard queues its video at once, and the videos are made one at a time. The review queue presents the takes scene by scene, and each accepted take must have explicit human approval. Assemble the film only after every shot has an approved video version, then watch the merged episode.</figcaption>
 </figure>
 </section>
 <section id="decisions" aria-labelledby="decisions-title">
@@ -1055,50 +1055,5 @@ window.veReply?.page();
 document.documentElement.dataset.veKit = "ready";
 }
 </script>
-<style data-artifact-theme>
-.artifact-theme{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;
-  margin:0 0 .75rem;color:var(--text-dim,#666);font:inherit;font-size:.875rem}
-.artifact-theme select{font:inherit;color:var(--text,#222);background:var(--surface,#eee);
-  border:1px solid var(--border-bright,#aaa);border-radius:4px;padding:.35rem .5rem}
-@media print{.artifact-theme{display:none}}
-</style>
-<script data-artifact-theme>(() => {
-  const root = document.documentElement, rules = [];
-  const walk = list => { for (const r of list) {
-    if (r.media && /prefers-color-scheme/.test(r.media.mediaText)) {
-      rules.push([r, r.media.mediaText]);
-    }
-    if (r.cssRules) walk(r.cssRules);
-  } };
-  for (const s of document.styleSheets) {
-    try { walk(s.cssRules); } catch { /* cross-origin stylesheet */ }
-  }
-  const apply = () => {
-    const t = root.dataset.theme, forced = t === "dark" || t === "light";
-    for (const [r, was] of rules) {
-      r.media.mediaText = !forced ? was : was.replace(
-        /\(prefers-color-scheme:\s*(\w+)\)/g,
-        (_, want) => want === t ? "(min-width: 0px)" : "(max-width: 0px)");
-    }
-    root.style.colorScheme = forced ? t : "light dark";
-  };
-  const storageKey = "visual-artifact-theme";
-  const control = document.createElement("label");
-  control.className = "artifact-theme";
-  control.innerHTML = 'Appearance <select aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>';
-  const select = control.querySelector("select");
-  let theme = root.dataset.theme || "system";
-  try { theme = localStorage.getItem(storageKey) || theme; } catch {}
-  if (!["system", "light", "dark"].includes(theme)) theme = "system";
-  select.value = theme;
-  root.dataset.theme = theme;
-  (document.querySelector("main header") || document.querySelector("main") || document.body).prepend(control);
-  select.addEventListener("change", () => {
-    root.dataset.theme = select.value;
-    try { localStorage.setItem(storageKey, select.value); } catch {}
-  });
-  apply();
-  new MutationObserver(apply).observe(root, {attributes: true, attributeFilter: ["data-theme"]});
-})()</script>
 </body>
 </html>
