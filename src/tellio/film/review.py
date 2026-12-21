@@ -3,7 +3,7 @@
 import time
 from pathlib import Path
 
-from tellio.adapters.config import load_config
+from tellio.adapters.config import ROOT, load_config
 from tellio.film.project import immutable, is_narration, next_id, object_hash, read, review_assets, save
 
 
@@ -45,7 +45,8 @@ def asset_payload(project, asset, selected):
 
 def voice_options():
     config = load_config("voice.json")
-    return list(dict.fromkeys([config["voice"], *config.get("candidates", []),
+    cloned = [path.stem for path in sorted((ROOT / "voices").glob("*.wav")) if path.is_file()]
+    return list(dict.fromkeys([config["voice"], *cloned, *config.get("candidates", []),
                               *(voice for voices in config.get("groups", {}).values() for voice in voices)]))
 
 

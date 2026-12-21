@@ -150,6 +150,19 @@ class FilmTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
 
+    def test_voice_candidates_include_local_clones(self):
+        voices = self.root / "voices"
+        voices.mkdir()
+        (voices / "basic.wav").touch()
+        (voices / "cdwhy.wav").touch()
+        (voices / "ignored.txt").touch()
+        with patch.object(review, "ROOT", self.root):
+            options = review.voice_options()
+        self.assertEqual(options[0], "cdwhy")
+        self.assertIn("basic", options)
+        self.assertEqual(options.count("cdwhy"), 1)
+        self.assertNotIn("ignored", options)
+
     def test_api_auth_and_media_path(self):
         self.prepare()
         app = create_app(self.project.root, self.store.path, "owner@example.test")
