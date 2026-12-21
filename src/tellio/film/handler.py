@@ -2,7 +2,7 @@
 
 from tellio.adapters import comfyui, flow_browser
 from tellio.adapters.config import load_config
-from tellio.film import assembly, generation, planning, review
+from tellio.film import assembly, generation, planning, review, upscale
 from tellio.film.project import Project
 from tellio.kernel.clock import now
 from tellio.kernel.job import Done, Fatal, Retry
@@ -37,9 +37,9 @@ class FilmHandler(Handler):
                 return str(waiting)
             except (ValueError, KeyError, FileNotFoundError, StopIteration):
                 pass   # the job itself reports a broken input
-        if self.kind in ("film_reference", "film_keyframe", "film_clip"):
+        if self.kind in ("film_reference", "film_keyframe", "film_clip", "film_upscale"):
             cfg = load_config("film.json")
-            if generation.uses_local(job, cfg) and not comfyui.available(cfg["comfy_port"]):
+            if (self.kind == "film_upscale" or generation.uses_local(job, cfg)) and not comfyui.available(cfg["comfy_port"]):
                 return "ComfyUI is not ready on the GPU PC"
         return None
 
@@ -73,5 +73,5 @@ def plan(project, job, ctx):
 OPERATIONS = {
     "film_plan": plan, "film_reference": generation.reference, "film_voice": generation.voice,
     "film_keyframe": generation.keyframe, "film_clip": generation.clip,
-    "film_check": assembly.check, "film_merge": assembly.merge,
+    "film_check": assembly.check, "film_merge": assembly.merge, "film_upscale": upscale.gpu_take,
 }

@@ -128,6 +128,39 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(paid.calls, [("1080p", True), ("720p", False)])   # never the paid option
         gpu.assert_called_once_with(self.root / "clip-720p.mp4", target, cfg, "tellio/1")
 
+    def test_the_gpu_upscale_button_replaces_the_take_and_asks_for_approval_again(self):
+        p = self.project
+        self.prepare()
+        self.approve_stills()
+        check = self.complete_take("001")
+        review.review_take(p, self.store, "001", "001", 1, "approve")
+        sel = p.selection("001", "001")
+        review.review_take(p, self.store, "001", "001", len(sel["reviews"]), "upscale")
+        job = self.jobs("film_upscale")[0]
+        self.assertEqual(job.payload, review.take_payload(p, "001", "001", sel))
+        load_kinds(["film_upscale"])
+        directory = p.take_dir(job.payload)
+        clip = directory / "clip.mp4"
+        clip.write_bytes(b"media")
+        save(directory / "result.json", {"artifact": p.manifest(clip), "provider": "flow"})
+
+        def gpu(source, target, cfg, prefix):
+            self.assertEqual(source, clip)
+            target.write_bytes(b"1080p")
+
+        rebuilt = []
+        with patch.object(upscale, "gpu_upscale", gpu), \
+                patch.object(assembly, "check", lambda project, job, ctx: rebuilt.append(job.id)):
+            upscale.gpu_take(p, job, Context(self.store, job))
+        self.assertEqual(rebuilt, [check.id])
+        self.assertEqual(((directory / "clip.mp4").read_bytes(), (directory / "clip-720p.mp4").read_bytes()),
+                         (b"1080p", b"media"))
+        self.assertEqual(read(directory / "result.json")["upscale"], "gpu")
+        sel = p.selection("001", "001")
+        self.assertEqual((sel["take_approved"], sel["upscale"]), (None, "gpu"))
+        with self.assertRaisesRegex(ValueError, "already upscaled"):
+            review.review_take(p, self.store, "001", "001", len(sel["reviews"]), "upscale")
+
     def test_approval_retake_and_final_export(self):
         p = self.project
         self.assertFalse(self.jobs("film_clip"))

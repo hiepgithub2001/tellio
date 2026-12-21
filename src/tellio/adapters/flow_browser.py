@@ -338,6 +338,16 @@ class Client:
             self.page.wait_for_timeout(2000)
         raise TimeoutError("Flow generation is still unfinished")
 
+    def _only_generated_video(self, asset):
+        """Older takes stored the video's signed /asb/ link, which Flow re-signs on each page load. Each take
+        has its own project, so its video is the project's one generated video; None when that is unclear."""
+        if "/asb/" not in asset:
+            return None
+        videos = [tile for tile in self.page.locator(TILE).all()
+                  if tile.locator(f'button[aria-label="{GENERATED}"]').count() and tile.evaluate(
+                      "t => !!t.querySelector('flow-video-tile, video') || /video|play_circle/.test(t.innerText)")]
+        return videos[0] if len(videos) == 1 else None
+
     def download(self, asset, target, resolution, upscaled=False):
         """Save a generated result with its tile's Download button. Flow's Download gives the
         generated size (2K here) in one click; it no longer offers an "original size" menu.
@@ -351,7 +361,9 @@ class Client:
         try:
             tile.wait_for(state="visible", timeout=15000)
         except BrowserTimeout as error:
-            raise Unavailable("Flow result is not in the project") from error
+            tile = self._only_generated_video(asset)
+            if tile is None:
+                raise Unavailable("Flow result is not in the project") from error
         if not tile.locator(f'button[aria-label="{GENERATED}"]').count():   # hidden until hover: not by role
             raise Unavailable("Flow asset is an uploaded reference, not a generated result")
         tile.hover(force=True)

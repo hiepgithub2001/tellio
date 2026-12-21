@@ -182,6 +182,21 @@ class FlowPageTests(unittest.TestCase):
         with self.assertRaisesRegex(fb.CostsCredits, "costs credits"):
             self.client.download("vid-1", Path(self.tmp.name) / "paid.mp4", "1080p", upscaled=True)
 
+    def test_an_old_signed_link_falls_back_to_the_projects_only_generated_video(self):
+        # Older takes stored the signed /asb/ link; Flow re-signs it on each load, so it no longer matches.
+        data = png("green", (32, 18))
+        video = (f'<flow-tile-container style="display:block"><img class="image" '
+                 f'src="data:image/png;base64,{data}"><flow-video-tile></flow-video-tile>'
+                 '<button aria-label="Reuse prompt">Reuse prompt</button>'
+                 f'<button aria-label="Download" onclick="save(\'{data}\', \'v.mp4\')">download</button>'
+                 '</flow-tile-container>')
+        self.show(video, tile("up-1", "gray", generated=False, name="still.png"))
+        target = Path(self.tmp.name) / "old.mp4"
+        self.client.download("https://flow.google.com/asb/OLDSIGNATURE", target, "720p")
+        self.assertTrue(target.stat().st_size)
+        with self.assertRaisesRegex(fb.Unavailable, "not in the project"):
+            self.client.download("gen-missing", target, "720p")   # a media id never guesses
+
     def test_download_refuses_an_uploaded_reference(self):
         self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
         with self.assertRaisesRegex(fb.Unavailable, "uploaded reference"):

@@ -446,6 +446,10 @@ def review_take(project, store, scene, shot, expected, verdict, feedback="", del
             item, _ = result(store, "film_check", audio_payload(payload, sel), project)
             if verdict == "approve":
                 sel["take_approved"] = item["artifact"]
+            elif verdict == "upscale":
+                if sel.get("upscale") == "gpu":
+                    raise ValueError("This video is already upscaled on the GPU")
+                enqueue(store, "film_upscale", payload, priority=1)
             elif verdict == "reject" and feedback.strip():
                 extra = sum(sum(event["verdict"] == "take:reject" for event in project.selection(s, sh["id"])["reviews"])
                             for s, sh in project.shots())

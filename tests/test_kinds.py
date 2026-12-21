@@ -28,7 +28,7 @@ from tellio.kinds.youtube_upload import plan  # noqa: E402
 from tellio.shared.video import mp4_path, srt_path  # noqa: E402
 
 KINDS = ["fetch_truyenfull", "fetch_youtube", "import_pdf", "whisper_subtitles", "audiobook_render", "youtube_upload", "film_dubbing",
-         "film_plan", "film_reference", "film_voice", "film_keyframe", "film_clip", "film_check", "film_merge"]
+         "film_plan", "film_reference", "film_voice", "film_keyframe", "film_clip", "film_check", "film_merge", "film_upscale"]
 load_kinds(KINDS)
 CFG = {"privacy": "private"}
 

@@ -37,3 +37,40 @@ def gpu_upscale(source, target, cfg, prefix):
         client.post("free", {"unload_models": True, "free_memory": True})
     if not duration(target) or "Video:" not in info(target) or duration(target) < duration(source) - 0.25:
         raise RuntimeError("GPU upscale returned an incomplete video")
+
+
+def gpu_take(project, job, ctx):
+    """The review page's "Upscale on local GPU": Real-ESRGAN the take's 720p original (kept as clip-720p.mp4),
+    put it in place of clip.mp4, rebuild the preview, and ask for the video's approval again."""
+    from tellio.adapters.config import load_config
+    from tellio.adapters.ffmpeg import part
+    from tellio.film import assembly, review
+    from tellio.film.project import read, save
+    from tellio.kernel.context import Context
+    p, cfg = job.payload, load_config("film.json")
+    directory = project.take_dir(p)
+    result = read(directory / "result.json")
+    clip = project.verify(result["artifact"])
+    original = directory / "clip-720p.mp4"
+    source = original if original.exists() else clip
+    gpu_upscale(source, part(clip), cfg, f"tellio/upscale/{p['scene']}-{p['shot']}-{p['take']}")
+    if not original.exists():
+        clip.replace(original)
+    part(clip).replace(clip)
+    save(directory / "result.json", {**result, "artifact": project.manifest(clip), "upscale": "gpu",
+                                     "original_720p": project.manifest(original)})
+    with project.lock():
+        sel = project.selection(p["scene"], p["shot"])
+        check = review.completed(ctx.store, "film_check", review.audio_payload(review.take_payload(
+            project, p["scene"], p["shot"], sel), sel))
+    if check is not None:   # otherwise the check has not run yet and will use the new clip
+        assembly.check(project, check, Context(ctx.store, check))
+    with project.lock():
+        sel = project.selection(p["scene"], p["shot"])
+        sel.update(take_approved=None, upscale="gpu")
+        review.record(project.selection_path(p["scene"], p["shot"]), sel, "upscaled-1080", "gpu")
+        state = project.state()
+        if state.get("export") and state["export"].get("approved"):
+            state["export"]["approved"] = False
+            save(project.folder / "episode.json", state)
+    ctx.save(output=project.relative(clip))

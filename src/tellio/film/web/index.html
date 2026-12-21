@@ -907,7 +907,7 @@
         if (video) {
           body += `${textInput("take-" + id, "Reason or improved motion for retake", sel.revision)}
             ${shot.speaker && shot.dialogue ? `<label>Line on the retake<select id="delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>` : ""}
-            ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}`;
+            ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}${sel.upscale === "gpu" ? "<small>Upscaled to 1080p on the GPU</small>" : btn("Upscale on local GPU", "take-upscale", ids)}`;
         }
         body += `<details><summary>Revise storyboard, duration or dialogue</summary>
           ${textInput("revise-" + id, "Reason for revision", sel.revision)}
@@ -1257,6 +1257,7 @@
             break;
           case "take-approve":
           case "take-reject":
+          case "take-upscale":
             post("/takes", {
               ...detail,
               verdict: d.action.split("-")[1],

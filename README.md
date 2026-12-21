@@ -766,6 +766,11 @@ and upscales it in ComfyUI on the GPU PC (`workflows/film/upscale-video.api.json
 take's `result.json` records which (`upscale`: `flow` or `gpu`). The review preview is built at the export size,
 so you approve what ships.
 
+Each video on the review page also has **Upscale on local GPU**. It queues a `film_upscale` job: Real-ESRGAN
+on the take's 720p original (kept as `clip-720p.mp4`), in place of `clip.mp4`; then the preview is rebuilt and
+the video needs approving again. Older takes stored Flow's signed `/asb/` link, which Flow re-signs on each page
+load; their download then uses the project's one generated video (each take has its own Flow project).
+
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
 in each scene. Three approved representative video takes unlock the remaining videos. Review
 individual generated takes before the merge. An approved final export is recorded separately.
