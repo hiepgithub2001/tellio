@@ -487,14 +487,36 @@ class ExecutorTests(Base):
     def test_missing_job(self):
         self.assertIsNone(executor.execute(self.store, self.kinds, 999))
 
-    def test_a_tick_runs_right_after_done_only(self):
-        ticks = []
-        for result in (Done(), Retry(time.time() + 60, "net"), Fatal("bad"), RuntimeError("boom")):
+    def test_a_tick_runs_after_done_and_when_a_retry_is_due(self):
+        ticks, due = [], []
+        at = time.time() + 60
+        for result in (Done(), Retry(at, "net"), Fatal("bad"), RuntimeError("boom")):
             job = self.add()
             RESULTS[job] = result
             self.store.claim(job)
-            executor.execute(self.store, self.kinds, job, after_done=lambda job=job: ticks.append(job))
+            with redirect_stderr(io.StringIO()):
+                executor.execute(self.store, self.kinds, job, after_done=lambda job=job: ticks.append(job),
+                                 after_retry=due.append)
         self.assertEqual(len(ticks), 1)
+        # A Retry and a crash (which becomes a Retry) both ask for a tick when due.
+        self.assertEqual(due[0], at)
+        self.assertEqual(len(due), 2)
+
+    def test_cli_ticks_when_a_retry_is_due_after_letting_the_job_lock_go(self):
+        from tellio import cli
+        log, slept, ran = self.root / "logs" / "dispatch.log", [], []
+        fd = try_lock(self.root / "job.lock")
+        with patch.object(cli.paths, "DISPATCH_LOG", log), \
+                patch.object(cli, "_dispatch", lambda store, wait: ran.append(wait)):
+            cli._tick_when_due(self.store, time.time() + 2 * 3600, fd, sleep=slept.append)
+            self.assertEqual((slept, ran), ([], []))           # far off: cron's tick takes it
+            cli._tick_when_due(self.store, time.time() + 60, fd, sleep=slept.append)
+        self.assertAlmostEqual(slept[0], 61, delta=2)
+        self.assertEqual(ran, [60])
+        self.assertIn("after a retry is due:", log.read_text(encoding="utf-8"))
+        other = try_lock(self.root / "job.lock")               # the job lock was let go
+        self.assertIsNotNone(other)
+        os.close(other)
 
     def test_a_failing_tick_does_not_undo_done(self):
         job = self.add()

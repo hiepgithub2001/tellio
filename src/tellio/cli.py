@@ -1,14 +1,17 @@
 """Unified command line for the pipeline and the NAS job dispatcher."""
 
 import argparse
+import os
 import runpy
 import sys
+import time
 import json
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 from tellio.kernel import paths
+from tellio.kernel.clock import now
 
 
 COMMANDS = {
@@ -67,17 +70,34 @@ def _dispatch(store, wait=0, only=None, dry_run=False):
 def _exec(store, args):
     from tellio.kernel.executor import execute
     _, kinds = _kinds()
-    # args.lock_fd is the job lock inherited from the dispatcher: it stays open until we exit.
-    execute(store, kinds, args.id, after_done=lambda: _tick_now(store))
+    # args.lock_fd is the job lock inherited from the dispatcher: it stays open until we exit, or until
+    # a retry lets it go to tick when it is due.
+    execute(store, kinds, args.id, after_done=lambda: _tick_now(store),
+            after_retry=lambda at: _tick_when_due(store, at, args.lock_fd))
 
 
-def _tick_now(store):
+RETRY_TICK_MAX = 30 * 60
+
+
+def _tick_when_due(store, at, lock_fd, sleep=time.sleep):
+    """After a Retry, tick when it is due, so the queue does not wait for the hourly cron. Retries due
+    in more than 30 minutes are left to cron. The job lock is let go first: the tick must claim it."""
+    delay = at - now()
+    if delay > RETRY_TICK_MAX:
+        return
+    if lock_fd is not None:
+        os.close(lock_fd)
+    sleep(max(0.0, delay) + 1)
+    _tick_now(store, "after a retry is due:")
+
+
+def _tick_now(store, why="after a job is done:"):
     """A tick right after a job is done, logged with cron's ticks. It shares cron's lock and waits
     up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for an hour."""
     from contextlib import redirect_stdout
     paths.DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(paths.DISPATCH_LOG, "a", encoding="utf-8") as log, redirect_stdout(log):
-        print("after a job is done:", flush=True)
+        print(why, flush=True)
         _dispatch(store, wait=60)
 
 

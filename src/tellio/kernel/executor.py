@@ -9,9 +9,10 @@ from .job import Done, Fatal, Retry
 from .registry import HANDLERS
 
 
-def execute(store, kinds: dict, job_id: int, after_done=None):
+def execute(store, kinds: dict, job_id: int, after_done=None, after_retry=None):
     """Run one job. The job lock was inherited from the dispatcher and is held until exit.
-    after_done(): called when the job ends Done (the CLI runs a tick, so jobs that need it start now)."""
+    after_done(): called when the job ends Done (the CLI runs a tick, so jobs that need it start now).
+    after_retry(at): called when it ends Retry, with the time the retry is due (the CLI ticks then)."""
     job = store.get(job_id)
     if job is None:
         print(f"No job {job_id}.", flush=True)
@@ -31,9 +32,11 @@ def execute(store, kinds: dict, job_id: int, after_done=None):
             outcome = Retry(now() + delay, f"{type(e).__name__}: {e}"[:1500])
     store.finish(job_id, outcome)
     ctx.log(f"end: {outcome}")
-    if isinstance(outcome, Done) and after_done:
+    follow = (lambda: after_done()) if isinstance(outcome, Done) and after_done else \
+        (lambda: after_retry(outcome.after)) if isinstance(outcome, Retry) and after_retry else None
+    if follow:
         try:
-            after_done()
-        except Exception:  # the job is done either way; cron's tick starts the next ones
+            follow()
+        except Exception:  # the outcome is stored either way; cron's tick starts the next ones
             traceback.print_exc()
     return outcome
