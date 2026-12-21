@@ -260,6 +260,14 @@ class FilmTests(unittest.TestCase):
                                   "Body", [target], phase="body")
         self.assertNotEqual(self.store.get(job.id).checkpoint.get("body", {}).get("provider"), "local")
 
+    def test_speech_direction_names_the_speaker_and_line_length(self):
+        names = {"vuong": "Vương Trạch Vinh"}
+        said = generation.speech_direction({"dialogue": "Cảm ơn.", "speaker": "vuong"}, names, 1.73)
+        self.assertIn('Vương Trạch Vinh speaks one short line in Vietnamese: "Cảm ơn."', said)
+        self.assertIn("lasting about 1.7 s", said)
+        for spec in ({"dialogue": "Ba năm trôi qua."}, {"dialogue": "", "speaker": "vuong"}):  # narration, silence
+            self.assertEqual(generation.speech_direction(spec, names, 2), "No one speaks on camera; mouths stay closed.")
+
     def test_flow_admission_does_not_require_gpu(self):
         cfg = {**generation.load_config("film.json"), "video_provider": "flow"}
         load_kinds(["film_clip"])

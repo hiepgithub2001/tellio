@@ -9,7 +9,7 @@ from PIL import Image
 
 from tellio.adapters import comfyui, flow_browser, gpu
 from tellio.adapters.config import ROOT, load_config
-from tellio.adapters.ffmpeg import part
+from tellio.adapters.ffmpeg import duration, part
 from tellio.film.project import digest, object_hash, read, review_assets, save
 from tellio.film.review import reference_bindings, reference_images
 
@@ -334,6 +334,19 @@ def keyframe(project, job, ctx):
     render(project, job, ctx, target, target.with_suffix(".json"), prompt, refs)
 
 
+def speech_direction(spec, names, voice_seconds):
+    """Tell the video model who talks on camera and for how long, so the mouth moves with the line.
+    The voice is added at assembly; Flow never hears it, so this is timing, not lip sync."""
+    line = spec.get("dialogue", "").strip()
+    speaker = names.get(spec.get("speaker"))
+    if not line or not speaker:
+        return "No one speaks on camera; mouths stay closed."
+    end = "" if line[-1] in ".?!…" else "."
+    return (f'On camera, {speaker} speaks one short line in Vietnamese: "{line}"{end} {speaker}\'s lips and jaw move '
+            f"naturally with the words, starting about 0.5 s in and lasting about {voice_seconds:.1f} s, then the "
+            "mouth closes. No other character speaks. Do not add audible speech, music or subtitles.")
+
+
 def clip(project, job, ctx):
     p = job.payload
     spec = project.spec(p["scene"], p["shot"], p["version"])
@@ -347,7 +360,10 @@ def clip(project, job, ctx):
     prompt = job.checkpoint.get("prompt")
     if prompt is None:
         style = project.plan()["style"] if job.checkpoint.get("input_hash") else film_style(project)
-        prompt = f"{style}. {spec['motion']}. Preserve cast identity and wardrobe. {p.get('feedback', '')}"
+        names = {asset["id"]: asset["name"] for asset in project.plan()["assets"]}
+        audio = project.audio(p)
+        speech = speech_direction(spec, names, duration(audio) if audio.exists() else 0)
+        prompt = f"{style}. {spec['motion']}. {speech} Preserve cast identity and wardrobe. {p.get('feedback', '')}"
         ctx.save(prompt=prompt)
     target = project.take_dir(p) / "clip.mp4"
     render(project, job, ctx, target, target.with_name("result.json"), prompt, [still], spec["seconds"])
