@@ -422,13 +422,13 @@
       function takeWaiting(j, shot) {
         if (j) return waiting(j);
         const pilot = pilotProgress();
-        if (!shot.pilot && pilot.approved < pilot.total)
-          return waiting(null, `Waiting for the ${pilot.total} pilot takes (${pilot.approved}/${pilot.total} approved)`);
-        return waiting(null, "Queuing the video…");
+        return waiting(null, !shot.pilot && pilot.approved < pilot.total
+          ? `Starts after the ${pilot.total} pilot takes are approved (${pilot.approved}/${pilot.total})` : "");
       }
-      function waiting(j, empty = "Waiting for approval") {
+      function waiting(j, reason = "") {
+        // No job yet reads as Pending too; the reason, if any, goes underneath like a job's.
         const dependencies = dependencyMessage(j);
-        return `<div class="media-placeholder">${esc(labels[j?.status] || empty)}</div>${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+        return `<div class="media-placeholder">${esc(labels[j?.status] || labels.pending)}</div>${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
       }
       function reviewIds(scene, shot, sel) {
         return `data-scene="${scene}" data-shot="${shot}" data-revision="${sel.revision}"`;
