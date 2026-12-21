@@ -756,8 +756,15 @@ register with the existing kernel.
 | `film_voice` | Vietnamese VieNeu-TTS narrator voice reference, or shot audio with the approved cast/narrator voice |
 | `film_keyframe` | Reference-conditioned Flow Nano Banana 3 or FLUX storyboard stills, with measured voice timing |
 | `film_clip` | Flow Omni Flash or Wan generated take, after approval of its exact still |
-| `film_check` | FFmpeg validation, H.264 review proxy, poster and Vietnamese captions |
+| `film_check` | FFmpeg validation, 1080p H.264 review preview, poster and Vietnamese captions |
 | `film_merge` | Immutable selection of approved takes, 1080p export and Vietnamese subtitle files |
+
+Videos are kept at 1080p. A Flow take is downloaded as Flow's free "1080p Upscaled" (⋮ → Download), never an
+option that costs credits. When Flow asks for credits, the take downloads the 720p original (`clip-720p.mp4`)
+and upscales it in ComfyUI on the GPU PC (`workflows/film/upscale-video.api.json`: Real-ESRGAN x2, pinned in
+`models.json`, then lanczos to 1920×1056); `gpu_fallback` does not apply, it covers generation only. The
+take's `result.json` records which (`upscale`: `flow` or `gpu`). The review preview is built at the export size,
+so you approve what ships.
 
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
 in each scene. Three approved representative video takes unlock the remaining videos. Review

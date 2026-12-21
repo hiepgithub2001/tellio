@@ -11,6 +11,7 @@ from tellio.adapters import comfyui, flow_browser, gpu
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import duration, part
 from tellio.film.project import digest, object_hash, read, review_assets, save, with_chinese, with_audio_line
+from tellio.film import upscale
 from tellio.film.review import reference_bindings, reference_images
 
 
@@ -110,7 +111,11 @@ def render_flow(project, target, manifest_path, cfg, values, refs, seconds, prog
                     asset = client.wait(before, video=video, timeout=cfg["flow_timeout_seconds"])
                     checkpoint(stage="downloading", flow_asset=asset)
                 temporary = part(target)
-                client.download(asset, temporary, resolution)
+                if video:   # kept at 1080p: Flow's free upscale, or the GPU when Flow charges for it
+                    sized = upscale.download_1080(client, asset, temporary, cfg, values["prefix"],
+                                                  target.with_name(target.stem + "-720p.mp4"))
+                else:
+                    client.download(asset, temporary, resolution)
             if video:
                 from tellio.adapters.ffmpeg import duration as media_duration, info
                 if not media_duration(temporary) or "Video:" not in info(temporary) or media_duration(temporary) < seconds - 0.15:
@@ -125,7 +130,7 @@ def render_flow(project, target, manifest_path, cfg, values, refs, seconds, prog
             temporary.replace(target)
         save(manifest_path, {"artifact": project.manifest(target), "input_hash": fingerprint, "provider": "flow",
                              "generation": generation, "reference_hashes": ref_hashes, "flow_project_url": project_url,
-                             "flow_asset": asset})
+                             "flow_asset": asset, **({"upscale": sized} if video else {})})
     checkpoint(stage="copied", provider="flow", manifest=project.relative(manifest_path), output=project.relative(target),
                input_hash=fingerprint)
 

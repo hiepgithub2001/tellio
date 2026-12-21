@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
-from tellio.film import archive, assembly, generation, import_take, planning, review  # noqa: E402
+from tellio.film import archive, assembly, generation, import_take, planning, review, upscale  # noqa: E402
 from tellio.film import project as film_project  # noqa: E402
 from tellio.film.project import with_chinese, with_audio_line  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
@@ -102,6 +102,31 @@ class FilmTests(unittest.TestCase):
         self.store.finish(clip.id, Done())
         self.complete(job, self.project.take_dir(job.payload) / "preview.mp4")
         return job
+
+    def test_videos_are_kept_at_1080p_from_flow_or_the_gpu(self):
+        from tellio.adapters import flow_browser
+        cfg = {"export_width": 1920, "width": 1280, "height": 704, "flow_video_resolution": "720p"}
+        self.assertEqual(upscale.output_size(cfg), (1920, 1056))
+        target = self.root / "clip.mp4.part"
+
+        class Flow:
+            def __init__(self, paid):
+                self.paid, self.calls = paid, []
+
+            def download(self, asset, path, resolution, upscaled=False):
+                self.calls.append((resolution, upscaled))
+                if upscaled and self.paid:
+                    raise flow_browser.CostsCredits("costs credits")
+                path.write_bytes(b"video")
+
+        free = Flow(False)
+        self.assertEqual(upscale.download_1080(free, "vid", target, cfg, "tellio/1"), "flow")
+        self.assertEqual(free.calls, [("1080p", True)])
+        paid = Flow(True)
+        with patch.object(upscale, "gpu_upscale") as gpu:
+            self.assertEqual(upscale.download_1080(paid, "vid", target, cfg, "tellio/1", self.root / "clip-720p.mp4"), "gpu")
+        self.assertEqual(paid.calls, [("1080p", True), ("720p", False)])   # never the paid option
+        gpu.assert_called_once_with(self.root / "clip-720p.mp4", target, cfg, "tellio/1")
 
     def test_approval_retake_and_final_export(self):
         p = self.project

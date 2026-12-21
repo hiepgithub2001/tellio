@@ -160,6 +160,28 @@ class FlowPageTests(unittest.TestCase):
         with Image.open(target) as image:
             self.assertEqual((image.size, image.getpixel((0, 0))), ((24, 40), (0, 128, 0)))
 
+    def test_an_upscaled_download_takes_the_free_1080p_and_never_spends_credits(self):
+        # 21 Dec: a video's ⋮ > Download lists 270p GIF, 720p Original size, 1080p Upscaled, 4K Upscaled · 50 credits.
+        data = png("green", (32, 18))
+
+        def page(cost):
+            return (f'<flow-tile-container style="display:block"><img class="image" data-media-id="vid-1" '
+                    f'src="data:image/png;base64,{data}"><button aria-label="Reuse prompt">Reuse prompt</button>'
+                    '<button aria-label="Download">download</button>'
+                    '<button aria-label="More options" onclick="document.getElementById(\'menu\').hidden=false">more_vert'
+                    '</button></flow-tile-container>'
+                    '<div id="menu" hidden><div role="menuitem" onclick="document.getElementById(\'sizes\').hidden=false">'
+                    'downloadDownload</div><div id="sizes" hidden><div role="menuitem">720pOriginal size</div>'
+                    f'<div role="menuitem" onclick="save(\'{data}\', \'vid-1.mp4\')">1080pUpscaled{cost}</div>'
+                    '<div role="menuitem">4KUpscaled · 50 credits</div></div></div>')
+        self.show(page(""))
+        target = Path(self.tmp.name) / "clip-1080.mp4"
+        self.client.download("vid-1", target, "1080p", upscaled=True)
+        self.assertTrue(target.stat().st_size)
+        self.show(page(" · 10 credits"))
+        with self.assertRaisesRegex(fb.CostsCredits, "costs credits"):
+            self.client.download("vid-1", Path(self.tmp.name) / "paid.mp4", "1080p", upscaled=True)
+
     def test_download_refuses_an_uploaded_reference(self):
         self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
         with self.assertRaisesRegex(fb.Unavailable, "uploaded reference"):

@@ -85,7 +85,8 @@ def check(project, job, ctx):
             warnings.append("Flow made no audible line: the mouth may not move")
         elif speech[1] > spec["seconds"]:
             warnings.append("Flow's Chinese line runs past the end of the shot")
-    normalize(clip, audio, preview, spec["seconds"], cfg["width"], cfg["height"], cfg["fps"], mix)
+    # The preview is what ships: 1080p (a 1080p clip keeps its detail; an older 720p clip is resized).
+    normalize(clip, audio, preview, spec["seconds"], cfg["export_width"], cfg["export_height"], cfg["fps"], mix)
     poster = directory / "poster.jpg"
     ffmpeg("-i", str(preview), "-frames:v", "1", str(part(poster)))
     part(poster).replace(poster)

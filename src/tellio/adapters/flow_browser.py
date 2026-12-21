@@ -46,6 +46,10 @@ class Busy(RuntimeError):
     pass
 
 
+class CostsCredits(Unavailable):
+    """The option exists but the plan charges credits for it: never spend them unasked."""
+
+
 def available(url):
     try:
         return requests.get(f"{url}/json/version", timeout=3).ok
@@ -334,9 +338,11 @@ class Client:
             self.page.wait_for_timeout(2000)
         raise TimeoutError("Flow generation is still unfinished")
 
-    def download(self, asset, target, resolution):
+    def download(self, asset, target, resolution, upscaled=False):
         """Save a generated result with its tile's Download button. Flow's Download gives the
-        generated size (2K here) in one click; it no longer offers an "original size" menu."""
+        generated size (2K here) in one click; it no longer offers an "original size" menu.
+        upscaled: a video's free "1080p Upscaled" from the ⋮ → Download menu (Flow makes it on request,
+        so it takes longer); CostsCredits when the plan charges for it."""
         self.show_media()
         key = self._asset_key(asset)
         image = self.page.locator(f'img[data-media-id={json.dumps(key)}], img[src*={json.dumps(key)}], '
@@ -354,7 +360,19 @@ class Client:
             session.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": folder})
             try:
                 self.page.wait_for_timeout(800)
-                if visible(tile.get_by_role("button", name="Download", exact=True)) is not None:
+                if upscaled:
+                    self._click(tile.get_by_role("button", name="More options", exact=True), "result menu")
+                    self._click(self.page.get_by_role("menuitem").filter(has_text=re.compile("Download")),
+                                "result download")
+                    item = self.page.get_by_role("menuitem").filter(has_text="1080p").filter(has_text="Upscaled")
+                    try:
+                        item.first.wait_for(state="visible", timeout=15000)
+                    except BrowserTimeout as error:
+                        raise Unavailable("Flow offers no 1080p upscale for this result") from error
+                    if "credit" in item.first.inner_text().lower():
+                        raise CostsCredits(f"Flow's 1080p upscale costs credits: {item.first.inner_text()!r}")
+                    item.first.click()
+                elif visible(tile.get_by_role("button", name="Download", exact=True)) is not None:
                     self._click(tile.get_by_role("button", name="Download", exact=True), "result download")
                 else:
                     # A tall, narrow tile (a full-body portrait) has no room for Download: it is in the ⋮ menu.
@@ -364,7 +382,7 @@ class Client:
                                 "result download")
                     self._click(self.page.get_by_role("menuitem").filter(has_text="Original size"),
                                 "original-size download")
-                end = time.monotonic() + 180
+                end = time.monotonic() + (900 if upscaled else 180)
                 while time.monotonic() < end:
                     files = [p for p in Path(folder).iterdir()
                              if p.is_file() and not p.name.endswith((".crdownload", ".tmp"))]
