@@ -248,7 +248,7 @@ class FilmTests(unittest.TestCase):
         self.assertTrue(p.state()["export"]["approved"])
         upload = self.store.get(p.state()["export"]["upload_job"])
         self.assertEqual((upload.kind, upload.priority, upload.payload["playlist_name"], upload.payload["version"]),
-                         ("youtube_upload", 100, "Quan Khí (Phim)", "v001"))
+                         ("youtube_upload", 1, "Quan Khí (Phim)", "v001"))
         self.check_film_upload(upload)
         path = p.export_dir("v001") / "manifest.json"
         manifest = read(p.export_dir("v001") / "episode.json")

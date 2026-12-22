@@ -360,7 +360,12 @@
       .job {
         border-bottom: 1px solid var(--line);
         padding: 10px 0;
+        overflow-wrap: anywhere;
       }
+      .job-issues { margin: 8px 0; overflow-wrap: anywhere; }
+      .job-issues p { margin: 4px 0; font-size: .9rem; }
+      .job-issues details { padding: 0; border: 0; font-size: .8rem; color: var(--muted); }
+      .job-issues pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; font: inherit; }
       .job-group {
         margin: 12px 0;
       }
@@ -875,17 +880,43 @@
           ? "Waiting for " + j.waiting_on.map((id) => "#" + id).join(", ")
           : "";
       }
+      function conciseJobMessage(message) {
+        if (/\bquotaExceeded\b/i.test(message)) return "YouTube API quota exceeded";
+        if (/\buploadLimitExceeded\b/i.test(message)) return "YouTube channel upload limit reached";
+        const http = message.match(/<HttpError\s+(\d{3})\b/);
+        if (http) {
+          const reason = message.match(/['"]reason['"]:\s*['"](\w+)['"]/);
+          return `HTTP ${http[1]}${reason ? " · " + reason[1].replace(/([a-z])([A-Z])/g, "$1 $2") : ""}`;
+        }
+        const line = message.replace(/\s+/g, " ").trim();
+        return line.length > 140 ? line.slice(0, 137).trimEnd() + "…" : line;
+      }
+      function jobIssues(j) {
+        if (!j) return "";
+        const rawError = j.error || "", rawBlocked = j.blocked || "";
+        const repeatedRetry = rawError && rawBlocked.startsWith("waits until ") && rawBlocked.endsWith(` (${rawError})`);
+        const blocked = repeatedRetry
+          ? (j.status === "pending" && j.run_after > Date.now() / 1000 ? "" : rawBlocked.slice(0, -(rawError.length + 3)))
+          : rawBlocked;
+        const errorText = conciseJobMessage(rawError), blockedText = conciseJobMessage(blocked);
+        const details = [rawError !== errorText ? rawError : "", blocked !== blockedText ? blocked : ""].filter(Boolean);
+        const dependencies = dependencyMessage(j);
+        if (!errorText && !blockedText && !dependencies) return "";
+        return `<div class="job-issues">${errorText ? `<p class="${j.superseded ? "muted" : "error"}">${esc(errorText)}</p>` : ""}
+          ${dependencies ? `<p class="muted">${esc(dependencies)}</p>` : ""}
+          ${blockedText && blockedText !== errorText ? `<p class="muted">${esc(blockedText)}</p>` : ""}
+          ${details.length ? `<details><summary>Error details</summary><pre>${esc(details.join("\n\n"))}</pre></details>` : ""}</div>`;
+      }
       function waiting(j, reason = "") {
         // Show the job row as the jobs table has it; a step with no row yet says so.
-        const dependencies = dependencyMessage(j);
-        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.superseded ? "superseded" : j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.superseded ? "superseded" : j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${jobIssues(j)}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
       }
       function upscaleStatus(sel, scene, shot, ids) {
         // The take's GPU upscale: the button, its job while it runs, or the result.
         const u = job("film_upscale", { scene: scene.id, shot: shot.id, version: sel.version, keyframe: sel.keyframe, take: sel.take });
         if (sel.upscale === "gpu") return '<p class="good">Upscaled to 1080p on the local GPU · the video above is the upscaled one</p>';
         if (!u) return btn("Upscale on local GPU", "take-upscale", ids);
-        return `<div><small>GPU upscale #${u.id} · ${esc(u.status)}${u.status === "pending" ? " (waits for ComfyUI on the GPU PC)" : ""}</small>${jobMeta(u)}${u.blocked ? `<small>${esc(u.blocked)}</small>` : ""}${u.error ? `<small class="error">${esc(u.error)}</small>` : ""}${u.status === "failed" ? btn("Retry", "retry", `data-job="${u.id}"`) : ""}</div>`;
+        return `<div><small>GPU upscale #${u.id} · ${esc(u.status)}${u.status === "pending" ? " (waits for ComfyUI on the GPU PC)" : ""}</small>${jobMeta(u)}${jobIssues(u)}${u.status === "failed" ? btn("Retry", "retry", `data-job="${u.id}"`) : ""}</div>`;
       }
       let playlists = null;
       function loadPlaylists() {
@@ -897,10 +928,10 @@
         }).catch(() => { playlists = { items: [], error: "Could not list playlists" }; if (!seriesTab && tab === "final" && !playbackActive()) render(); });
       }
       function uploadPanel(exp) {
-        // "Upload to YouTube" approves the final episode and queues its upload ahead of other uploads.
+        // "Upload to YouTube" approves the final episode and queues its upload.
         const u = exp.upload_job && data.jobs.find((j) => j.id === exp.upload_job);
         if (exp.youtube_id) return `<p class="good">On YouTube: <a href="https://youtu.be/${esc(exp.youtube_id)}" target="_blank" rel="noopener">youtu.be/${esc(exp.youtube_id)}</a></p>`;
-        if (u) return `<div><small>YouTube upload #${u.id} · ${esc(u.status)}${u.status === "pending" && u.run_after * 1000 > Date.now() ? " · next try " + new Date(u.run_after * 1000).toLocaleTimeString() : ""}</small>${u.error ? `<small class="error">${esc(u.error)}</small>` : ""}<small class="muted">The dispatcher checks every two minutes and retries when eligible.</small></div>`;
+        if (u) return `<div><small>YouTube upload #${u.id} · ${esc(u.status)}</small>${jobMeta(u)}${jobIssues(u)}</div>`;
         const unapproved = Object.values(data.shots).filter((x) => !x.take_approved).length;
         if (unapproved) return `<p class="muted">Upload to YouTube appears when every video is approved: ${unapproved} of ${Object.keys(data.shots).length} still need approval. The episode is then exported again with them.</p>`;
         loadPlaylists();
@@ -956,9 +987,7 @@
                 j.payload.audio_revision ? "Audio " + j.payload.audio_revision : ""].filter(Boolean).join(" / "))}</small>
               ${jobMeta(j)}
               ${j.superseded ? '<p class="muted">Replaced by a newer revision or approval.</p>' : ""}
-              ${j.error ? `<p class="${j.superseded ? "muted" : "error"}">${esc(j.error)}</p>` : ""}
-              ${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}
-              ${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}
+              ${jobIssues(j)}
               ${j.retryable && (j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error)) ? btn("Retry", "studio-retry", `data-job="${j.id}"`) : ""}
             </div>`).join("") || '<p class="muted">No jobs with this status.</p>') +
             (group.length > limit ? btn(`Show more (${group.length - limit} remaining)`, "more-jobs", `data-status="${status}"`) : ""))}

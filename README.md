@@ -176,8 +176,8 @@ playlist (steps 2 and 4 below) first.
 chains them. Options: `--priority N` (higher starts first), `--depends-on 12,13` (start
 only after those jobs are done), `--key NAME` (adding the same key again adds nothing).
 `jobs add` and `jobs plan` are manual submissions and default to priority 0.
-System-generated jobs, including the film production workflow, default to priority 1.
-Narrator reference jobs use priority 2, and final film uploads use priority 100.
+System-generated jobs, including final film uploads, default to priority 1.
+Narrator reference jobs use priority 2.
 `jobs add` prints the new job's id, for the next job's `--depends-on`.
 
 ```bash
@@ -788,7 +788,7 @@ link is re-signed on each load and cannot find the video again in a large projec
 downloaded again from that page at any time.
 
 The final episode has no separate approve button. **Upload to YouTube** on the final panel approves the export
-and queues a `youtube_upload` job for it (payload `film: true`), ahead of the audiobook uploads, and starts
+and queues a `youtube_upload` job for it (payload `film: true`, priority 1), and starts
 the dispatcher at once. Pick one of the channel's playlists, or "New playlist…" with a name (found by name or
 created). The video is public, titled from the book and the screenplay ("Quan Khí – Tập 1: …"). It gets the
 Vietnamese subtitles (required: no `episode.srt`, no upload), a description (the screenplay's `summary_vi`, or

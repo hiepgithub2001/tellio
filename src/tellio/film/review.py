@@ -744,7 +744,7 @@ def approve_export(project, store, expected, export_version):
 
 
 def upload_export(project, store, expected, export_version, playlist_id="", playlist_name=""):
-    """The final panel's "Upload to YouTube": approve the export and queue its upload ahead of other uploads.
+    """The final panel's "Upload to YouTube": approve the export and queue its upload.
     A failed upload stays queued; the dispatcher retries it when eligible."""
     playlist_id, playlist_name = playlist_id.strip(), playlist_name.strip()
     if bool(playlist_id) == bool(playlist_name):
@@ -757,7 +757,7 @@ def upload_export(project, store, expected, export_version, playlist_id="", play
         raise ValueError("Export is out of date")
     payload = {"film": True, **base(project), "version": export_version,
                **({"playlist_id": playlist_id} if playlist_id else {"playlist_name": playlist_name})}
-    job_id, _ = store.add("youtube_upload", payload, key=key("youtube_upload", payload), priority=100)
+    job_id, _ = store.add("youtube_upload", payload, key=key("youtube_upload", payload), priority=1)
     if store.get(job_id).payload != payload:
         raise ValueError("This export is already queued for upload")
     with project.lock():
