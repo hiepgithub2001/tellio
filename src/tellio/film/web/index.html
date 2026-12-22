@@ -215,6 +215,35 @@
         height: 100%;
         object-fit: contain;
       }
+      .clip-player {
+        position: relative;
+        width: 100%;
+        container-type: inline-size;
+      }
+      .clip-caption {
+        position: absolute;
+        left: 4%;
+        right: 4%;
+        bottom: max(8%, 36px);
+        text-align: center;
+        pointer-events: none;
+        font-size: 0.85rem;
+        font-size: clamp(12px, 3cqw, 22px);
+        line-height: 1.35;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+        color: white;
+      }
+      .clip-player.paused .clip-caption {
+        bottom: max(8%, 48px);
+      }
+      .clip-caption span {
+        background: #000d;
+        padding: 2px 5px;
+        border-radius: 2px;
+        box-decoration-break: clone;
+        -webkit-box-decoration-break: clone;
+      }
       .clip-play {
         position: absolute;
         top: 50%;
@@ -682,34 +711,80 @@
       }
       function stopClip() {
         if (!activeClip) return;
-        const { video, button, close } = activeClip;
+        const { video, player, button, close, cleanupCaptions } = activeClip;
         activeClip = null;
+        cleanupCaptions?.();
         video.pause();
         video.removeAttribute("src");
         video.load();
-        video.replaceWith(button);
+        player.replaceWith(button);
         close.remove();
+      }
+      function attachClipCaptions(video, player, url) {
+        const overlay = document.createElement("div"), text = document.createElement("span");
+        overlay.className = "clip-caption";
+        overlay.hidden = true;
+        overlay.append(text);
+        player.append(overlay);
+        const track = document.createElement("track");
+        track.kind = "subtitles";
+        track.srclang = "vi";
+        track.label = "Vietnamese";
+        track.src = url;
+        video.append(track);
+        const cues = track.track;
+        cues.mode = "hidden";
+        const updateCaptions = () => {
+          text.textContent = cues.mode === "hidden" ? Array.from(cues.activeCues || [], (cue) => cue.text).join("\n") : "";
+          overlay.hidden = !text.textContent;
+        };
+        track.addEventListener("load", () => {
+          // Native fullscreen playback uses its own subtitle renderer.
+          for (const cue of Array.from(cues.cues || [])) {
+            cue.snapToLines = false;
+            cue.line = 90;
+            cue.lineAlign = "end";
+            cue.align = "center";
+            cue.size = 92;
+          }
+          updateCaptions();
+        });
+        cues.addEventListener("cuechange", updateCaptions);
+        video.textTracks.addEventListener("change", updateCaptions);
+        let nativeFullscreen = false, restoreOverlay = false;
+        const updateFullscreen = () => {
+          const fullscreen = nativeFullscreen || document.fullscreenElement === video;
+          if (fullscreen && cues.mode === "hidden") {
+            restoreOverlay = true;
+            cues.mode = "showing";
+          } else if (!fullscreen && restoreOverlay) {
+            if (cues.mode === "showing") cues.mode = "hidden";
+            restoreOverlay = false;
+          }
+          updateCaptions();
+        };
+        video.addEventListener("webkitbeginfullscreen", () => { nativeFullscreen = true; updateFullscreen(); });
+        video.addEventListener("webkitendfullscreen", () => { nativeFullscreen = false; updateFullscreen(); });
+        document.addEventListener("fullscreenchange", updateFullscreen);
+        return () => document.removeEventListener("fullscreenchange", updateFullscreen);
       }
       function playClip(button) {
         stopClip();
         const video = document.createElement("video");
+        const player = document.createElement("div");
+        player.className = "clip-player paused";
+        player.append(video);
         video.className = "media";
         video.controls = true;
         video.playsInline = true;
         video.preload = "auto";
+        video.addEventListener("play", () => player.classList.remove("paused"));
+        video.addEventListener("pause", () => player.classList.add("paused"));
         const smooth = quality === "480p" || (quality === "auto" && button.dataset.final !== "true" &&
           (matchMedia("(max-width: 600px)").matches || navigator.connection?.saveData));
         video.src = button.dataset.src + (smooth ? "?quality=480p" : "");
         if (button.dataset.poster) video.poster = button.dataset.poster;
-        if (button.dataset.captions) {
-          const track = document.createElement("track");
-          track.kind = "subtitles";
-          track.srclang = "vi";
-          track.label = "Vietnamese";
-          track.src = button.dataset.captions;
-          track.default = true;
-          video.append(track);
-        }
+        const cleanupCaptions = button.dataset.captions ? attachClipCaptions(video, player, button.dataset.captions) : null;
         video.addEventListener("error", () => {
           if (activeClip?.video !== video) return;
           stopClip();
@@ -722,9 +797,9 @@
         close.type = "button";
         close.textContent = "Close clip";
         close.addEventListener("click", stopClip);
-        button.replaceWith(video);
-        video.after(close);
-        activeClip = { video, button, close };
+        button.replaceWith(player);
+        player.after(close);
+        activeClip = { video, player, button, close, cleanupCaptions };
         video.play().catch(() => {});
       }
       function playbackActive() {
