@@ -83,8 +83,11 @@ def job_provider(job, manifest, config):
     return generation.provider(config, progress, job.kind == "film_clip")
 
 
+UPLOADS = ("ytb_clip_upload", "ytb_metadata_upload")
+
+
 def studio_job(job):
-    return (job.kind.startswith("film_") or (job.kind == "youtube_upload" and job.payload.get("film") is True)) and all(
+    return (job.kind.startswith("film_") or (job.kind in UPLOADS and job.payload.get("film") is True)) and all(
         isinstance(job.payload.get(field), str) for field in ("story", "episode"))
 
 
@@ -287,6 +290,8 @@ def series_overview(root, story, store):
             approved = sum(bool(s["take_approved"]) for s in shots.values())
             export = state.get("export") or {}
             upload = next((j for j in jobs if j.id == export.get("upload_job")), None)
+            # Its follow-up through YouTube Studio: thumbnail, playlist and subtitles.
+            details = upload and next((j for j in jobs if j.kind == "ytb_metadata_upload" and upload.id in j.depends_on), None)
             waiting = videos + stills if state["approved"] and not ref_needed else 0
             if not state["approved"]:
                 status = "Screenplay review"
@@ -294,6 +299,8 @@ def series_overview(root, story, store):
                 status = "Reference review"
             elif waiting:
                 status = "Video review" if videos else "Storyboard review"
+            elif details and details.status != "done":
+                status = "Metadata pending" if upload.checkpoint.get("youtube_id") else "Upload pending"
             elif export.get("youtube_id") or (upload and upload.status == "done"):
                 status = "Published"
             elif upload:
@@ -576,7 +583,7 @@ def create_app(root=None, database=None, owner=None):
     @app.get("/api/youtube/playlists", dependencies=auth)
     def playlists():
         from tellio.adapters import youtube
-        from tellio.kinds.youtube_upload import film
+        from tellio.kinds.ytb_clip_upload import film
         try:
             return {"playlists": film.playlists(youtube.login(interactive=False))}
         except Exception as error:   # quota or sign-in: the page still offers a new playlist by name

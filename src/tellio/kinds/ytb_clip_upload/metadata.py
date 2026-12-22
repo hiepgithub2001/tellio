@@ -1,6 +1,6 @@
 """Video titles, chapter markers and target playlists."""
 
-from tellio.adapters.config import load_config
+from tellio.shared.upload import youtube_config  # noqa: F401  (its callers import it from here)
 from tellio.shared.video import clock
 
 MIN_CHAPTER_SECONDS = 10
@@ -61,11 +61,11 @@ def has_books_and_dedicated_target(chs, cfg):
     ))
 
 
-def youtube_config(story):
-    """config/youtube.json with this story's own settings on top."""
-    cfg = load_config("youtube.json")
-    cfg.update(cfg.get("stories", {}).get(story, {}))
-    return cfg
+def clip_complete(chapters, cfg):
+    """The ytb_clip_upload job's part: the video exists and is in every playlist it belongs in."""
+    return (all(c.get("youtube_id") for c in chapters)
+            and not pending_playlists(chapters, cfg)
+            and not has_books_and_dedicated_target(chapters, cfg))
 
 
 def metadata_complete(chapters, cfg):

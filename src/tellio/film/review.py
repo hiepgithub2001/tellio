@@ -769,9 +769,12 @@ def upload_export(project, store, expected, export_version, playlist_id="", play
         raise ValueError("Export is out of date")
     payload = {"film": True, **base(project), "version": export_version,
                **({"playlist_id": playlist_id} if playlist_id else {"playlist_name": playlist_name})}
-    job_id, _ = store.add("youtube_upload", payload, key=key("youtube_upload", payload), priority=1)
+    job_id, _ = store.add("ytb_clip_upload", payload, key=key("ytb_clip_upload", payload), priority=1)
     if store.get(job_id).payload != payload:
         raise ValueError("This export is already queued for upload")
+    # The video goes up through the API (quota); its thumbnail, playlist and subtitles follow through Studio.
+    store.add("ytb_metadata_upload", payload, key=key("ytb_metadata_upload", payload),
+              depends_on=[job_id], priority=1)
     with project.lock():
         state = project.state()
         state["export"]["upload_job"] = job_id

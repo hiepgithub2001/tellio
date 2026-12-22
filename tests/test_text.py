@@ -11,7 +11,7 @@ from tellio.shared.subtitles import make_srt, pieces, stamp, shift_srt  # noqa: 
 from tellio.shared.video import clock  # noqa: E402
 from tellio.shared.split import make_blocks  # noqa: E402
 from tellio.kinds.fetch_truyenfull.truyenfull import continuous_chapter_title, group_chapter_links  # noqa: E402
-from tellio.kinds.youtube_upload.metadata import (  # noqa: E402
+from tellio.kinds.ytb_clip_upload.metadata import (  # noqa: E402
     group_metadata, has_books_and_dedicated_target, metadata, pending_playlists,
 )
 from tellio.kinds.fetch_youtube.playlist import book_title, chapter_titles  # noqa: E402

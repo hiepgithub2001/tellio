@@ -16,11 +16,28 @@ import httplib2  # noqa: E402
 from googleapiclient.errors import HttpError  # noqa: E402
 
 from fakes import FakeYouTube, http_error, make_mp4  # noqa: E402
-from tellio.adapters import storage, youtube  # noqa: E402
-from tellio.kinds.youtube_upload import publish, uploader  # noqa: E402
+from tellio.adapters import storage, studio_browser, youtube  # noqa: E402
+from tellio.kinds.ytb_clip_upload import publish, uploader  # noqa: E402
 from tellio.shared.video import mp4_path, srt_path  # noqa: E402
 
 SRT = "1\n00:00:00,000 --> 00:00:01,000\nMột.\n"
+
+
+def fake_studio(calls):
+    """A stand-in for the YouTube Studio browser that records what it was asked to do."""
+    from contextlib import contextmanager
+
+    class Studio:
+        def details(self, video_id, thumbnail=None, playlist=None):
+            calls.append(("details", video_id, bool(thumbnail), playlist))
+
+        def subtitles(self, video_id, srt):
+            calls.append(("subtitles", video_id, Path(srt).suffix))
+
+    @contextmanager
+    def connection(url=None):
+        yield Studio()
+    return connection
 
 
 class Base(unittest.TestCase):
@@ -39,7 +56,11 @@ class Base(unittest.TestCase):
         self.root = Path(tmp.name)
         self.yt = FakeYouTube()
         for p in (patch.object(storage, "ROOT", self.root), patch.object(youtube, "UPLOAD_LOCK", self.root / "upload.lock"),
-                  patch.object(uploader, "login", lambda: self.yt), patch.object(publish, "ROOT", self.root)):
+                  patch.object(uploader, "login", lambda: self.yt), patch.object(publish, "ROOT", self.root),
+                  # The API path unless a test asks for Studio, and never the real Studio browser.
+                  patch.object(uploader, "load_config", lambda name, real=uploader.load_config: {
+                      **real(name), "metadata_via": "api"}),
+                  patch.object(studio_browser, "connection", fake_studio([]))):
             p.start()
             self.addCleanup(p.stop)
         self.slug = "up"
@@ -71,8 +92,8 @@ class UploadTests(Base):
         self.assertEqual((ch["youtube_id"], ch["status"]), ("vid1", "uploaded"))
         self.assertTrue(ch["youtube_captions"] and ch["youtube_thumbnail"] and ch["youtube_playlist"])
         self.assertEqual(ch["youtube_playlist_ids"], [uploader.load_config("youtube.json")["books_playlist_id"]])
-        self.assertEqual(self.yt.names(), ["videos.insert", "captions.insert", "thumbnails.set",
-                                           "playlistItems.list", "playlistItems.insert"])
+        self.assertEqual(self.yt.names(), ["videos.insert", "thumbnails.set", "playlistItems.list",
+                                           "playlistItems.insert", "captions.insert"])
         self.yt.calls.clear()
         self.assertIn("already on YouTube", self.quiet(uploader.run, self.slug, [1]))
         self.assertEqual(self.yt.calls, [])
@@ -112,6 +133,45 @@ class UploadTests(Base):
         self.yt.replies["videos.insert"] = http_error(500)
         with self.assertRaises(HttpError):
             self.quiet(uploader.run, self.slug, [1])
+
+    def test_subtitles_go_last_so_a_spent_quota_leaves_only_them(self):
+        # 22 Dec: captions.insert (400 units) hit the daily quota after the video was up. Everything cheaper is
+        # done first, so the video is already in its playlist; the next day only the subtitles are sent.
+        self.yt.replies["captions.insert"] = http_error(403, b"quotaExceeded")
+        with self.assertRaises(SystemExit):
+            self.quiet(uploader.run, self.slug, [1])
+        ch = self.book()[1]
+        self.assertEqual(ch["youtube_id"], "vid1")
+        self.assertTrue(ch["youtube_thumbnail"] and ch["youtube_playlist"])
+        self.assertFalse(ch.get("youtube_captions"))
+        del self.yt.replies["captions.insert"]
+        self.yt.calls.clear()
+        self.quiet(uploader.run, self.slug, [1])
+        self.assertEqual(self.yt.names(), ["captions.insert"])
+        self.assertTrue(self.book()[1]["youtube_captions"])
+
+    def test_a_clip_job_leaves_thumbnail_and_subtitles_to_studio(self):
+        book = storage.load_json(storage.story_dir(self.slug) / "book.json")
+        ch = self.book()[1]
+        self.quiet(uploader.upload_video, self.yt, self.slug, book, [ch], [0.0], uploader.load_config("youtube.json"),
+                   "private", strict_metadata=True, with_metadata=False)
+        self.assertIn("videos.insert", self.yt.names())
+        self.assertFalse({"thumbnails.set", "captions.insert"} & set(self.yt.names()))
+        self.assertTrue(ch["youtube_id"] and ch["youtube_playlist"])
+        self.assertFalse(ch.get("youtube_thumbnail") or ch.get("youtube_captions") or ch.get("status") == "uploaded")
+
+    def test_studio_sets_thumbnail_and_subtitles_without_api_quota(self):
+        calls = []
+        cfg = dict(uploader.load_config("youtube.json"), metadata_via="studio")
+        book = storage.load_json(storage.story_dir(self.slug) / "book.json")
+        ch = self.book()[1]
+        with patch.object(studio_browser, "connection", fake_studio(calls)):
+            self.quiet(uploader.upload_video, self.yt, self.slug, book, [ch], [0.0], cfg, "private",
+                       strict_metadata=True)
+        self.assertEqual(calls, [("details", "vid1", True, None), ("subtitles", "vid1", ".srt")])
+        self.assertNotIn("thumbnails.set", self.yt.names())
+        self.assertNotIn("captions.insert", self.yt.names())
+        self.assertTrue(ch["youtube_thumbnail"] and ch["youtube_captions"] and ch["youtube_playlist"])
 
     def test_long_video_needs_a_verified_channel(self):
         self.yt.replies["channels.list"] = {"items": [{"status": {"longUploadsStatus": "eligible"}}]}

@@ -1,13 +1,16 @@
 """`tellio jobs plan`: split a story into video groups, and add the jobs a person asks for.
-Each group gets a youtube_upload job; a group whose files are not rendered also gets an
-audiobook_render job first. Each upload waits for the story's previous upload."""
+Each group gets a ytb_clip_upload job (the video, through the API) and a ytb_metadata_upload job after it
+(thumbnail and subtitles, through YouTube Studio); a group whose files are not rendered also gets an
+audiobook_render job first. Each video upload waits for the story's previous one."""
 
 from collections import defaultdict
 from dataclasses import dataclass
 
 from tellio.adapters.storage import load_json, story_dir
 from tellio.shared.video import ready
-from tellio.kinds.youtube_upload.metadata import metadata_complete, youtube_config
+from tellio.kinds.ytb_clip_upload.metadata import clip_complete, metadata_complete, youtube_config
+
+CLIP, METADATA = "ytb_clip_upload", "ytb_metadata_upload"
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,7 @@ class Group:
     chapters: tuple[int, ...]
     state: str                 # uploaded | video (exists, metadata missing) | rendered | render
     youtube_id: str | None = None
+    clip_done: bool = False    # the video is up and in its playlists: only Studio's part is left
 
 
 def key(kind, story, chapters):
@@ -66,7 +70,7 @@ def plan_story(story, group_size, numbers=None, taken=()):
             state = "uploaded" if metadata_complete(members, cfg) else "video"
         else:
             state = "rendered" if ready(story, numbers_) else "render"
-        result.append(Group(story, numbers_, state, video_id))
+        result.append(Group(story, numbers_, state, video_id, bool(video_id) and clip_complete(members, cfg)))
     return result
 
 
@@ -75,15 +79,15 @@ def previous_upload(store, story, first):
     best = None
     for job in store.all().values():
         p = job.payload
-        if job.kind == "youtube_upload" and p.get("story") == story and p["chapters"][-1] < first:
+        if job.kind == CLIP and p.get("story") == story and p.get("chapters") and p["chapters"][-1] < first:
             if best is None or p["chapters"][-1] > best.payload["chapters"][-1]:
                 best = job
     return best
 
 
 def taken_chapters(store, story):
-    return {n for job in store.all().values() if job.kind == "youtube_upload"
-            and job.payload.get("story") == story for n in job.payload["chapters"]}
+    return {n for job in store.all().values() if job.kind == CLIP
+            and job.payload.get("story") == story for n in job.payload.get("chapters", [])}
 
 
 def add_groups(store, groups, priority=0):
@@ -94,9 +98,11 @@ def add_groups(store, groups, priority=0):
         before = previous_upload(store, g.story, g.chapters[0])
         depends = [before.id] if before else []
         if g.state == "uploaded":
-            job_id, new = store.add("youtube_upload", payload, priority=priority, key=key("youtube_upload", g.story, g.chapters),
+            job_id, new = store.add(CLIP, payload, priority=priority, key=key(CLIP, g.story, g.chapters),
                                     status="done", checkpoint={"youtube_id": g.youtube_id})
-            added += [job_id] if new else []
+            meta_id, meta_new = store.add(METADATA, payload, priority=priority, depends_on=[job_id],
+                                          key=key(METADATA, g.story, g.chapters), status="done")
+            added += [job_id] * new + [meta_id] * meta_new
             continue
         if g.state == "render":
             render_id, new = store.add("audiobook_render", payload, priority=priority,
@@ -104,7 +110,10 @@ def add_groups(store, groups, priority=0):
             added += [render_id] if new else []
             depends.append(render_id)
         checkpoint = {"youtube_id": g.youtube_id} if g.youtube_id else None
-        job_id, new = store.add("youtube_upload", payload, priority=priority, depends_on=depends,
-                                key=key("youtube_upload", g.story, g.chapters), checkpoint=checkpoint)
-        added += [job_id] if new else []
+        job_id, new = store.add(CLIP, payload, priority=priority, depends_on=depends,
+                                key=key(CLIP, g.story, g.chapters), checkpoint=checkpoint,
+                                status="done" if g.clip_done else "pending")
+        meta_id, meta_new = store.add(METADATA, payload, priority=priority, depends_on=[job_id],
+                                      key=key(METADATA, g.story, g.chapters))
+        added += [job_id] * new + [meta_id] * meta_new
     return added

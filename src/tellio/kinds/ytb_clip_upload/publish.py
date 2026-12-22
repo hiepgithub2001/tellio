@@ -23,7 +23,7 @@ Usage:
 
 import argparse
 
-from tellio.kinds.youtube_upload import uploader as upload
+from tellio.kinds.ytb_clip_upload import uploader as upload
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.storage import parse_chapters
 from tellio.adapters import gpu as gpu_worker

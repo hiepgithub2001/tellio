@@ -57,7 +57,8 @@ in `depends_on`.
 | `import_pdf` | a text-based PDF becomes a story | NAS |
 | `whisper_subtitles` | transcribes playlist videos without Vietnamese subtitles | GPU PC |
 | `audiobook_render` | clean → split → voice → join → package for one chapter group | GPU PC + NAS |
-| `youtube_upload` | joins the group's videos, uploads, then subtitles, thumbnail, playlist | NAS + YouTube |
+| `ytb_clip_upload` | joins the group's videos, uploads the video and adds it to its playlists (API quota) | NAS + YouTube API |
+| `ytb_metadata_upload` | after its clip job: thumbnail and subtitles (a film's playlist too) in YouTube Studio, no quota | NAS + Studio browser |
 | `film_dubbing` | a Vietnamese voice-over track for a film in Jellyfin | GPU PC + NAS |
 
 ### One tick
@@ -92,13 +93,14 @@ The film review API also requests a tick after a successful review that may queu
 a reconciliation or a manual retry, using the same lock and log.
 
 A handler ends with `Done`, `Retry` (after `retry_after_min`), `Cooldown` (the whole
-kind waits; `youtube_upload` after a quota 403, for `cooldown_after_quota_h`) or
+kind waits; `ytb_clip_upload` after a quota 403, for `cooldown_after_quota_h`) or
 `Fatal` (waits for `tellio jobs retry`). An unexpected error is a `Retry`. Work is
 saved in the job's checkpoint after each step, so a rerun continues: a render keeps
 finished voice clips; an upload resumes its session or, once the video exists, adds
-only the missing subtitles, thumbnail and playlist. A group whose rendered files are
-missing and that has no video fails: add an `audiobook_render` job, then retry.
-`youtube_upload` jobs and the manual `upload`/`publish` commands share one upload lock.
+only the missing playlist; its `ytb_metadata_upload` job then sets only what is still missing.
+A group whose rendered files are missing and that has no video fails: add an `audiobook_render`
+job, then retry. `ytb_clip_upload` jobs and the manual `upload`/`publish` commands share one
+upload lock; Studio work is serialised by its own lock.
 
 ### Job states
 
@@ -136,7 +138,8 @@ amount a job needs to start (GB), first estimates until measured.
 
 ```json
 "audiobook_render": { "max_concurrent": 3, "retry_after_min": 30, "peak": { "vram_gb": 4, "gpu_ram_gb": 3, "disk_gb": 5 } },
-"youtube_upload":   { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 }
+"ytb_clip_upload":   { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 },
+"ytb_metadata_upload": { "max_concurrent": 1, "retry_after_min": 30 }
 ```
 
 Set `"enabled": false` in a kind to stop new starts; running jobs finish.
@@ -169,11 +172,13 @@ playlist (steps 2 and 4 below) first.
 | `import_pdf` | `pdf` (a path), `slug`, `title?`, `bookmark_level?`, `deep_work_layout?` | `tellio import-pdf <pdf> --slug …` |
 | `whisper_subtitles` | `slug`, `url` (the playlist), `videos?` (e.g. `"5,9"`), `model?` | `tellio transcribe <slug> <url>` (on the GPU PC) |
 | `audiobook_render` | `story`, `chapters` (a list) | `tellio render <story> --chapters … --video-only` |
-| `youtube_upload` | `story`, `chapters` (a list: one video) | `tellio upload <story> --chapters …` |
+| `ytb_clip_upload` | `story`, `chapters` (a list: one video) | `tellio upload <story> --chapters …` |
+| `ytb_metadata_upload` | the same payload as its clip job, which it lists in `--depends-on` | — |
 | `film_dubbing` | `film` (folder name, or part of it, or the video's path), `audio?`, `srt?` | `tellio dub "<film>"` |
 
-`audiobook_render` and `youtube_upload` are normally added by `jobs plan`, which also
-chains them. Options: `--priority N` (higher starts first), `--depends-on 12,13` (start
+`audiobook_render`, `ytb_clip_upload` and `ytb_metadata_upload` are normally added by `jobs plan`,
+which also chains them. Every job that puts a video on YouTube is a `ytb_clip_upload` job with a
+`ytb_metadata_upload` job that depends on it. Options: `--priority N` (higher starts first), `--depends-on 12,13` (start
 only after those jobs are done), `--key NAME` (adding the same key again adds nothing).
 `jobs add` and `jobs plan` are manual submissions and default to priority 0.
 System-generated jobs, including final film uploads, default to priority 1.
@@ -182,8 +187,9 @@ Narrator reference jobs use priority 2.
 
 ```bash
 cd /mnt/ssd/tellio
-# a story's chapter groups: an audiobook_render job (if not rendered) and a youtube_upload job each;
-# each upload waits for the story's previous upload. Adding the same groups again adds nothing.
+# a story's chapter groups: an audiobook_render job (if not rendered), a ytb_clip_upload job and a
+# ytb_metadata_upload job each; each video waits for the story's previous video. Adding the same groups
+# again adds nothing.
 .venv/bin/tellio jobs plan quan-sach --group 50 --dry-run
 .venv/bin/tellio jobs plan quan-sach --group 50 [--chapters 1-500] [--priority 5]
 # any other job
@@ -232,7 +238,7 @@ than one kind uses, and adapters for everything outside Tellio.
 | `import_pdf/` | stories from a text-based PDF | `import-pdf` |
 | `whisper_subtitles/` | transcription on the GPU PC | `transcribe` |
 | `audiobook_render/` | only the handler: rendering is in `shared/`, which `publish` uses too | (`render` is in `shared/`) |
-| `youtube_upload/` | the uploader, metadata, job planning, publish, join-book | `upload`, `publish`, `join-book` |
+| `ytb_clip_upload/` | the uploader, metadata, job planning, publish, join-book | `upload`, `publish`, `join-book` |
 | `film_dubbing/` | the dub: script, voicing, placing, mixing | `dub`, `dub-script`, `dub-place`, `dub-mix` |
 
 Rules, checked by `tests/test_kernel.py`: the kernel imports no kind and no shared code; no kind
@@ -442,8 +448,8 @@ cd /mnt/ssd/tellio
 For unattended publishing, use the NAS dispatcher described above. The upload command
 merges the selected chapters into one video titled like "Quan Khí - Chương 4-23",
 uploads Vietnamese subtitles and adds chapter markers to the description.
-A `youtube_upload` job also completes the thumbnail and dedicated playlist, and
-retries failed uploads.
+A `ytb_clip_upload` job puts the video in its dedicated playlist and retries failed uploads;
+its `ytb_metadata_upload` job then sets the thumbnail and subtitles in YouTube Studio.
 
 ### Check progress (NAS)
 
@@ -520,8 +526,8 @@ One-time setup (about 10 minutes):
 - Each video id is saved in `book.json` (`youtube_id`, status `uploaded`), so a rerun
   skips what is already up and finishes half-done chapters (subtitles, playlist).
 - **Quota and daily upload cap:** after API `quotaExceeded` or channel `uploadLimitExceeded`,
-  every `youtube_upload` job waits two hours, then tries again. Other upload failures
-  retry after two hours. Render work continues.
+  every `ytb_clip_upload` job waits two hours, then tries again. Other upload failures
+  retry after two hours. Render work and `ytb_metadata_upload` jobs (Studio spends no quota) continue.
 - **Several chapters per video:** the chapter MP4s are joined without re-encoding,
   their subtitles are merged, and the description lists the chapter start times.
   Videos over 15 min need a phone-verified channel. The manual commands accept
@@ -705,6 +711,24 @@ before submitting so an interrupted job resumes without clicking Generate again.
 checkpoints also retain their provider. The local fallback is re-admitted through the GPU resource checks.
 Browser automation depends on Flow's current interface; use the browser viewer to resolve login prompts.
 
+### YouTube Studio browser (NAS)
+
+`ytb_metadata_upload` jobs set thumbnails, playlists and subtitles in YouTube Studio, which spends no
+API quota (a caption upload costs 400 of the API's 10,000 daily units). The adapter
+`src/tellio/adapters/studio_browser.py` drives a dedicated Chrome over CDP, like the Flow browser:
+
+```bash
+bash workflows/youtube/start-studio-browser.sh
+```
+
+The container `tellio-youtube-chrome` keeps its profile in `secrets/youtube-browser/` and serves a
+password-protected desktop on Tailscale Serve port 8102 (user `tellio`, password in
+`secrets/youtube-browser-password`). Sign in there with the Google account that owns the upload channel,
+and keep it signed in. Its DevTools endpoint is NAS loopback port 9226 (`studio_cdp_url` in
+`config/youtube.json`) and must stay private. When Studio is signed out or its page changes, the job retries
+after 30 minutes and saves a screenshot of what Studio showed in `logs/studio/`. The manual
+`tellio upload` command also uses Studio for thumbnail and subtitles while `metadata_via` is `"studio"`.
+
 ### Plan and review on the NAS
 
 ```bash
@@ -792,13 +816,14 @@ link is re-signed on each load and cannot find the video again in a large projec
 downloaded again from that page at any time.
 
 The final episode has no separate approve button. **Upload to YouTube** on the final panel approves the export
-and queues a `youtube_upload` job for it (payload `film: true`, priority 1), and starts
+and queues a `ytb_clip_upload` job and a `ytb_metadata_upload` job after it (payload `film: true`, priority 1), and starts
 the dispatcher at once. Pick one of the channel's playlists, or "New playlist…" with a name (found by name or
 created). The video is public, titled from the book and the screenplay ("Quan Khí – Tập 1: …"). It gets the
 Vietnamese subtitles (required: no `episode.srt`, no upload), a description (the screenplay's `summary_vi`, or
 the opening narration, then the cast, an AI-made notice and hashtags), tags (book, cast, genre), category, language,
-the AI-content flag, and the first shot's approved still as its thumbnail. A failed or quota-limited try stays queued, and the two-minute dispatcher checks when it may retry;
-the panel shows the job and then the YouTube link.
+the AI-content flag (the clip job, through the API); then the playlist and the first shot's approved still as its
+thumbnail (the metadata job, in YouTube Studio). A failed or quota-limited try stays queued, and the two-minute
+dispatcher checks when it may retry; the panel shows the jobs and then the YouTube link.
 
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
 in each scene. Three approved representative video takes unlock the remaining videos. Review

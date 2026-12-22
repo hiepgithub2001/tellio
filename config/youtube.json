@@ -1,5 +1,5 @@
 {
-  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. books_playlist_id is the fallback for uploads without another channel playlist. playlist_id is the dedicated playlist for a story. Both ids come from the playlist URL (list=...). stories: {slug: {any setting}} overrides the settings for that story (--create-playlist saves its playlist_id there). For multi-chapter uploads, group_title and group_description use {book} {first} {last} {book_tag} {chapters} (chapter markers). Optional group_titles overrides the title for exact ranges such as 1-4.",
+  "_comment": "Upload settings for src/upload.py. Placeholders: {book} {chapter_title} {n} {book_tag} (book title without spaces). privacy: private | unlisted | public. category 24 = Entertainment. books_playlist_id is the fallback for uploads without another channel playlist. playlist_id is the dedicated playlist for a story. Both ids come from the playlist URL (list=...). stories: {slug: {any setting}} overrides the settings for that story (--create-playlist saves its playlist_id there). For multi-chapter uploads, group_title and group_description use {book} {first} {last} {book_tag} {chapters} (chapter markers). Optional group_titles overrides the title for exact ranges such as 1-4. metadata_via: studio sets thumbnails, subtitles and film playlists through the signed-in YouTube Studio Chrome at studio_cdp_url (no API quota; workflows/youtube/start-studio-browser.sh); api uses the YouTube Data API.",
   "title": "{book} - {chapter_title}",
   "description": "{book} - {chapter_title}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",
   "tags": [
@@ -9,6 +9,8 @@
   ],
   "category": "24",
   "privacy": "public",
+  "metadata_via": "studio",
+  "studio_cdp_url": "http://127.0.0.1:9226",
   "books_playlist_id": "PLOUsi_qEVnzs",
   "group_title": "{book} - Chương {first}-{last}",
   "group_description": "{book} - Chương {first}-{last}\n\n{chapters}\n\nTruyện audio, giọng đọc tạo bằng AI (VieNeu-TTS).\n\n#truyenaudio #{book_tag}",

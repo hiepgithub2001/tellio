@@ -163,6 +163,20 @@ def remove_from_playlist(yt, playlist_id, video_id):
         call(yt.playlistItems().delete(id=entry["id"]))
 
 
+def add_subtitles(yt, video_id, srt, sent, remember):
+    """Subtitles once, without a 50-unit captions.list on a first try. sent: an earlier try sent them and
+    may have made the track before it failed (a timeout, a crash), so look for it first. remember(True)
+    is kept before sending; remember(None) when the quota refused the call, as then nothing was made."""
+    if not sent:
+        remember(True)
+    try:
+        return upload_subtitles(yt, video_id, srt, check_existing=bool(sent))
+    except QuotaExceeded:
+        if not sent:
+            remember(None)
+        raise
+
+
 def upload_subtitles(yt, video_id, srt, check_existing=False):
     from googleapiclient.http import MediaFileUpload
 

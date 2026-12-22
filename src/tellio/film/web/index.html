@@ -942,9 +942,12 @@
       }
       function uploadPanel(exp) {
         // "Upload to YouTube" approves the final episode and queues its upload.
+        // Two jobs: the video through the API, then thumbnail, playlist and subtitles through YouTube Studio.
         const u = exp.upload_job && data.jobs.find((j) => j.id === exp.upload_job);
-        if (exp.youtube_id) return `<p class="good">On YouTube: <a href="https://youtu.be/${esc(exp.youtube_id)}" target="_blank" rel="noopener">youtu.be/${esc(exp.youtube_id)}</a></p>`;
-        if (u) return `<div><small>YouTube upload #${u.id} · ${jobStatus(u)}</small>${jobMeta(u)}${jobIssues(u)}</div>`;
+        const m = u && data.jobs.find((j) => j.kind === "ytb_metadata_upload" && (j.depends_on || []).includes(u.id));
+        const details = m && m.status !== "done" ? `<div><small>Thumbnail, playlist and subtitles #${m.id} · ${jobStatus(m)}</small>${jobMeta(m)}${jobIssues(m)}</div>` : "";
+        if (exp.youtube_id) return `<p class="good">On YouTube: <a href="https://youtu.be/${esc(exp.youtube_id)}" target="_blank" rel="noopener">youtu.be/${esc(exp.youtube_id)}</a></p>${details}`;
+        if (u) return `<div><small>YouTube upload #${u.id} · ${jobStatus(u)}</small>${jobMeta(u)}${jobIssues(u)}</div>${details}`;
         const unapproved = Object.values(data.shots).filter((x) => !x.take_approved).length;
         if (unapproved) return `<p class="muted">Upload to YouTube appears when every video is approved: ${unapproved} of ${Object.keys(data.shots).length} still need approval. The episode is then exported again with them.</p>`;
         loadPlaylists();

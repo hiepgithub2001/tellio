@@ -22,7 +22,7 @@ from tellio.film.project import with_chinese, with_audio_line  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
-from tellio.kernel.job import Done, Fatal, Job  # noqa: E402
+from tellio.kernel.job import Done, Fatal, Job, Retry  # noqa: E402
 from tellio.kernel.registry import HANDLERS, load_kinds  # noqa: E402
 from tellio.kernel.store import JobStore  # noqa: E402
 
@@ -164,30 +164,62 @@ class FilmTests(unittest.TestCase):
             review.review_take(p, self.store, "001", "001", len(sel["reviews"]), "upscale")
 
     def check_film_upload(self, job):
-        from tellio.kinds.youtube_upload import film
+        """The video through the API (ytb_clip_upload), then thumbnail, playlist and subtitles in Studio."""
+        from contextlib import contextmanager
+        from tellio.kinds.ytb_clip_upload import film
+        from tellio.kinds.ytb_metadata_upload import studio
         p = self.project
         (p.export_dir("v001") / "episode.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nXin chào\n")
         yt = MagicMock()
         yt.playlists().list().execute.return_value = {"items": [{"id": "PL1", "snippet": {"title": "Quan Khí (Phim)"}}]}
-        yt.playlistItems().list().execute.return_value = {"items": []}
         with patch.object(film.Project, "from_payload", lambda payload: p), \
                 patch.object(film, "metadata", lambda project, srt: {"snippet": {}}), \
-                patch.object(film, "thumbnail", lambda project, target: None), \
-                patch.object(film, "prepare_resumable", lambda request, video, session: {"id": "vid1"}), \
-                patch.object(film, "upload_subtitles") as captions:
-            film.upload(job, Context(self.store, job), lambda interactive: yt)
-        captions.assert_called_once()
-        self.assertEqual({k: job.checkpoint[k] for k in ("playlist_id", "youtube_id", "youtube_captions", "youtube_playlist")},
-                         {"playlist_id": "PL1", "youtube_id": "vid1", "youtube_captions": True, "youtube_playlist": True})
+                patch.object(film, "prepare_resumable", side_effect=[film.QuotaExceeded, {"id": "vid1"}]):
+            with self.assertRaises(film.QuotaExceeded):
+                film.upload_clip(job, Context(self.store, job), lambda interactive: yt)
+            self.assertEqual(job.checkpoint, {"playlist_id": "PL1", "playlist_name": "Quan Khí (Phim)"})
+            self.assertEqual(film.upload_clip(job, Context(self.store, job), lambda interactive: yt), Done())
+        self.assertEqual(job.checkpoint, {"playlist_id": "PL1", "playlist_name": "Quan Khí (Phim)", "youtube_id": "vid1"})
         self.assertEqual(p.state()["export"]["youtube_id"], "vid1")
-        self.assertTrue(job.checkpoint["youtube_thumbnail"])
+        yt.captions.assert_not_called()
+        yt.thumbnails.assert_not_called()
+        yt.playlistItems.assert_not_called()
         with patch.object(film.Project, "from_payload", lambda payload: p), \
                 patch.object(film, "prepare_resumable") as again:   # a rerun never uploads a second video
-            film.upload(job, Context(self.store, job), lambda interactive: yt)
+            film.upload_clip(job, Context(self.store, job), lambda interactive: yt)
         again.assert_not_called()
 
+        metadata = next(j for j in self.store.all().values() if j.kind == "ytb_metadata_upload" and job.id in j.depends_on)
+        self.store.claim(metadata.id)
+        calls = []
+
+        class Studio:
+            def details(self, video_id, thumbnail=None, playlist=None):
+                calls.append(("details", video_id, playlist))
+
+            def subtitles(self, video_id, srt):
+                if ("subtitles", "failed") not in calls:   # the first try fails
+                    calls.append(("subtitles", "failed"))
+                    raise RuntimeError("Studio did not show an expected control")
+                calls.append(("subtitles", video_id, srt.name))
+
+        @contextmanager
+        def connection(url):
+            yield Studio()
+        load_kinds(["ytb_metadata_upload"])
+        handler = HANDLERS["ytb_metadata_upload"]({"retry_after_min": 30})
+        with patch.object(studio.Project, "from_payload", lambda payload: p), \
+                patch.object(studio, "thumbnail", lambda project, target: None), \
+                patch.object(studio.studio_browser, "connection", connection):
+            self.assertIsInstance(handler.run(metadata, Context(self.store, metadata)), Retry)
+            self.assertEqual(metadata.checkpoint, {"youtube_thumbnail": True, "youtube_playlist": True})
+            self.assertEqual(handler.run(metadata, Context(self.store, metadata)), Done())
+        self.assertEqual(calls, [("details", "vid1", "Quan Khí (Phim)"), ("subtitles", "failed"),
+                                 ("subtitles", "vid1", "episode.srt")], "a retry does only what is left")
+        self.assertTrue(metadata.checkpoint["youtube_captions"])
+
     def test_a_film_upload_has_a_description_tags_subtitles_and_a_thumbnail(self):
-        from tellio.kinds.youtube_upload import film
+        from tellio.kinds.ytb_clip_upload import film
         p = self.project
         srt = p.export_dir("v001") / "episode.srt"
         srt.parent.mkdir(parents=True, exist_ok=True)
@@ -202,20 +234,21 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(meta["snippet"]["tags"][:2], ["Quan Khí", "actor"])
         self.assertTrue(meta["status"]["containsSyntheticMedia"])
         self.assertEqual(film.summary(p, p.export_dir("v009") / "none.srt"), "")
-        self.assertIsNone(film.thumbnail(p, self.root / "thumb.jpg"))   # no approved still yet
+        from tellio.kinds.ytb_metadata_upload import studio
+        self.assertIsNone(studio.thumbnail(p, self.root / "thumb.jpg"))   # no approved still yet
         self.prepare()
         self.approve_stills()
         from PIL import Image
         still = self.root / "still.png"
         Image.new("RGB", (1376, 768)).save(still)
         with patch.object(p, "verify", lambda artifact: still):
-            image = film.thumbnail(p, self.root / "thumb.jpg")
+            image = studio.thumbnail(p, self.root / "thumb.jpg")
         with Image.open(image) as picture:
             self.assertEqual((picture.format, picture.size), ("JPEG", (1280, 720)))
         srt.unlink()
         job = MagicMock(payload={"film": True, "story": p.story, "episode": p.episode, "version": "v001"}, checkpoint={})
         with patch.object(film.Project, "from_payload", lambda payload: p), self.assertRaisesRegex(FileNotFoundError, "subtitles"):
-            film.upload(job, None, lambda interactive: MagicMock())
+            film.upload_clip(job, None, lambda interactive: MagicMock())
 
     def test_approval_retake_and_final_export(self):
         p = self.project
@@ -249,7 +282,7 @@ class FilmTests(unittest.TestCase):
         self.assertTrue(p.state()["export"]["approved"])
         upload = self.store.get(p.state()["export"]["upload_job"])
         self.assertEqual((upload.kind, upload.priority, upload.payload["playlist_name"], upload.payload["version"]),
-                         ("youtube_upload", 1, "Quan Khí (Phim)", "v001"))
+                         ("ytb_clip_upload", 1, "Quan Khí (Phim)", "v001"))
         self.check_film_upload(upload)
         path = p.export_dir("v001") / "manifest.json"
         manifest = read(p.export_dir("v001") / "episode.json")
@@ -417,8 +450,8 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(catalog["chapters"][1]["status"], "Screenplay review")
         self.assertEqual([c["episode"] for c in catalog["assets"][0]["chapters"]], ["0001", "0002"])
         self.assertEqual([c["episode"] for c in client.get("/api/series/other", headers=headers).json()["chapters"]], ["0001"])
-        manual, _ = self.store.add("youtube_upload", {"story": "story", "chapters": [1]}, priority=0)
-        film_upload, _ = self.store.add("youtube_upload", {"film": True, "story": "other", "episode": "0001", "version": "v001"})
+        manual, _ = self.store.add("ytb_clip_upload", {"story": "story", "chapters": [1]}, priority=0)
+        film_upload, _ = self.store.add("ytb_clip_upload", {"film": True, "story": "other", "episode": "0001", "version": "v001"})
         response = client.get("/api/jobs", headers=headers)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(client.get("/api/jobs").status_code, 403)

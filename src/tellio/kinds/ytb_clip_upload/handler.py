@@ -1,72 +1,37 @@
-"""Upload one chapter group to YouTube, then its subtitles, thumbnail and playlists.
-Payload: {story, chapters: [n, ...]}. Checkpoint: upload_uri, upload_size, upload_mtime_ns
-(a resumable session), youtube_id (the video exists), duration. A rerun never starts a second
-video: it resumes the session, or adds only what the existing video still lacks."""
+"""ytb_clip_upload: put one chapter group's video (or a film episode's) on YouTube through the API, with its
+title, description and playlists. The thumbnail and subtitles are the follow-up ytb_metadata_upload job's,
+through YouTube Studio. Payload: {story, chapters: [n, ...]} or a film's (see ytb_clip_upload/film.py).
+Checkpoint: upload_uri, upload_size, upload_mtime_ns (a resumable session), youtube_id (the video exists),
+duration. A rerun never starts a second video: it resumes the session, or adds only missing playlists.
+A spent API quota pauses every ytb_clip_upload job for cooldown_after_quota_h."""
 
 from functools import partial
 
 from tellio.adapters import youtube
-from tellio.adapters.storage import load_json, save_chapters, story_dir
+from tellio.adapters.storage import save_chapters
 from tellio.adapters.youtube import QuotaExceeded, UploadSession, UploadUncertain
 from tellio.kernel.clock import now
 from tellio.kernel.job import Cooldown, Done, Fatal, Retry
 from tellio.kernel.registry import Handler, register
-from tellio.shared.video import mp4_path, mp4_seconds, ready, srt_path
-from tellio.kinds.youtube_upload import uploader
-from tellio.kinds.youtube_upload.metadata import metadata_complete, youtube_config
+from tellio.shared.video import ready, srt_path
+from tellio.kinds.ytb_clip_upload import uploader
+from tellio.kinds.ytb_clip_upload.metadata import clip_complete, youtube_config
+from tellio.shared.upload import load_video, starts_of
 
-__all__ = ["YoutubeUpload"]
+__all__ = ["ClipUpload"]
 
 SESSION = ("upload_uri", "upload_size", "upload_mtime_ns")
 
 
-def load_video(story, numbers, saved_id):
-    """book.json, this group's chapters, and the video they already belong to, if any."""
-    book = load_json(story_dir(story) / "book.json")
-    by_number = {chapter["n"]: chapter for chapter in book["chapters"]}
-    missing = [n for n in numbers if n not in by_number]
-    if missing:
-        raise UploadUncertain(f"Chapters {missing} are not in book.json.")
-    chapters = [by_number[n] for n in numbers]
-    ids = {c["youtube_id"] for c in chapters if c.get("youtube_id")}
-    if saved_id:
-        ids.add(saved_id)
-    if len(ids) > 1:
-        raise UploadUncertain("The group's chapters already belong to different videos.")
-    video_id = next(iter(ids), None)
-    if video_id:
-        if not saved_id and any(not c.get("youtube_id") for c in chapters):
-            raise UploadUncertain("Only some chapters in this group have an existing video ID.")
-        outside = [c["n"] for c in book["chapters"] if c.get("youtube_id") == video_id and c["n"] not in numbers]
-        if outside:
-            raise UploadUncertain("The existing video includes chapters outside this group.")
-    return book, chapters, video_id
-
-
-def starts_of(story, numbers, chapters, existing_video, saved_duration):
-    """Where each chapter starts in the group video, and the video's length."""
-    if existing_video and all("youtube_start" in c for c in chapters):
-        return [c["youtube_start"] for c in chapters], saved_duration
-    starts, total = [], 0.0
-    for n in numbers:
-        starts.append(total)
-        video = mp4_path(story, n)
-        if video.is_file():
-            total += mp4_seconds(video)
-        elif len(chapters) > 1:
-            raise RuntimeError(f"Chapter {n} needs its video or saved subtitle offset.")
-    return starts, total
-
-
 @register
-class YoutubeUpload(Handler):
-    kind = "youtube_upload"
+class ClipUpload(Handler):
+    kind = "ytb_clip_upload"
 
     def run(self, job, ctx, client=youtube.login):
         story, numbers = job.payload.get("story"), job.payload.get("chapters")
         if job.payload.get("film"):   # an AI film episode, from the review page's "Upload to YouTube"
-            from tellio.kinds.youtube_upload import film
-            upload = partial(film.upload, job, ctx, client)
+            from tellio.kinds.ytb_clip_upload import film
+            upload = partial(film.upload_clip, job, ctx, client)
         elif not story or not numbers:
             return Fatal("payload needs story and chapters")
         else:
@@ -101,10 +66,7 @@ class YoutubeUpload(Handler):
             for chapter in chapters:
                 chapter["youtube_id"] = video_id
             save_chapters(story, chapters)   # book.json catches up after a crash before it was written
-            if metadata_complete(chapters, cfg):
-                for chapter in chapters:
-                    chapter["status"] = "uploaded"
-                save_chapters(story, chapters)
+            if clip_complete(chapters, cfg):
                 return Done()
         elif not ready(story, numbers):
             if cp.get("upload_uri"):
@@ -133,7 +95,7 @@ class YoutubeUpload(Handler):
             lambda uri, size, mtime: ctx.save(upload_uri=uri, upload_size=size, upload_mtime_ns=mtime),
             lambda uploaded_id: ctx.save(youtube_id=uploaded_id, **dict.fromkeys(SESSION)))
         uploader.upload_video(yt, story, book, chapters, starts, cfg, cfg["privacy"],
-                              session=session, strict_metadata=True)
-        if not metadata_complete(chapters, cfg):
-            raise RuntimeError("Video metadata is incomplete.")
+                              session=session, strict_metadata=True, with_metadata=False)
+        if not clip_complete(chapters, cfg):
+            raise RuntimeError("The video is not in all its playlists.")
         return Done()

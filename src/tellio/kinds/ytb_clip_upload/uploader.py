@@ -29,17 +29,21 @@ from tellio.shared.arguments import chapter_parser
 from tellio.adapters.config import load_config
 from tellio.adapters.storage import chapter_dir, load_json, parse_chapters, save_chapters, story_dir
 from tellio.shared.video import build_group, clock, mp4_path, mp4_seconds
-from tellio.kinds.youtube_upload.metadata import group_metadata, has_books_and_dedicated_target, metadata, pending_playlists
+from tellio.kinds.ytb_clip_upload.metadata import group_metadata, has_books_and_dedicated_target, metadata, pending_playlists
 from tellio.adapters.youtube import (upload_lock, TOKEN, QuotaExceeded, call, create_playlist, daily_limit,
                                      login, long_uploads_allowed, other_channel_playlist,
-                                     prepare_resumable, remove_from_playlist, upload_subtitles, UploadUncertain)
+                                     prepare_resumable, remove_from_playlist, add_subtitles, UploadUncertain)
 from tellio.shared.package import find_cover
+from tellio.adapters import studio_browser
 
 SHORT_LIMIT = 15 * 60
 
 
-def upload_video(yt, slug, book, chs, starts, cfg, privacy, session=None, strict_metadata=False):
-    """One YouTube video for chs: a single chapter, or a group joined into one file."""
+def upload_video(yt, slug, book, chs, starts, cfg, privacy, session=None, strict_metadata=False, with_metadata=True):
+    """One YouTube video for chs: a single chapter, or a group joined into one file, and its playlists. With
+    cfg metadata_via "studio", the thumbnail and subtitles go through YouTube Studio's Chrome (no API quota).
+    with_metadata=False (a ytb_clip_upload job) leaves them to its follow-up ytb_metadata_upload job."""
+    studio = cfg.get("metadata_via") == "studio"
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
 
@@ -88,14 +92,14 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy, session=None, strict
         # Once the video ID is durable, the original chapter files are enough for metadata retries.
         mp4.unlink(missing_ok=True)
 
-    if srt.exists() and not all(c.get("youtube_captions") for c in chs):
-        upload_subtitles(yt, vid, srt, check_existing=strict_metadata)
-        mark("youtube_captions", True)
-        save_chapters(slug, chs)
-        print(f"  [{label}] subtitles added")
-
     cover = find_cover(slug)
-    if not all(c.get("youtube_thumbnail") for c in chs):
+    thumbnail_due = with_metadata and not all(c.get("youtube_thumbnail") for c in chs)
+    if thumbnail_due and studio:
+        with studio_browser.connection(cfg.get("studio_cdp_url", studio_browser.URL)) as browser:
+            browser.details(vid, thumbnail=cover)
+        mark("youtube_thumbnail", True)
+        save_chapters(slug, chs)
+    elif thumbnail_due:
         try:
             media = MediaFileUpload(str(cover), mimetype="image/jpeg" if cover.suffix == ".jpg" else "image/png")
             call(yt.thumbnails().set(videoId=vid, media_body=media))
@@ -133,8 +137,32 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy, session=None, strict
         mark("youtube_playlist", True)
         save_chapters(slug, chs)
 
-    mark("status", "uploaded")
-    save_chapters(slug, chs)
+    # Subtitles last: the dearest call (400 units), so a spent quota leaves only them for tomorrow.
+    captions_due = with_metadata and srt.exists() and not all(c.get("youtube_captions") for c in chs)
+    if captions_due and studio:
+        with studio_browser.connection(cfg.get("studio_cdp_url", studio_browser.URL)) as browser:
+            browser.subtitles(vid, srt)
+        mark("youtube_captions", True)
+        save_chapters(slug, chs)
+        print(f"  [{label}] subtitles added in Studio")
+    elif captions_due:
+        def remember(sent):
+            for c in chs:
+                if sent:
+                    c["youtube_captions_sent"] = True
+                else:
+                    c.pop("youtube_captions_sent", None)
+            save_chapters(slug, chs)
+        add_subtitles(yt, vid, srt, any(c.get("youtube_captions_sent") for c in chs), remember)
+        mark("youtube_captions", True)
+        for c in chs:
+            c.pop("youtube_captions_sent", None)
+        save_chapters(slug, chs)
+        print(f"  [{label}] subtitles added")
+
+    if with_metadata:
+        mark("status", "uploaded")
+        save_chapters(slug, chs)
     if len(chs) > 1:  # the joined files were only for the upload; the chapter mp4s stay
         mp4.unlink(missing_ok=True)
         srt.unlink(missing_ok=True)

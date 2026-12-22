@@ -16,7 +16,7 @@ import soundfile as sf  # noqa: E402
 
 from tellio.adapters import process, storage  # noqa: E402
 from tellio.shared import arguments, join, package, render, render_missing, video, voice  # noqa: E402
-from tellio.kinds.youtube_upload import join_book  # noqa: E402
+from tellio.kinds.ytb_clip_upload import join_book  # noqa: E402
 
 RAW = "Chương {n}: Khởi đầu\n\nHắn bước vào phòng.\n\n— Ngươi là ai? — Lão hỏi.\n\nTrời đã tối.\n"
 

@@ -1,14 +1,15 @@
-"""Upload an AI film episode's final export to YouTube: public, with Vietnamese subtitles, into the playlist
-picked on the review page (an existing one, or a new one by name), with a description (summary and cast),
-tags and the episode's first approved still as thumbnail. Payload: {film: true, story, episode, version,
-playlist_id | playlist_name}. Checkpoint: playlist_id, the resumable session, youtube_id, youtube_captions,
-youtube_thumbnail, youtube_playlist. A rerun never starts a second video."""
+"""Upload an AI film episode's final export to YouTube in two jobs. ytb_clip_upload (API quota): the public
+video with its title, description (summary and cast) and tags; checkpoint playlist_id, playlist_name, the
+resumable session, youtube_id; a rerun never starts a second video. ytb_metadata_upload (YouTube Studio, no
+quota): the episode's first approved still as thumbnail, the playlist picked on the review page (an existing
+one, or a new one by name) and the Vietnamese subtitles; checkpoint youtube_thumbnail, youtube_playlist,
+youtube_captions. Payload of both: {film: true, story, episode, version, playlist_id | playlist_name}."""
 
 import re
 
 from tellio.adapters import youtube
 from tellio.adapters.storage import load_json, story_dir
-from tellio.adapters.youtube import QuotaExceeded, UploadSession, call, prepare_resumable, upload_subtitles
+from tellio.adapters.youtube import QuotaExceeded, UploadSession, call, prepare_resumable
 from tellio.film.project import Project, save
 from tellio.kernel.job import Done
 
@@ -49,25 +50,15 @@ def metadata(project, srt):
             "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}}
 
 
-def thumbnail(project, target):
-    """The first shot's approved still as a 1280×720 JPEG under YouTube's 2 MB limit."""
-    from PIL import Image
-    scene = project.plan()["scenes"][0]
-    still = project.selection(scene["id"], scene["shots"][0]["id"])["still_approved"]
-    if not still:
-        return None
-    with Image.open(project.verify(still["artifact"])) as image:
-        image.convert("RGB").resize((1280, 720)).save(target, "JPEG", quality=88)
-    return target
-
-
 def playlists(yt):
     """The channel's playlists, for the review page's picker."""
     return [{"id": p["id"], "title": p["snippet"]["title"]}
             for p in youtube.playlist_pages(yt.playlists().list, part="snippet", mine=True)]
 
 
-def upload(job, ctx, client):
+def upload_clip(job, ctx, client):
+    """ytb_clip_upload: the episode video with its title, description and tags (API quota). It also settles the
+    playlist (made by name if new) and keeps its title for Studio, which picks playlists by title."""
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
 
@@ -84,7 +75,12 @@ def upload(job, ctx, client):
         found = next((x for x in playlists(yt) if x["title"] == name), None)
         playlist_id = found["id"] if found else call(yt.playlists().insert(part="snippet,status", body={
             "snippet": {"title": name, "defaultLanguage": "vi"}, "status": {"privacyStatus": "public"}}))["id"]
-        ctx.save(playlist_id=playlist_id)
+        ctx.save(playlist_id=playlist_id, playlist_name=name)
+    if not cp.get("playlist_name"):
+        name = p.get("playlist_name") or next((x["title"] for x in playlists(yt) if x["id"] == playlist_id), None)
+        if not name:
+            raise RuntimeError(f"Playlist {playlist_id} is not on the channel")
+        ctx.save(playlist_name=name)
     if not cp.get("youtube_id"):
         if not video.is_file():
             raise FileNotFoundError("The final episode video is missing")
@@ -102,26 +98,11 @@ def upload(job, ctx, client):
                 raise QuotaExceeded from error
             raise
         session.completed(response["id"])
-    video_id = cp["youtube_id"]
-    if not cp.get("youtube_captions"):
-        if not srt.is_file():
-            raise FileNotFoundError("The episode subtitles are missing: rebuild the export")
-        upload_subtitles(yt, video_id, srt, check_existing=True)
-        ctx.save(youtube_captions=True)
-    if not cp.get("youtube_thumbnail"):
-        image = thumbnail(project, directory / "thumbnail.jpg")
-        if image:
-            try:
-                call(yt.thumbnails().set(videoId=video_id, media_body=MediaFileUpload(str(image), mimetype="image/jpeg")))
-            except HttpError as error:
-                if error.resp.status != 403:   # 403: custom thumbnails need a phone-verified channel
-                    raise
-        ctx.save(youtube_thumbnail=True)
-    if not cp.get("youtube_playlist"):
-        if not call(yt.playlistItems().list(part="id", playlistId=playlist_id, videoId=video_id, maxResults=1))["items"]:
-            call(yt.playlistItems().insert(part="snippet", body={"snippet": {
-                "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}))
-        ctx.save(youtube_playlist=True)
+    return finish(job, project)
+
+
+def finish(job, project):
+    p, video_id = job.payload, job.checkpoint["youtube_id"]
     with project.lock():
         state = project.state()
         if (state.get("export") or {}).get("version") == p["version"]:

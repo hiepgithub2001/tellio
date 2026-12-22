@@ -1,11 +1,12 @@
-"""One-off: the old task queue (state/tasks.sqlite3) becomes jobs (state/jobs.sqlite3).
-The old file is only read, and stays as a backup."""
+"""One-offs. migrate: the old task queue (state/tasks.sqlite3) becomes jobs (state/jobs.sqlite3); the old
+file is only read, and stays as a backup. split_uploads: each youtube_upload job becomes a ytb_clip_upload
+job and a ytb_metadata_upload job after it."""
 
 import json
 import sqlite3
 from collections import Counter
 
-from tellio.kinds.youtube_upload.plan import key
+from tellio.kinds.ytb_clip_upload.plan import CLIP, METADATA, key
 
 UPLOAD_DONE = {"UPLOADED"}
 UPLOAD_PENDING = {"RENDERED", "UPLOADING", "UPLOAD_FAILED", "VIDEO_UPLOADED", "UPLOADING_METADATA", "METADATA_FAILED"}
@@ -68,9 +69,42 @@ def migrate(tasks, store):
             error = t["last_error"]
             if error:
                 error = ("cooldown: " if is_quota(error) else "retry: ") + error
-        upload_id, _ = store.add("youtube_upload", payload, key=key("youtube_upload", story, chapters),
+        upload_id, _ = store.add(CLIP, payload, key=key(CLIP, story, chapters),
                                  depends_on=depends, status=job_status, run_after=run_after,
                                  last_error=error, checkpoint=checkpoint_of(t), **common)
-        counts["youtube_upload", job_status] += 1
+        counts[CLIP, job_status] += 1
+        meta_status = "done" if job_status == "done" else "pending"
+        store.add(METADATA, payload, key=key(METADATA, story, chapters), depends_on=[upload_id],
+                  status=meta_status, priority=t["priority"])
+        counts[METADATA, meta_status] += 1
         previous[story] = upload_id
+    return counts
+
+
+FILM_METADATA = ("youtube_thumbnail", "youtube_playlist", "youtube_captions")
+
+
+def split_uploads(store):
+    """Each youtube_upload job becomes a ytb_clip_upload job, keeping its id (so the jobs that wait for it
+    still do), status, cooldown and video, and gets a ytb_metadata_upload job after it: done when the upload
+    was done, else pending. A film's thumbnail, playlist and subtitle marks move to the metadata job.
+    Safe to run twice. Returns counts by kind and status."""
+    counts = Counter()
+    for job in store.all().values():
+        if job.kind != "youtube_upload":
+            continue
+        if job.status == "running":
+            raise ValueError(f"Job {job.id} is running: wait for it, then split again.")
+        clip_cp, meta_cp = dict(job.checkpoint), {}
+        if job.payload.get("film"):
+            meta_cp = {k: clip_cp.pop(k) for k in FILM_METADATA if k in clip_cp}
+            clip_cp.pop("captions_sent", None)
+        keys = [job.key.replace("youtube_upload:", f"{kind}:", 1) if job.key else None for kind in (CLIP, METADATA)]
+        store.db.execute("UPDATE jobs SET kind=?, key=?, checkpoint=? WHERE id=? AND kind='youtube_upload'",
+                         (CLIP, keys[0], json.dumps(clip_cp), job.id))
+        status = "done" if job.status == "done" else "pending"
+        store.add(METADATA, job.payload, key=keys[1], depends_on=[job.id], status=status,
+                  priority=job.priority, checkpoint=meta_cp)
+        counts[CLIP, job.status] += 1
+        counts[METADATA, status] += 1
     return counts

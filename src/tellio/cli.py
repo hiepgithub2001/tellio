@@ -26,9 +26,9 @@ COMMANDS = {
     "join": "tellio.shared.join",
     "package": "tellio.shared.package",
     "render": "tellio.shared.render",
-    "upload": "tellio.kinds.youtube_upload.uploader",
-    "publish": "tellio.kinds.youtube_upload.publish",
-    "join-book": "tellio.kinds.youtube_upload.join_book",
+    "upload": "tellio.kinds.ytb_clip_upload.uploader",
+    "publish": "tellio.kinds.ytb_clip_upload.publish",
+    "join-book": "tellio.kinds.ytb_clip_upload.join_book",
     "dub": "tellio.kinds.film_dubbing.pipeline",
     "dub-script": "tellio.kinds.film_dubbing.script",
     "dub-place": "tellio.kinds.film_dubbing.place",
@@ -127,7 +127,7 @@ def _jobs(store, args):
         print(f"Added job {job_id}." if new else f"Job {job_id} has key {args.key} already.")
     elif action == "plan":
         from tellio.adapters.storage import parse_chapters
-        from tellio.kinds.youtube_upload.plan import add_groups, plan_story, taken_chapters
+        from tellio.kinds.ytb_clip_upload.plan import add_groups, plan_story, taken_chapters
         numbers = parse_chapters(args.chapters, args.story) if args.chapters else None
         groups = plan_story(args.story, args.group, numbers, taken_chapters(store, args.story))
         for state, count in sorted(Counter(g.state for g in groups).items()):
@@ -142,8 +142,8 @@ def _jobs(store, args):
         print(f"Job {args.id} can start at the next tick.")
     elif action == "resolve":
         job = store.get(args.id)
-        if job is None or job.kind != "youtube_upload" or job.status != "failed":
-            raise ValueError("Only a failed youtube_upload job can be resolved.")
+        if job is None or job.kind != "ytb_clip_upload" or job.status != "failed":
+            raise ValueError("Only a failed ytb_clip_upload job can be resolved.")
         checkpoint = {k: v for k, v in job.checkpoint.items()
                       if k not in ("upload_uri", "upload_size", "upload_mtime_ns", "youtube_id")}
         known = job.checkpoint.get("youtube_id")
