@@ -1090,6 +1090,47 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(generation.with_room([{"path": "f.png"}] * 3 + [body], {"path": "k.png"}), [{"path": "f.png"}] * 3)
         self.assertEqual(generation.with_room([{"path": "f.png"}, body], {"path": "k.png"}), [{"path": "f.png"}, body])
 
+    def test_a_still_change_can_link_an_earlier_shot_whose_picture_goes_to_flow(self):
+        # 22 Dec: the reviewer wants to point a shot at an earlier one (same room, light) while regenerating it.
+        p = self.project
+        review.approve_plan(p, self.store, 0)
+        self.complete_reference(self.jobs("film_reference")[0], p.plan()["assets"][0])
+        review.review_asset(p, self.store, "actor", 1, "approve")
+        self.enterContext(patch.object(film_project, "ROOT", self.root))
+        frames = {j.payload["shot"]: j for j in self.jobs("film_keyframe")}
+        for job in self.jobs("film_voice"):
+            self.complete(job, p.audio(job.payload), duration=1)
+        for shot in ("001", "003"):
+            self.complete(frames[shot], p.keyframe(frames[shot].payload))
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+        rev = p.selection("001", "003")["revision"]
+        with self.assertRaisesRegex(ValueError, "earlier shot"):
+            review.review_stills(p, self.store, "001", [{"shot": "003", "expected_revision": rev, "verdict": "reject",
+                                                         "continues_from": "001/004"}])
+        with self.assertRaisesRegex(ValueError, "Regenerate"):
+            review.review_stills(p, self.store, "001", [{"shot": "003", "expected_revision": rev, "verdict": "approve",
+                                                         "continues_from": "001/001"}])
+        # A link alone is a change: no text needed. Shot 003 otherwise continues 001/002.
+        review.review_stills(p, self.store, "001", [{"shot": "003", "expected_revision": rev, "verdict": "reject",
+                                                     "continues_from": "001/001"}])
+        sel = p.selection("001", "003")
+        self.assertEqual((sel["continues_from"], sel["keyframe"]), ("001/001", "k002"))
+        plan = p.current_plan()
+        self.assertEqual(plan["scenes"][0]["shots"][2]["continues_from"], "001/001")
+        frame = next(j for j in self.jobs("film_keyframe") if j.payload["shot"] == "003" and j.payload["keyframe"] == "k002")
+        seen = {}
+
+        def render(project, job, ctx, target, manifest, prompt, refs, *args, **kwargs):
+            seen.update(prompt=prompt, refs=refs)
+
+        with patch.object(generation, "render", side_effect=render):
+            generation.keyframe(p, frame, Context(self.store, frame))
+        self.assertIn("the previous shot (001/001): this shot continues it", seen["prompt"])
+        self.assertEqual(seen["refs"][-1], p.keyframe(frames["001"].payload))
+        # A new storyboard version says its own continuity again.
+        review.revise_still(p, self.store, "001", "003", p.selection("001", "003")["revision"], "Redo", {"continues_from": ""})
+        self.assertNotIn("continues_from", p.selection("001", "003"))
+
     def test_plan_continuity_must_name_an_earlier_shot(self):
         plan = draft()
         for item in plan["scenes"][0]["shots"]:

@@ -356,6 +356,8 @@ def keyframe(project, job, ctx):
     p = job.payload
     spec = project.spec(p["scene"], p["shot"], p["version"])
     selected = project.selection(p["scene"], p["shot"])
+    if "continues_from" in selected:   # the reviewer linked an earlier shot on a still change
+        spec["continues_from"] = selected["continues_from"] or None
     assets = project.state()["assets"]
     approved = reference_images(spec, assets, selected.get("reference_assets"))
     if (not all(approved) or approved != p["references"] or selected["version"] != p["version"] or
@@ -497,6 +499,8 @@ def clip(project, job, ctx):
         if (selection["still_approved"] != p["approval"] or selection["version"] != p["version"] or
                 selection["keyframe"] != p["keyframe"] or selection["take"] != p["take"]):
             raise ValueError("Shot approval is missing or superseded")
+    if "continues_from" in selection:
+        spec["continues_from"] = selection["continues_from"] or None
     still = project.verify(p["approval"]["artifact"])
     prompt = job.checkpoint.get("prompt")
     if prompt is None:

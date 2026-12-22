@@ -147,6 +147,8 @@ class Project:
                 spec = with_audio_line(with_chinese(self.spec(scene["id"], shot["id"], sel["version"]), sel), sel)
                 if sel.get("delivery"):
                     spec["delivery"] = sel["delivery"]
+                if "continues_from" in sel:   # linked on a still change; "" = a new moment
+                    spec["continues_from"] = sel["continues_from"] or None
                 scene["shots"][index] = spec
         return plan
 

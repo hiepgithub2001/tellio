@@ -1176,6 +1176,11 @@
         return from ? `Continues from ${from}: same place, time, clothing and injuries; its approved picture is attached`
           : "New moment: does not continue the previous shot";
       }
+      function changedLink(id) {
+        // The earlier shot linked on a still change, sent only when the reviewer changed it.
+        const select = $("#still-continues-" + id);
+        return select && select.value !== select.dataset.current ? select.value : null;
+      }
       function continuityOptions(sceneId, shot) {
         const current = continuesFrom(sceneId, shot);
         const earlier = [];
@@ -1434,6 +1439,7 @@
         if (stage === "still") {
           body += `<label><input type="checkbox" class="still-check" ${ids}> Select still for scene approval</label>
             ${textInput("still-" + id, "Describe changes to this still", sel.revision)}
+            <label>Continues from (its approved still goes to Flow with this one)<select id="still-continues-${id}" data-current="${esc(continuesFrom(scene.id, shot))}">${continuityOptions(scene.id, shot)}</select></label>
             ${btn("Approve still", "still-approve", ids, true)}${btn("Request still change", "still-reject", ids)}`;
         }
         if (video) {
@@ -1961,6 +1967,7 @@
                       `[data-reference-shot="${id}"]:checked`,
                     ),
                   ].map((x) => x.value),
+                  continues_from: changedLink(id),
                 },
               ],
             }, { clear: ["still-" + id] });

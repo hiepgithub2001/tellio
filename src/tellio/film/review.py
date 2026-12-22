@@ -534,7 +534,14 @@ def approve_assets(project, store, expected, asset_ids, voices=None):
         sync(project, store)
 
 
-def prepare_still(project, store, scene, shot, expected, verdict, feedback, reference_ids=None):
+def check_continuity(project, scene, shot, value):
+    """value: "scene/shot" of an earlier shot, or "" when this shot starts a new moment."""
+    earlier = [f"{sc}/{sh['id']}" for sc, sh in project.shots()]
+    if value and (value not in earlier or earlier.index(value) >= earlier.index(f"{scene}/{shot}")):
+        raise ValueError("continues_from must name an earlier shot")
+
+
+def prepare_still(project, store, scene, shot, expected, verdict, feedback, reference_ids=None, continues_from=None):
     sel = project.selection(scene, shot)
     action = f"still:{verdict}"
     if replay(sel, expected, action, feedback):
@@ -547,7 +554,7 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
     payload = candidate(project, scene, shot, sel)
     item, _ = result(store, "film_keyframe", payload, project)
     if verdict == "approve":
-        if reference_ids is not None:
+        if reference_ids is not None or continues_from is not None:
             raise ValueError("Regenerate with the updated references before approving")
         audio, _ = result(store, "film_voice", audio_payload(shot_payload(project, scene, shot, sel), sel), project)
         seconds = project.spec(scene, shot, sel["version"])["seconds"]
@@ -557,7 +564,11 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
             raise ValueError(f"The voice is {audio['duration']:.1f} s for a {seconds} s shot: fitting it needs more "
                              f"than {limit}x speed and would rush it. Shorten the line, or lengthen the shot.")
         sel["still_approved"] = {"artifact": item["artifact"], "input_hash": item["input_hash"], "revision": expected + 1}
-    elif verdict == "reject" and (feedback.strip() or reference_ids is not None):
+    elif verdict == "reject" and (feedback.strip() or reference_ids is not None or continues_from is not None):
+        if continues_from is not None:
+            # The linked shot's approved still goes to Flow with this one, for the same place, light and props.
+            check_continuity(project, scene, shot, continues_from)
+            sel["continues_from"] = continues_from
         if reference_ids is not None:
             assets = project.state()["assets"]
             allowed = {a["id"] for a in project.plan()["assets"] if assets[a["id"]]["approved"]}
@@ -570,6 +581,8 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
     target = {**payload, "artifact": item["artifact"]}
     if reference_ids is not None and verdict == "reject":
         target["reference_assets"] = reference_ids
+    if continues_from is not None and verdict == "reject":
+        target["continues_from"] = continues_from
     return sel, target
 
 
@@ -578,7 +591,8 @@ def review_stills(project, store, scene, reviews):
         pending = []
         for item in reviews:
             shot, expected, verdict, feedback = item["shot"], item["expected_revision"], item["verdict"], item.get("feedback", "")
-            prepared = prepare_still(project, store, scene, shot, expected, verdict, feedback, item.get("reference_assets"))
+            prepared = prepare_still(project, store, scene, shot, expected, verdict, feedback, item.get("reference_assets"),
+                                     item.get("continues_from"))
             if prepared is not None:
                 sel, target = prepared
                 pending.append((shot, sel, verdict, feedback, target))
@@ -694,10 +708,7 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
                 if field == "dialogue" and not value.strip():
                     raise ValueError("Each shot must contain speaking, thinking, or narration")
                 if field == "continues_from":
-                    # "scene/shot" of an earlier shot, or "" when this shot starts a new moment.
-                    earlier = [f"{sc}/{sh['id']}" for sc, sh in project.shots()]
-                    if value and (value not in earlier or earlier.index(value) >= earlier.index(f"{scene}/{shot}")):
-                        raise ValueError("continues_from must name an earlier shot")
+                    check_continuity(project, scene, shot, value)
                     spec["continues_from"] = value or None
                     continue
                 if field == "delivery" and value not in DELIVERY:
@@ -715,6 +726,7 @@ def revise_still(project, store, scene, shot, expected, feedback, changes=None):
             sel.update(version=rev, keyframe="k001", take="t001", still_approved=None, take_approved=None,
                        feedback="", still_feedback="")
             sel.pop("delivery", None)   # the new spec says it now
+            sel.pop("continues_from", None)
             sel.pop("audio_revision", None)
             sel.pop("narration", None)
             if sel.pop("thought", None):

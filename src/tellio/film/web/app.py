@@ -210,6 +210,7 @@ class AssetBatch(BaseModel):
 class StillDecision(Decision):
     shot: str
     reference_assets: list[str] | None = None
+    continues_from: str | None = None
 
 
 class ScreenplayFeedback(BaseModel):
