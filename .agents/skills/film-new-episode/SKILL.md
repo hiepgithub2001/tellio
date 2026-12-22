@@ -6,12 +6,14 @@ description: Start the AI film of a new chapter in Tellio - write the episode sc
 # Start a new AI film episode
 
 Works in the Tellio checkout (`/mnt/ssd/tellio`). The result is a submitted screenplay, built and waiting on
-the film review page. Nothing here generates pictures or videos: those jobs start from the user's review actions.
+the film review page, with the candidate pictures and voices of the new cast and places being made for review.
+No shot picture or video is made until the user approves the screenplay and the cast.
 
 ## 1. Find the episode
 
 - `STORY` is the story folder (`quan-khi`); `NNNN` is the chapter, four digits (`0002`).
 - The source must exist: `stories/STORY/chapters/NNNN/clean.txt`.
+- If only `raw.txt` exists, run `.venv/bin/tellio clean STORY --chapters N` first.
 - Stop if `ai-films/STORY/episodes/NNNN/episode.json` exists: the episode already has a screenplay; revise it
   on the review page instead.
 
@@ -23,8 +25,10 @@ Read all of these, in full:
    voice rules.
 2. The chapter: `stories/STORY/chapters/NNNN/clean.txt`.
 3. The series cast and places: the highest `ai-films/STORY/series/vNNN/series.json`.
-4. `ai-films/STORY/context.json` (country, language, era).
-5. The previous episode's approved plan, for continuity and style: in
+4. `ai-films/STORY/context.json` (country, language, setting). For a new film, write it first:
+   `{"Country": …, "Language": …, "Setting": …}`; it opens every picture and video prompt.
+5. The previous episode's approved plan, for continuity and style (none for a film's first episode: write a
+   `style` line in the same form, e.g. "Realistic live-action … drama, cinematic natural light, …, 16:9, no text or watermark"): in
    `ai-films/STORY/episodes/<previous>/episode.json` take `version`, then read
    `ai-films/STORY/episodes/<previous>/plans/<version>/episode.json`. Use the same `style` text.
 
@@ -56,8 +60,10 @@ continuity-editor pass from screenplay-prompt.md over the whole draft and fix wh
 .venv/bin/tellio film status STORY NNNN
 ```
 
-`film plan` queues the plan job; `dispatch --kind film_plan` runs only that job, which builds the screenplay and
-lists the new cast and places for review. It starts no picture, voice or video job. If status shows the plan
+`film plan` queues the plan job; `dispatch --kind film_plan` runs it. It builds the screenplay and queues a
+picture job (Flow) for each new character and place and a voice sample (GPU). When the plan job ends, the
+dispatcher starts the waiting jobs that fit, so these candidates start at once, one Flow job at a time. Shot
+pictures and videos wait for the user's approvals. If status shows the plan
 job failed, read its error, fix the draft, and submit again with `--revision v002` (then v003…).
 
 Commit nothing from `ai-films/` or `stories/`. If you changed Tellio's code or rules, follow AGENTS.md.
