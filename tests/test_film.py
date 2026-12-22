@@ -1181,6 +1181,12 @@ class FilmTests(unittest.TestCase):
             generation.keyframe(p, frame, Context(self.store, frame))
         self.assertIn("the previous shot (001/001): this shot continues it", seen["prompt"])
         self.assertEqual(seen["refs"][-1], p.keyframe(frames["001"].payload))
+        # A screenplay edit keeps the link: the new version carries it, and the override goes.
+        review.edit_screenplay_shot(p, self.store, "001", "003", p.selection("001", "003")["revision"],
+                                    {"still": "Redrawn", "dialogue": "Một lời kể."})
+        sel = p.selection("001", "003")
+        self.assertNotIn("continues_from", sel)
+        self.assertEqual(p.spec("001", "003", sel["version"])["continues_from"], "001/001")
         # A new storyboard version says its own continuity again.
         review.revise_still(p, self.store, "001", "003", p.selection("001", "003")["revision"], "Redo", {"continues_from": ""})
         self.assertNotIn("continues_from", p.selection("001", "003"))

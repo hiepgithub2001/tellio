@@ -382,6 +382,8 @@ def edit_screenplay_shot(project, store, scene, shot, expected, changes):
             spec = with_audio_line(with_chinese(project.spec(scene, shot, sel["version"]), sel), sel)
             spec.setdefault("speaker", "")
             spec.setdefault("dialogue_zh", "")
+            if "continues_from" in sel:   # a link chosen on a still change is the shot's current continuity
+                spec["continues_from"] = sel["continues_from"] or None
             if "continues_from" not in spec:
                 spec["continues_from"] = order[index - 1] if index and order[index - 1].startswith(scene + "/") else None
             if spec["speaker"]:
@@ -412,7 +414,8 @@ def edit_screenplay_shot(project, store, scene, shot, expected, changes):
                 immutable(project.shot_dir(scene, shot) / "specs" / f"{rev}.json", updated)
                 sel.update(version=rev, keyframe="k001", take="t001", still_approved=None, take_approved=None,
                            feedback="", still_feedback="")
-                for field in ("delivery", "audio_revision", "narration", "thought", "thought_zh", "dialogue_zh", "upscale"):
+                for field in ("delivery", "audio_revision", "narration", "thought", "thought_zh", "dialogue_zh", "upscale",
+                              "continues_from"):
                     sel.pop(field, None)
                 if "assets" in changed:
                     sel.pop("reference_assets", None)
