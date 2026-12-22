@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
-from tellio.adapters.ffmpeg import ffmpeg  # noqa: E402
+from tellio.adapters.ffmpeg import duration, ffmpeg  # noqa: E402
 from tellio.film import archive, assembly, generation, import_take, planning, review, upscale  # noqa: E402
 from tellio.film import project as film_project  # noqa: E402
 from tellio.film.project import with_chinese, with_audio_line  # noqa: E402
@@ -296,6 +296,19 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(len(self.jobs("film_keyframe")), 5)
         with self.assertRaises(ValueError):
             review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+
+    def test_a_voice_longer_than_its_shot_is_sped_up_to_fit(self):
+        # 22 Dec: 004/003's narration was 6.4 s in a 6 s shot and blocked the still's approval.
+        for seconds, spoken in ((6, 6.4), (6, 13), (6, 5)):
+            audio = self.root / f"line-{spoken}.wav"
+            ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:sample_rate=24000", "-t", str(spoken), str(audio))
+            length, speed = generation.fit_voice(audio, duration(audio), seconds)
+            if spoken < seconds:
+                self.assertEqual((speed, round(length, 1)), (1.0, spoken))     # a short line is left alone
+            else:
+                self.assertLessEqual(length, seconds)
+                self.assertGreater(length, seconds - 0.2)
+                self.assertAlmostEqual(speed, spoken / (seconds - 0.05), places=2)
 
     def test_voice_candidates_include_local_clones(self):
         voices = self.root / "voices"

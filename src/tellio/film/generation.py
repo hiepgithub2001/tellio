@@ -536,6 +536,25 @@ def narrator_reference(project, job, ctx):
     ctx.save(stage="copied", manifest=project.relative(path), output=project.relative(audio), input_hash=manifest["input_hash"])
 
 
+def fit_voice(audio, length, seconds):
+    """Guardrail: a line longer than its shot is sped up to end just inside it (atempo keeps the pitch), so
+    the shot never needs a new still or dialogue for it. Returns (length, speed)."""
+    from tellio.adapters.ffmpeg import duration, ffmpeg, part
+    speed = length / (seconds - 0.05)
+    if speed <= 1:
+        return length, 1.0
+    # atempo takes 0.5-2.0 per filter; chain it for a larger speed-up.
+    steps, rest = [], speed
+    while rest > 2.0:
+        steps.append("atempo=2.0")
+        rest /= 2.0
+    steps.append(f"atempo={rest:.4f}")
+    temporary = part(audio)
+    ffmpeg("-i", str(audio), "-af", ",".join(steps), str(temporary))
+    temporary.replace(audio)
+    return duration(audio), round(speed, 3)
+
+
 def voice(project, job, ctx):
     p = job.payload
     if p.get("asset") == "narrator":
@@ -564,7 +583,8 @@ def voice(project, job, ctx):
     length = duration(audio)
     if length is None or length <= 0:
         raise ValueError("Generated voice file is invalid")
-    manifest = {"artifact": project.manifest(audio), "duration": length, "input_hash": fingerprint}
+    length, speed = fit_voice(audio, length, spec["seconds"])
+    manifest = {"artifact": project.manifest(audio), "duration": length, "speed": speed, "input_hash": fingerprint}
     path = audio.with_suffix(".json")
     save(path, manifest)
     ctx.save(stage="copied", manifest=project.relative(path), output=project.relative(audio), input_hash=manifest["input_hash"])
