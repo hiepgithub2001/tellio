@@ -1,5 +1,5 @@
 {
-  "_comment": "Read by `tellio dispatch` every two minutes by cron and right after a job is done. peak = estimated free amount a job needs to start (GB). Shared caps count running jobs across kinds.",
+  "_comment": "Read by `tellio dispatch` every two minutes by cron and right after a job is done. peak = estimated free amount a job needs to start (GB). Shared caps count running jobs across kinds. timeout_min: a run still going after that many minutes is stopped and marked failed (no retry).",
   "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd", "flow_browser"],
   "shared_caps": { "flow_browser": 1, "voice_render": 3 },
   "fetch_truyenfull":  { "max_concurrent": 1, "retry_after_min": 30 },
@@ -13,13 +13,13 @@
   "ytb_metadata_upload": { "max_concurrent": 1, "retry_after_min": 30 },
   "film_dubbing":      { "max_concurrent": 1, "shared_groups": ["voice_render"], "retry_after_min": 30,
                          "peak": { "vram_gb": 6, "disk_gb": 10 } },
-  "film_plan": {"max_concurrent": 1, "retry_after_min": 10, "peak": {}},
-  "film_reference": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 13, "gpu_ram_gb": 11.5}},
-  "film_voice": {"max_concurrent": 1, "shared_groups": ["voice_render"], "retry_after_min": 10,
+  "film_plan": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {}},
+  "film_reference": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 13, "gpu_ram_gb": 11.5}},
+  "film_voice": {"timeout_min": 10, "max_concurrent": 1, "shared_groups": ["voice_render"], "retry_after_min": 10,
                  "peak": {"vram_gb": 4, "gpu_ram_gb": 3}},
-  "film_keyframe": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 12, "gpu_ram_gb": 11.5}},
-  "film_clip": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 14.5, "gpu_ram_gb": 12}},
-  "film_check": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 1, "cpu": 0.2}},
-  "film_upscale": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 3, "gpu_ram_gb": 7.5}},
-  "film_merge": {"max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 5, "cpu": 0.2}}
+  "film_keyframe": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 12, "gpu_ram_gb": 11.5}},
+  "film_clip": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 14.5, "gpu_ram_gb": 12}},
+  "film_check": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 1, "cpu": 0.2}},
+  "film_upscale": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {"vram_gb": 3, "gpu_ram_gb": 7.5}},
+  "film_merge": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {"disk_gb": 5, "cpu": 0.2}}
 }

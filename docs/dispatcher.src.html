@@ -104,6 +104,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     <div class="ve-table"><table>
       <thead><tr><th>Choice</th><th>Why</th></tr></thead>
       <tbody>
+        <tr><td>Film jobs stop after 10 minutes (22 Dec)</td><td>A film video job made its video in 1.5 minutes, then waited on Flow's 1080p download for 15 minutes and held the only Flow slot. Normal film jobs take about 2 minutes. A kind may now set <code>timeout_min</code>: the executor stops a run past it and the job ends failed, not retried, so a person looks. Every film kind except <code>film_dubbing</code> has 10</td></tr>
         <tr><td>A tick after a failed job too (21 Dec)</td><td>A job that ends fatal frees its resource, such as the Flow browser, but only a Done ran a tick: the next Flow video waited for the hourly cron. Done and fatal now both run the tick</td></tr>
         <tr><td>A tick when a retried job is due (21 Dec)</td><td>A job that ended Retry left the queue idle until cron (07:51 to 08:00 on 21 Dec; up to an hour). Its executor now lets the job lock go, waits until the retry is due, and runs a tick on cron's lock, waiting up to 60 s for it. Retries due in more than 30 minutes stay with cron</td></tr>
         <tr><td>One Flow job at a time: a <code>flow_browser</code> resource (21 Dec)</td><td>The film kinds that make images and videos in Google Flow share one browser. Each kind had its own cap of 1, so a storyboard and a video started together and the second retried every minute. The <code>flow_browser</code> probe reads the browser's lock: 1 when free, 0 while a job holds it. Every Flow job needs 1, so ordinary admission starts one at a time and the rest wait with <code>flow_browser: free 0.0 &lt; peak 1</code>. A job's needs come from <code>required_peak(job)</code>: a Flow job needs the browser, the same kind falling back to the GPU needs VRAM</td></tr>
@@ -367,7 +368,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
             "Done": { when: s => s.status === "running", then: s => ({ ...s, status: "done" }), at: "src/tellio/kernel/store.py:146" },
             "Retry": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/store.py:148" },
             "Cooldown": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/store.py:150" },
-            "error": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/executor.py:30" },
+            "error": { when: s => s.status === "running", then: s => ({ ...s, status: "waiting" }), at: "src/tellio/kernel/executor.py:47" },
             "died": { when: s => s.status === "running", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/dispatcher.py:27" },
             "spawn failed": { when: s => s.status === "running", then: s => ({ ...s, status: "pending" }), at: "src/tellio/kernel/dispatcher.py:75" },
             "Fatal": { when: s => s.status === "running", then: s => ({ ...s, status: "failed" }), at: "src/tellio/kernel/store.py:152" },
@@ -386,7 +387,7 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
         <tr><td>claim</td><td>dispatcher tick, in ready order, after admission</td><td>attempts + 1, blocked_reason cleared</td></tr>
         <tr><td>Retry · Cooldown · error</td><td>executor</td><td>run_after = now + retry_after_min (upload 120 min, others 30), or + 2 h for Cooldown; a cooldown makes every job of that kind wait</td></tr>
         <tr><td>died · spawn failed</td><td>next tick: the job lock is free, or the executor never started</td><td>run_after = 0, so it can start again at once</td></tr>
-        <tr><td>Fatal</td><td>executor: bad payload, uncertain upload, rendered files missing</td><td>last_error = fatal: reason</td></tr>
+        <tr><td>Fatal</td><td>executor: bad payload, uncertain upload, rendered files missing, a run past the kind's <code>timeout_min</code></td><td>last_error = fatal: reason</td></tr>
         <tr><td>retry · resolve</td><td>a person: <code>tellio jobs retry</code>, <code>jobs resolve</code></td><td>run_after = 0; resolve also sets or clears the upload checkpoint</td></tr>
         <tr><td>add (also not drawn: plan and migrate)</td><td>a person: <code>jobs add</code>, <code>jobs plan</code>, <code>jobs migrate</code></td><td>plan and migrate add finished videos as done, and uncertain uploads as failed</td></tr>
       </tbody>
@@ -420,7 +421,8 @@ details.src pre { max-height: 32rem; overflow: auto; font-size: 13px; line-heigh
     "whisper_subtitles": { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "gpu_ram_gb": 4 } },
     "audiobook_render":  { "max_concurrent": 3, "retry_after_min": 30, "peak": { "vram_gb": 4, "gpu_ram_gb": 3, "disk_gb": 5 } },
     "youtube_upload":    { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 },
-    "film_dubbing":      { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "disk_gb": 10 } }
+    "film_dubbing":      { "max_concurrent": 1, "retry_after_min": 30, "peak": { "vram_gb": 6, "disk_gb": 10 } },
+    "film_clip":         { "max_concurrent": 1, "retry_after_min": 10, "timeout_min": 10, "peak": { "vram_gb": 14.5 } }
   }
 }</code></pre>
     <p>The peak values are first estimates: a voicing process uses about 3.5 GB of VRAM. Later, an executor can record the peak it really used, and the estimate can follow the last runs.</p>

@@ -522,6 +522,30 @@ class ExecutorTests(Base):
             self.assertAlmostEqual(got.run_after - before, 30 * 60, delta=5)
             self.assertIn(type(error).__name__, got.last_error)
 
+    def test_a_run_past_its_kinds_timeout_fails_without_retry(self):
+        class Stuck(Exception):
+            pass
+
+        def stuck_handler_swallowing_errors():
+            try:
+                time.sleep(5)
+            except Exception:            # a handler's broad except must not catch the timeout
+                raise Stuck
+        job = self.add()
+        RESULTS[job] = RuntimeError("unused")
+        self.store.claim(job)
+        kinds = {"test_kind": {"max_concurrent": 5, "retry_after_min": 30, "timeout_min": 0.002}}
+        with patch.object(Probe, "run", lambda self, job, ctx: stuck_handler_swallowing_errors()), \
+                redirect_stderr(io.StringIO()):
+            started = time.monotonic()
+            executor.execute(self.store, kinds, job)
+        got = self.store.get(job)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(got.status, "failed")
+        self.assertIn("timed out after 0.002 min", got.last_error)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0))
+        self.assertEqual(self.run_job(Done()).status, "done")   # no timeout configured: unchanged
+
     def test_unknown_kind_is_fatal(self):
         job = self.store.add("gone_kind", {})[0]
         self.store.claim(job)
