@@ -49,10 +49,15 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
   that leads into it. Mention the transition in the shot's `motion`, so the change is visible, not abrupt.
 - Write each shot's `still` as its first frame and its `motion` as what happens after it. Describe one event per
   shot. Write `motion` as timed beats in whole seconds that cover the shot from 0 to its length without gaps, for
-  example "0–3 s: medium shot, slow push-in; Vương looks up from the paper. 3–6 s: close-up; he frowns and folds
-  it." Give each beat one camera behaviour, one path of movement and one result. Write definite instructions:
+  example "0–3 s: medium shot, slow push-in; Vương looks up from the paper. 3–6 s: the push-in ends in a close-up; he
+  frowns and folds it." Give each beat one camera behaviour, one path of movement and one result. Write definite instructions:
   no alternatives ("maybe", "perhaps", "or alternatively") and no conflicting camera directions such as "a
   fixed camera that follows him". Add no props, weather, emotions, camera moves or lines the shot does not need.
+- Image and video models draw each shot alone and invent whatever is unclear:
+  - Show in every shot what the viewer needs to understand it, such as a phone held during a call.
+  - Make the still unambiguous: each object appears once, whole, and you say who holds it.
+  - Keep the motion inside the first frame: one continuous take, with no camera move that reveals what the still hides.
+  - Describe reflections, shadows and screens by how they look, so they are not drawn as real things.
 - Shots are joined by straight cuts, so plan each join inside the pictures. Name the device in the `motion` of the
   shot before the cut: a match cut (the next shot repeats its shape, movement or object), an action carried
   across the cut, a look off screen answered by the next shot, or a closing beat (a door shuts, the light goes
@@ -87,8 +92,9 @@ narration in Vietnamese. For a character's line, supply its Mandarin equivalent 
 Before submitting, review the plan as a continuity editor would, scene by scene and shot by shot. Check that each
 character's clothing, injuries, props and position match the previous connected shot; that nobody appears or
 disappears without a reason; that the place, time of day and light stay consistent within a scene; that screen
-direction is kept across cuts; and that every `continues_from` names the shot the picture really continues. Fix every
-contradiction in the plan itself, and mention any deliberate exception in the shot's `still` or `motion`.
+direction is kept across cuts; and that every `continues_from` names the shot the picture really continues. Check
+each still and motion for anything a model could misread. Fix every contradiction in the plan itself, and mention
+any deliberate exception in the shot's `still` or `motion`.
 
 For an existing episode, improve narration and inner thoughts using audio-only revisions so approved stills and generated
 clips can be reused. Preserve on-camera dialogue timing when the existing lip movements must be retained. Return the
