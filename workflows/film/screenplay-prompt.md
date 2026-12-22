@@ -59,23 +59,35 @@ is given must be Flow-safe while the Vietnamese keeps the full story: see the la
   frowns and folds it." Give each beat one camera behaviour, one path of movement and one result. Write definite instructions:
   no alternatives ("maybe", "perhaps", "or alternatively") and no conflicting camera directions such as "a
   fixed camera that follows him". Add no props, weather, emotions, camera moves or lines the shot does not need.
-- The `still` is the main text Flow draws from: whatever it leaves out, Flow invents. Write it in this order, every
-  part concrete:
-  1. Light and time: era, time of day, weather, light source.
-  2. Camera: where it stands (behind whom, beside what), its height, and the framing.
-  3. Each person on screen: position in the frame (left, right, centre, foreground, background), which way the
-     body faces, where they look, posture, expression, and what each hand does or holds.
-  4. Each object the shot needs: named once, with its place.
-  5. Background: what fills the frame behind them, following the location's layout.
+- The `still` is the main text Flow draws from: whatever it leaves out, Flow invents. Find the shortest text that
+  still pins down the frame we expect: picture the frame, then write only what a model could otherwise get wrong.
+  Write it as labelled lines, one line per item that matters, each saying where the item is and which way it faces;
+  leave out any line the shot does not need:
+  1. `Light:` era, time of day, weather, light source.
+  2. `Camera:` where it stands (behind whom, beside what), its height, the framing, the lens.
+  3. `- <Person>:` one line per person on screen: position in the frame (left, right, centre, foreground,
+     background), which piece of furniture they are on or at, which way the body faces and toward whom, posture,
+     expression, and what each hand does or holds.
+  4. `- <Object>:` one line per object the shot needs (desk, chair, phone…): its place relative to the people, and
+     how many when it matters ("the one visitor chair").
+  5. `- Background:` what is behind each person, following the location's layout.
+  6. `- Must:` the spatial facts a model gets wrong, stated plainly: what is between the people, who is on which
+     side, what is not there.
 
-  Spend the words on positions, facing and hands; do not list decor the location picture already shows. Two people
-  talking across a table or desk are shot over the listener's shoulder, from behind the listener's chair, or as a
-  close-up of one face; avoid a side view of both. Example: "Present, 1998, grey storm daylight through the
-  rain-streaked windows. Over-the-shoulder medium shot from behind Hạ Tưởng's chair, at eye level. Hạ Tưởng: the
-  back of his chair, head and shoulders in his white shirt fill the left foreground, out of focus, facing the desk;
-  his face is not visible. Lý Đinh Sơn sits in the black leather chair behind the desk, centre right, facing the
-  camera and Hạ Tưởng, leaning forward, both hands flat on the glass desktop. The beige telephone on the right corner
-  of the desk. Behind him, the window wall; the begonia on its stand at the right window."
+  A close-up of one face may need only `Light:`, `Camera:` and one person line; a two-person shot across furniture
+  needs every line. Keep each line short; skip decor the location picture already shows. Two people talking across a table or desk are shot over the listener's shoulder, from behind the
+  listener's chair, as a close-up of one face, or side-on with both in profile eye to eye across its middle.
+  Example:
+  ```
+  Light: present, 1998, grey storm daylight through the rain-streaked windows.
+  Camera: behind Hạ Tưởng's chair, at seated eye level, over-the-shoulder medium shot.
+  - Hạ Tưởng: left foreground, out of focus, back of his head and white-shirt shoulders, facing the desk.
+  - Desk: middle ground, between the two men; beige telephone on its right corner.
+  - Lý Đinh Sơn: centre right, in the black leather chair behind the desk, facing the camera and Hạ Tưởng,
+    leaning forward, both hands flat on the glass top.
+  - Background: the window wall behind Lý Đinh Sơn; the begonia at the right window.
+  - Must: the desk is between them; Lý Đinh Sơn is on the far side of the desk.
+  ```
 - Image and video models draw each shot alone and invent whatever is unclear:
   - Show in every shot what the viewer needs to understand it, such as a phone held during a call.
   - Make the still unambiguous: each object appears once, whole, and you say who holds it.
