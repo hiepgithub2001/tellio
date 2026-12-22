@@ -43,6 +43,11 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
 - Copy every series character or place that appears exactly as it is in series.json: same `id`, every field
   unchanged. A changed copy is rejected. A new person or place, or a new look, gets a new `id` and a full
   structured description.
+- Write every `still` in full, in the order screenplay-prompt.md gives (light and time, camera, each person's
+  position, facing, gaze and hands, each object with its place, background): it is the main text Flow draws from,
+  and Flow invents whatever it leaves out. Give every new location a fixed layout in its `prompt`, and keep each
+  shot in that place consistent with it. Shoot two people talking across a desk over the listener's shoulder, never
+  as a side view of both.
 - Keep the source story. Do not invent plot.
 - Read every Vietnamese line aloud in your head; rewrite any that sounds written rather than spoken.
 - Write two layers (screenplay-prompt.md, "Two layers"). The Vietnamese `dialogue` is what the audience hears and
@@ -64,7 +69,9 @@ It prints `Valid: …` or the first broken rule with its shot. Fix and run it ag
 title or place" error names the Flow-facing field to rewrite; fix only that field and keep the Vietnamese line. The
 check knows a fixed list of words, so also read every Flow-facing field yourself for anything political it missed
 (an office, an organ, a campaign, a slogan). Then do the continuity-editor pass from screenplay-prompt.md over the
-whole draft and fix what it finds; check again.
+whole draft and fix what it finds; check again. In that pass, read each `still` as if you were Flow seeing it for
+the first time: if you cannot say where the camera is, where each person is and which way they face, and what is
+behind them, rewrite it.
 
 ## 5. Submit and build
 

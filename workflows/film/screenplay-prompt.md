@@ -30,6 +30,10 @@ is given must be Flow-safe while the Vietnamese keeps the full story: see the la
   Hair: colour, length, hairline, style. Clothing: each garment with its colour, fabric, fit, seams and how it
   creases or wears; shoes and accessories. Props: items the character always carries. Marks: moles, scars,
   glasses, wrinkles, beard, or none."
+- Give every new location `prompt` a fixed layout as well as its look: where the door, windows and main furniture
+  stand in the room, and which way they face ("the desk stands in front of the window wall with the leather chair
+  behind it; two visitor chairs face the desk; the sofa is against the left wall; the door is behind the visitor
+  chairs"). Every shot in that place keeps this layout.
 - Every scene must have speaking, thinking or narration. Every individual shot must also contain one of these forms
   of voice. Never create a silent, context-only shot. Use narrator voice-over for establishing shots, actions,
   memories, location changes and other visuals where nobody would naturally speak.
@@ -55,6 +59,23 @@ is given must be Flow-safe while the Vietnamese keeps the full story: see the la
   frowns and folds it." Give each beat one camera behaviour, one path of movement and one result. Write definite instructions:
   no alternatives ("maybe", "perhaps", "or alternatively") and no conflicting camera directions such as "a
   fixed camera that follows him". Add no props, weather, emotions, camera moves or lines the shot does not need.
+- The `still` is the main text Flow draws from: whatever it leaves out, Flow invents. Write it in this order, every
+  part concrete:
+  1. Light and time: era, time of day, weather, light source.
+  2. Camera: where it stands (behind whom, beside what), its height, and the framing.
+  3. Each person on screen: position in the frame (left, right, centre, foreground, background), which way the
+     body faces, where they look, posture, expression, and what each hand does or holds.
+  4. Each object the shot needs: named once, with its place.
+  5. Background: what fills the frame behind them, following the location's layout.
+
+  Spend the words on positions, facing and hands; do not list decor the location picture already shows. Two people
+  talking across a table or desk are shot over the listener's shoulder, from behind the listener's chair, or as a
+  close-up of one face; avoid a side view of both. Example: "Present, 1998, grey storm daylight through the
+  rain-streaked windows. Over-the-shoulder medium shot from behind Hạ Tưởng's chair, at eye level. Hạ Tưởng: the
+  back of his chair, head and shoulders in his white shirt fill the left foreground, out of focus, facing the desk;
+  his face is not visible. Lý Đinh Sơn sits in the black leather chair behind the desk, centre right, facing the
+  camera and Hạ Tưởng, leaning forward, both hands flat on the glass desktop. The beige telephone on the right corner
+  of the desk. Behind him, the window wall; the begonia on its stand at the right window."
 - Image and video models draw each shot alone and invent whatever is unclear:
   - Show in every shot what the viewer needs to understand it, such as a phone held during a call.
   - Make the still unambiguous: each object appears once, whole, and you say who holds it.
@@ -95,7 +116,8 @@ Before submitting, review the plan as a continuity editor would, scene by scene 
 character's clothing, injuries, props and position match the previous connected shot; that nobody appears or
 disappears without a reason; that the place, time of day and light stay consistent within a scene; that screen
 direction is kept across cuts; and that every `continues_from` names the shot the picture really continues. Check
-each still and motion for anything a model could misread. Fix every contradiction in the plan itself, and mention
+each still and motion for anything a model could misread, that every still has all five parts above, and that
+it agrees with the location's layout and the camera side of the previous shot. Fix every contradiction in the plan itself, and mention
 any deliberate exception in the shot's `still` or `motion`.
 
 For an existing episode, improve narration and inner thoughts using audio-only revisions so approved stills and generated
