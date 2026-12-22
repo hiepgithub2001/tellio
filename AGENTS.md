@@ -1,5 +1,8 @@
 # Tellio
 
+After completing and validating a requested repository change, commit it and push directly to `main`.
+Include task-related files and preserve other in-progress work.
+
 When authoring or revising an AI film screenplay, read and follow
 [workflows/film/screenplay-prompt.md](workflows/film/screenplay-prompt.md).
 Use GPT-6.2 Astra with high reasoning for screenplay authoring when available.
