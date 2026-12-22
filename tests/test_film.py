@@ -679,6 +679,7 @@ class FilmTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing Face:, Clothing:"):
             planning.validate(plan)
         legacy_validate(plan)   # older plans keep their descriptions
+        planning.validate(plan, known={"actor"})   # a series character from an earlier episode is reused as is
 
     def test_new_screenplay_requires_voice_in_every_shot(self):
         plan = draft()

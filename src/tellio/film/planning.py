@@ -31,7 +31,9 @@ def check_motion(where, motion, seconds):
                          "e.g. \"0–3 s: …; 3–6 s: …\"")
 
 
-def validate(plan, *, require_voice=True):
+def validate(plan, *, require_voice=True, known=()):
+    """known: the series' existing asset ids; their descriptions are reused word for word, so the newer
+    description rules apply to new assets only."""
     assets = plan["assets"]
     ids = set()
     for asset in assets:
@@ -43,7 +45,7 @@ def validate(plan, *, require_voice=True):
     characters = {asset["id"] for asset in assets if asset["category"] == "characters"}
     for asset in assets:
         missing = [label for label in ("Face:", "Clothing:") if label not in asset["prompt"]]
-        if require_voice and asset["category"] == "characters" and missing:
+        if require_voice and asset["category"] == "characters" and missing and asset["id"] not in known:
             raise ValueError(f"Character {asset['id']}: describe the person in labelled sections; missing "
                              f"{', '.join(missing)} (see the character rule in screenplay-prompt.md)")
     scenes = set()
@@ -86,8 +88,14 @@ def validate(plan, *, require_voice=True):
     return plan
 
 
+def series_ids(project):
+    """The ids of the assets earlier episodes added to the series."""
+    versions = sorted((project.series / "series").glob("v[0-9][0-9][0-9]/series.json"))
+    return {asset["id"] for asset in read(versions[-1])["assets"]} if versions else set()
+
+
 def stage(project, plan, rev="v001"):
-    validate(plan)
+    validate(plan, known=series_ids(project))
     with project.lock():
         state_path = project.folder / "episode.json"
         if state_path.exists():
@@ -102,7 +110,7 @@ def stage(project, plan, rev="v001"):
 
 
 def build(project, rev):
-    plan = validate(read(project.plan_dir(rev) / "draft.json"))
+    plan = validate(read(project.plan_dir(rev) / "draft.json"), known=series_ids(project))
     source = ROOT / "stories" / project.story / "chapters" / project.episode / "clean.txt"
     plan = {**plan, "story": project.story, "episode": project.episode, "version": version(rev), "source_sha256": digest(source)}
     with project.lock(), project.series_lock():

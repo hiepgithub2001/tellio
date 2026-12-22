@@ -7,6 +7,10 @@ Use the source chapter and recurring character, location and voice references to
 Keep the visual descriptions, motion and generation instructions in English. Write character dialogue, thoughts and
 narration in Vietnamese. For a character's line, supply its Mandarin equivalent in `dialogue_zh`.
 
+- Earlier episodes' characters and locations are in `ai-films/<story>/series/series/vNNN/series.json` (the
+  highest version). Reuse each one that appears in this episode by copying its asset object exactly, with the same
+  `id` and every field unchanged: it keeps its approved pictures and voice, and a changed copy is rejected. Give a
+  new person or place, or a new look for an existing one (another age, a disguise), a new `id`.
 - Add a top-level `summary_vi`: two or three natural Vietnamese sentences that tease the episode for its YouTube
   description, without revealing the ending.
 - Give every character asset a `prompt` that describes a distinct, recognisable person. Use every appearance
