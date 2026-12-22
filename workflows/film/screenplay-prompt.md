@@ -93,3 +93,9 @@ contradiction in the plan itself, and mention any deliberate exception in the sh
 For an existing episode, improve narration and inner thoughts using audio-only revisions so approved stills and generated
 clips can be reused. Preserve on-camera dialogue timing when the existing lip movements must be retained. Return the
 complete screenplay and its scene and shot structure.
+
+Before revising a screenplay, read the episode's `episode.json` review history for entries named
+`screenplay-feedback:<scene>/<shot>` and `screenplay-edit:<scene>/<shot>`. Each entry identifies a shot and records the
+reviewer's feedback or edit. Read the current shot specs selected by `selection.json`, including any revised voice lines.
+Address the relevant feedback in the revision, preserve direct reviewer edits unless the reviewer asks to change them,
+and carry applicable storytelling and continuity preferences into subsequent episodes.

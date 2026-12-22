@@ -32,7 +32,7 @@ def run(story, episode, scene, shot, version, voice_id=None, audio_revision=None
 
 def reference_sample(story, episode, asset_id, version, voice, sample):
     project = Project(story, episode)
-    asset = next(a for a in review_assets(project.plan()) if a["id"] == asset_id)
+    asset = next(a for a in review_assets(project.current_plan()) if a["id"] == asset_id)
     target = project.asset_dir(asset, version) / "voice.wav"
     if target.exists():
         return

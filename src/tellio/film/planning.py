@@ -31,6 +31,34 @@ def check_motion(where, motion, seconds):
                          "e.g. \"0–3 s: …; 3–6 s: …\"")
 
 
+def validate_shot(shot, scene, ids, characters, earlier, require_voice=True):
+    where = f"Shot {scene}/{shot['id']}"
+    if not 1 <= shot["seconds"] <= 10:
+        raise ValueError("Duplicate shot or unsupported duration")
+    if require_voice and not shot.get("dialogue", "").strip():
+        raise ValueError(f"{where}: each shot must contain speaking, thinking, or narration")
+    if shot.get("continues_from") and shot["continues_from"] not in earlier:
+        raise ValueError(f"{where}: continues_from must name an earlier shot as \"scene/shot\", "
+                         "or be null when the shot starts a new moment")
+    if not shot["still"].strip() or not shot["motion"].strip() or not shot["assets"] or set(shot["assets"]) - ids:
+        raise ValueError("Shot needs still, motion and valid asset references")
+    if len(set(shot["assets"]) & characters) > MAX_CAST_IN_FRAME:
+        raise ValueError(f"{where}: at most {MAX_CAST_IN_FRAME} named characters in one frame; faces blend "
+                         "beyond that. Split the shot or leave someone out of frame")
+    check_motion(where, shot["motion"], shot["seconds"])
+    if shot.get("speaker") and shot["speaker"] not in characters:
+        raise ValueError("Shot speaker must be a series character")
+    if shot.get("speaker") and shot.get("dialogue", "").strip():
+        if shot.get("delivery") not in DELIVERY:
+            raise ValueError(f"{where}: set delivery to \"speech\" (said aloud on camera) "
+                             "or \"thought\" (inner voice in the speaker's own voice, mouth closed)")
+        if not CHINESE.search(shot.get("dialogue_zh", "")):
+            raise ValueError(f"{where}: a character's line needs dialogue_zh, the same line in Mandarin "
+                             "Chinese, which Flow says (aloud, or as the thought's voice-over) under our "
+                             "Vietnamese voice")
+    identifier(shot.get("voice", "cdwhy"), r"[\w -]{1,80}")
+
+
 def validate(plan, *, require_voice=True, known=()):
     """known: the series' existing asset ids; their descriptions are reused word for word, so the newer
     description rules apply to new assets only."""
@@ -58,33 +86,11 @@ def validate(plan, *, require_voice=True, known=()):
         shots = set()
         for shot in scene["shots"]:
             shot_id = number(shot["id"])
-            if shot_id in shots or not 1 <= shot["seconds"] <= 10:
+            if shot_id in shots:
                 raise ValueError("Duplicate shot or unsupported duration")
             shots.add(shot_id)
-            where = f"Shot {scene['id']}/{shot['id']}"
-            if require_voice and not shot.get("dialogue", "").strip():
-                raise ValueError(f"{where}: each shot must contain speaking, thinking, or narration")
-            if shot.get("continues_from") and shot["continues_from"] not in earlier:
-                raise ValueError(f"{where}: continues_from must name an earlier shot as \"scene/shot\", "
-                                 "or be null when the shot starts a new moment")
+            validate_shot(shot, sid, ids, characters, earlier, require_voice)
             earlier.add(f"{scene['id']}/{shot['id']}")
-            if not shot["still"].strip() or not shot["motion"].strip() or not shot["assets"] or set(shot["assets"]) - ids:
-                raise ValueError("Shot needs still, motion and valid asset references")
-            if len(set(shot["assets"]) & characters) > MAX_CAST_IN_FRAME:
-                raise ValueError(f"{where}: at most {MAX_CAST_IN_FRAME} named characters in one frame; faces blend "
-                                 "beyond that. Split the shot or leave someone out of frame")
-            check_motion(where, shot["motion"], shot["seconds"])
-            if shot.get("speaker") and shot["speaker"] not in characters:
-                raise ValueError("Shot speaker must be a series character")
-            if shot.get("speaker") and shot.get("dialogue", "").strip():
-                if shot.get("delivery") not in DELIVERY:
-                    raise ValueError(f"{where}: set delivery to \"speech\" (said aloud on camera) "
-                                     "or \"thought\" (inner voice in the speaker's own voice, mouth closed)")
-                if not CHINESE.search(shot.get("dialogue_zh", "")):
-                    raise ValueError(f"{where}: a character's line needs dialogue_zh, the same line in Mandarin "
-                                     "Chinese, which Flow says (aloud, or as the thought's voice-over) under our "
-                                     "Vietnamese voice")
-            identifier(shot.get("voice", "cdwhy"), r"[\w -]{1,80}")
     return plan
 
 
@@ -148,10 +154,15 @@ def build(project, rev):
         for scene in plan["scenes"]:
             for shot in scene["shots"]:
                 folder = project.shot_dir(scene["id"], shot["id"])
-                spec = {**shot, "scene": scene["id"], "version": rev}
-                immutable(folder / "specs" / f"{rev}.json", spec)
+                previous_specs = sorted((folder / "specs").glob("v[0-9][0-9][0-9].json"))
+                shot_rev = max(rev, previous_specs[-1].stem) if previous_specs else rev
+                spec = {**shot, "scene": scene["id"], "version": shot_rev}
+                if (folder / "specs" / f"{shot_rev}.json").exists() and read(folder / "specs" / f"{shot_rev}.json") != spec:
+                    shot_rev = next_id(shot_rev)
+                    spec["version"] = shot_rev
+                immutable(folder / "specs" / f"{shot_rev}.json", spec)
                 path = folder / "selection.json"
-                save(path, {"revision": 0, "version": rev, "keyframe": "k001", "take": "t001", "reviews": [],
+                save(path, {"revision": 0, "version": shot_rev, "keyframe": "k001", "take": "t001", "reviews": [],
                             "still_approved": None, "take_approved": None, "feedback": ""})
         selections = {}
         for asset in review_assets(plan):
