@@ -310,20 +310,29 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(options.count("cdwhy"), 1)
         self.assertNotIn("ignored", options)
 
-    def test_each_listed_voice_plays_its_saved_sample(self):
-        # 22 Dec: changing a character's voice kept playing the cdwhy candidate; the page now plays the
-        # chosen voice's saved sample at once.
+    def test_each_listed_voice_plays_a_six_second_sample_cut_once(self):
+        # 22 Dec: changing a character's voice kept playing the cdwhy candidate; the page now plays a
+        # six-second sample of the chosen voice, cut once from its saved recording at a pause.
+        import numpy as np
+        import soundfile as sf
+        rate = 8000
+        speech = np.concatenate([np.full(int(5.6 * rate), 0.5), np.zeros(int(0.2 * rate)), np.full(10 * rate, 0.5)])
         (self.root / "voice_test").mkdir()
-        (self.root / "voice_test" / "Thanh Bình.wav").write_bytes(b"thanh binh")
+        sf.write(self.root / "voice_test" / "Thanh Bình.wav", speech, rate)
         (self.root / "voices").mkdir()
-        (self.root / "voices" / "cdwhy.wav").write_bytes(b"cdwhy")
+        sf.write(self.root / "voices" / "cdwhy.wav", np.full(3 * rate, 0.5), rate)
         self.prepare()
         client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
         headers = {"Tailscale-User-Login": "owner@example.test"}
         with patch.object(review, "ROOT", self.root), \
                 patch.object(review, "load_config", return_value={"voice": "cdwhy", "candidates": ["Thanh Bình", "Mai Anh"]}):
-            self.assertEqual(client.get("/api/voices/Thanh Bình/sample", headers=headers).content, b"thanh binh")
-            self.assertEqual(client.get("/api/voices/cdwhy/sample", headers=headers).content, b"cdwhy")
+            self.assertEqual(client.get("/api/voices/Thanh Bình/sample", headers=headers).status_code, 200)
+            clip = self.root / "voices" / "samples" / "Thanh Bình.wav"
+            self.assertAlmostEqual(sf.info(clip).duration, 5.7, delta=0.1)     # ends in the pause, not mid-word
+            stamp = clip.stat().st_mtime_ns
+            client.get("/api/voices/Thanh Bình/sample", headers=headers)
+            self.assertEqual(clip.stat().st_mtime_ns, stamp)                    # cut once, then reused
+            self.assertAlmostEqual(sf.info(review.voice_sample("cdwhy")).duration, 3, delta=0.01)
             self.assertEqual(client.get("/api/voices/Mai Anh/sample", headers=headers).status_code, 404)
             self.assertEqual(client.get("/api/voices/..%2Fsecret/sample", headers=headers).status_code, 404)
             self.assertEqual(client.get("/api/voices/cdwhy/sample").status_code, 403)

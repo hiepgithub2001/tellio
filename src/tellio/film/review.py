@@ -51,12 +51,44 @@ def voice_options():
                               *(voice for voices in config.get("groups", {}).values() for voice in voices)]))
 
 
+SAMPLE_SECONDS = 6
+
+
 def voice_sample(name):
-    """The saved sample of a listed voice: the voice test (the same text for every voice), else its clone recording."""
+    """A six-second sample of a listed voice, cut once from its saved recording (the voice test, where every
+    voice reads the same text, else its clone recording) and kept in voices/samples."""
     if name not in voice_options():
         return None
-    return next((path for path in (ROOT / "voice_test" / f"{name}.wav", ROOT / "voices" / f"{name}.wav")
-                 if path.is_file()), None)
+    clip = ROOT / "voices" / "samples" / f"{name}.wav"
+    if clip.is_file():
+        return clip
+    source = next((path for path in (ROOT / "voice_test" / f"{name}.wav", ROOT / "voices" / f"{name}.wav")
+                   if path.is_file()), None)
+    if source is None:
+        return None
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    cut_sample(source, clip)
+    return clip
+
+
+def cut_sample(source, target, seconds=SAMPLE_SECONDS):
+    """The first `seconds` of a recording, ending in the quietest moment near there (a pause, not mid-word)."""
+    import numpy as np
+    import soundfile as sf
+    audio, rate = sf.read(source, always_2d=True)
+    frame = rate // 50                                     # 20 ms
+    lo, hi = int((seconds - 1.5) * rate), int((seconds + 0.5) * rate)
+    end = len(audio)
+    if end > hi:
+        window = audio[lo:hi].mean(axis=1)
+        energy = [np.sqrt(np.mean(window[i:i + frame] ** 2)) for i in range(0, len(window) - frame, frame)]
+        end = lo + int(np.argmin(energy)) * frame + frame // 2
+    clip = audio[:end].copy()
+    fade = min(len(clip), rate // 10)
+    clip[len(clip) - fade:] *= np.linspace(1, 0, fade)[:, None]
+    temporary = target.with_suffix(".part.wav")
+    sf.write(temporary, clip, rate)
+    temporary.replace(target)
 
 
 def asset_media(project, asset, manifest):

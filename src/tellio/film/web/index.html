@@ -701,6 +701,13 @@
       function voiceSample(voice) {
         return `/api/voices/${encodeURIComponent(voice)}/sample`;
       }
+      function voiceHead(id, voice) {
+        return `<span id="voice-name-${id}">${esc(voice)}</span>`;
+      }
+      function voiceAudio(id, voice, player, text) {
+        // One player: the candidate's own line, or the chosen voice's six-second sample after a switch.
+        return `<div id="voice-audio-${id}" data-voice="${esc(voice)}">${player}<p class="muted">${esc(text)}</p></div>`;
+      }
       function refCard(asset) {
         const selected = data.state.assets[asset.id] || {
           version: "",
@@ -724,9 +731,9 @@
             : front && (!character || (profile && body && sound)));
         let content = `<article class="panel shot"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${selected.approved ? "good" : ""}">${selected.approved ? "Approved" : selected.version}</span>`;
         if (narrator) {
-          content += `<h3>Vietnamese narration · ${esc(voice)}</h3>${sound || waiting(current)}<p class="muted">${esc(current?.payload?.voice_sample || asset.voice_sample)}</p>`;
+          content += `<h3>Vietnamese narration · ${voiceHead(asset.id, voice)}</h3>${voiceAudio(asset.id, voice, sound || waiting(current), current?.payload?.voice_sample || asset.voice_sample)}`;
         } else if (character) {
-          content += `<div class="comparison"><div><h3>Front portrait</h3>${front || waiting(current)}</div><div><h3>Side profile</h3>${profile || waiting(current)}</div></div><h3>Full body</h3><div class="body-reference">${body || waiting(current)}</div><h3>Vietnamese voice · ${esc(voice)}</h3>${sound || waiting(current)}<p class="muted">${esc(current?.payload?.voice_sample || selected.voice_sample || "")}</p>`;
+          content += `<div class="comparison"><div><h3>Front portrait</h3>${front || waiting(current)}</div><div><h3>Side profile</h3>${profile || waiting(current)}</div></div><h3>Full body</h3><div class="body-reference">${body || waiting(current)}</div><h3>Vietnamese voice · ${voiceHead(asset.id, voice)}</h3>${voiceAudio(asset.id, voice, sound || waiting(current), current?.payload?.voice_sample || selected.voice_sample || "")}`;
         } else {
           content += `<h3>Location reference</h3>${front || waiting(current)}`;
         }
@@ -735,7 +742,7 @@
           if (!selected.approved)
             content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
           if (character || narrator)
-            content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label><p class="muted" id="voice-sample-label-${asset.id}">Sample of ${esc(voice)}</p><audio controls preload="none" id="voice-sample-${asset.id}" src="${voiceSample(voice)}"></audio>`;
+            content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
           if (narrator)
             content += `<p class="muted">Changing the narration voice after production starts will regenerate affected narration shots.</p>`;
           content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)", selected.version)}${selected.approved ? "" : btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
@@ -1126,10 +1133,15 @@
         if (control.id?.startsWith("voice-") && control.tagName === "SELECT") {
           // Hear the chosen voice at once: its saved sample, before any new candidate is generated.
           const id = control.id.slice("voice-".length);
-          const player = $("#voice-sample-" + id);
-          $("#voice-sample-label-" + id).textContent = "Sample of " + control.value;
-          player.src = voiceSample(control.value);
-          player.play().catch(() => {});
+          const box = $("#voice-audio-" + id);
+          if (!box) return;
+          box.dataset.candidate ??= box.innerHTML;
+          const own = control.value === box.dataset.voice;
+          $("#voice-name-" + id).textContent = own ? control.value : control.value + " (sample)";
+          box.innerHTML = own
+            ? box.dataset.candidate
+            : `<audio controls src="${voiceSample(control.value)}"></audio><p class="muted">Six-second sample of ${esc(control.value)}. Regenerate to hear it read this line.</p>`;
+          box.querySelector("audio")?.play().catch(() => {});
         }
         if (control.id === "scene-select") {
           selectScene(control.value);
