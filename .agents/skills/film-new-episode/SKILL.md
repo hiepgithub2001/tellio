@@ -50,7 +50,9 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
   `title`, `still`, `motion`, `dialogue_zh`, new asset `prompt`s) must be Flow-safe: names are fine, but no Party,
   Party or government body or political title (省委, 书记, 秘书长, "provincial Party committee", "Secretary-General").
   Rewrite those fields so the picture and the Mandarin sound still play the same beat ("我是省委的。李丁山在吗？"
-  becomes "喂，你好。李丁山在吗？"), never by cutting the Vietnamese line.
+  becomes "喂，你好。李丁山在吗？"), never by cutting the Vietnamese line. Flow-safe also means no sexual insult or
+  accusation in `dialogue_zh` ("流氓，偷看我睡觉！" becomes "你干什么！出去！") and no blow shown in `still` or `motion`:
+  show its sound and the reaction. The Vietnamese line keeps the insult for our dubbing.
 
 ## 4. Check, then review as a continuity editor
 

@@ -1247,6 +1247,24 @@ class FilmTests(unittest.TestCase):
         # Editing a shot on the review page never runs this: shots Flow already accepted stay editable.
         planning.validate_shot({**shot, "dialogue_zh": "我是省委的。"}, 1, {"actor", "tong", "room"}, {"actor"}, set())
 
+    def test_a_new_screenplay_keeps_sexual_insults_and_shown_blows_out_of_what_flow_sees(self):
+        # 22 Dec: Flow deleted a slap and refused "流氓，偷看我睡觉！"; the Vietnamese line keeps the insult for dubbing.
+        plan = draft()
+        shot = plan["scenes"][0]["shots"][0]
+        shot.update(speaker="actor", delivery="speech", dialogue="Đồ lưu manh, dám nhìn trộm tôi ngủ!",
+                    dialogue_zh="流氓，偷看我睡觉！")
+        with self.assertRaisesRegex(ValueError, r'dialogue_zh has "流氓", a sexual insult.*Vietnamese dialogue keeps it'):
+            planning.flow_safe(plan)
+        shot["dialogue_zh"] = "你干什么！出去！"
+        planning.flow_safe(plan)
+        shot.update(delivery="thought", dialogue_zh="被骂色狼就冤了。")   # a thought is never said on camera
+        planning.flow_safe(plan)
+        shot["motion"] = "3–6 s: she slaps his cheek."
+        with self.assertRaisesRegex(ValueError, r'motion has "slaps"'):
+            planning.flow_safe(plan)
+        shot["motion"] = "3–6 s: her hand comes up fast; a sharp sound; his head snaps aside."
+        planning.flow_safe(plan)
+
     def test_still_rejection_adds_missing_reference_with_identified_prompt(self):
         p = self.project
         changed = draft()

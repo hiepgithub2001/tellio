@@ -16,6 +16,11 @@ POLITICAL_EN = re.compile(r"\bCommunist\b|\bParty\s+(?:committee|secretary|schoo
                           r"\b(?:provincial|municipal|city|county|district|prefectural|central|township)\s+(?:Party\s+)?"
                           r"(?:committee|government)\b|\bSecretary-General\b|\bPolitburo\b|\bcadres?\b", re.I)
 
+# Flow also refuses sexual insults and shown violence: on 22 Dec it deleted a slap and refused "流氓，偷看我睡觉！".
+# The Vietnamese line keeps the insult for the dubbing; Flow gets the same anger, and a blow by its sound and reaction.
+SENSITIVE = re.compile(r"流氓|色狼|偷看|下流|变态|非礼|强奸|裸|脱光|勾引|婊|贱人|骚货")
+SENSITIVE_EN = re.compile(r"\b(?:slap|punch|stab|strangl|chok|grop|rap(?:e|ed|ing)\b|undress|naked|nude|peep|molest)\w*", re.I)
+
 
 MAX_CAST_IN_FRAME = 4
 HEDGES = re.compile(r"\b(maybe|perhaps|might|possibly|or alternatively)\b", re.I)
@@ -108,9 +113,14 @@ def series_assets(project):
 
 
 def flow_safe(plan, known=()):
-    """What Flow sees holds no Party or state title or place: scene titles, stills, motion, the Mandarin lines and
-    new cast and place descriptions. Only for a new screenplay: shots Flow already accepted can still be edited."""
-    def refuse(where, field, found):
+    """What Flow sees holds no Party or state title or place, sexual insult or shown blow: scene titles, stills,
+    motion, the Mandarin lines and new cast and place descriptions. Only for a new screenplay: shots Flow already
+    accepted can still be edited."""
+    def refuse(where, field, found, sensitive=False):
+        if sensitive:
+            raise ValueError(f"{where}: {field} has \"{found}\", a sexual insult or a shown blow, which Google Flow "
+                             "refuses. Keep the anger without it, and show a blow by its sound and the reaction; the "
+                             "Vietnamese dialogue keeps it for the voice and subtitles")
         raise ValueError(f"{where}: {field} mentions \"{found}\", a Party or state title or place, which Google Flow "
                          "refuses. Rewrite it without (a name, a look, \"the office\", \"a senior official\"); the "
                          "Vietnamese dialogue keeps it for the voice and subtitles")
@@ -128,9 +138,15 @@ def flow_safe(plan, known=()):
                 found = POLITICAL_EN.search(shot.get(field, ""))
                 if found:
                     refuse(where, field, found.group(0))
+                found = SENSITIVE_EN.search(shot.get(field, ""))
+                if found:
+                    refuse(where, field, found.group(0), sensitive=True)
             found = POLITICAL.search(shot.get("dialogue_zh", ""))
             if found:
                 refuse(where, "dialogue_zh", found.group(0))
+            found = shot.get("delivery") != "thought" and SENSITIVE.search(shot.get("dialogue_zh", ""))
+            if found:
+                refuse(where, "dialogue_zh", found.group(0), sensitive=True)
 
 
 def check(project, plan):

@@ -127,6 +127,11 @@ state (22 Dec: a shot was deleted four times for "Secretary-General of the provi
 - `dialogue_zh` need not translate the Vietnamese line word for word: it is atmosphere under our voice. Keep its
   length and feeling and the beat it plays (a question stays a question), and drop or replace the political part
   ("我是省委的。李丁山在吗？" becomes "喂，你好。李丁山在吗？").
+- Flow also refuses sexual content and on-screen violence (22 Dec: a slap was deleted, and "流氓，偷看我睡觉！" was
+  refused, both in a scene with a soaked woman on a bed). Keep the insult or accusation in the Vietnamese line only;
+  give `dialogue_zh` the same anger without it ("你干什么！出去！"). Show a blow by its sound and the reaction (a hand
+  comes up fast, a sharp sound, his head snaps aside), never the hit itself, and never describe bodies, wet clothes
+  or undressing in sexual terms.
 - A new character's first sentence names age, sex and a neutral role ("a senior provincial official"), never a Party
   title. Series characters are copied exactly as they are.
 - `tellio film check` rejects a draft whose Flow-facing fields break this, and says which field: rewrite that field
