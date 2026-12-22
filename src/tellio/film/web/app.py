@@ -187,6 +187,13 @@ def create_app(root=None, database=None, owner=None):
             background_tasks.add_task(request_dispatch, database)
         return {"ok": True}
 
+    @app.get("/api/voices/{name}/sample", dependencies=auth)
+    def voice_sample(name: str):
+        path = review.voice_sample(name)
+        if path is None:
+            raise HTTPException(404, "No sample for this voice")
+        return FileResponse(path, media_type="audio/wav")
+
     @app.get("/", dependencies=auth)
     def home():
         return FileResponse(Path(__file__).with_name("index.html"), media_type="text/html")

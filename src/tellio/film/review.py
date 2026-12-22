@@ -51,6 +51,14 @@ def voice_options():
                               *(voice for voices in config.get("groups", {}).values() for voice in voices)]))
 
 
+def voice_sample(name):
+    """The saved sample of a listed voice: the voice test (the same text for every voice), else its clone recording."""
+    if name not in voice_options():
+        return None
+    return next((path for path in (ROOT / "voice_test" / f"{name}.wav", ROOT / "voices" / f"{name}.wav")
+                 if path.is_file()), None)
+
+
 def asset_media(project, asset, manifest):
     items = [manifest["artifact"], *manifest.get("extras", [])]
     for item in items:

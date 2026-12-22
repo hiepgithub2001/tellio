@@ -310,6 +310,24 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(options.count("cdwhy"), 1)
         self.assertNotIn("ignored", options)
 
+    def test_each_listed_voice_plays_its_saved_sample(self):
+        # 22 Dec: changing a character's voice kept playing the cdwhy candidate; the page now plays the
+        # chosen voice's saved sample at once.
+        (self.root / "voice_test").mkdir()
+        (self.root / "voice_test" / "Thanh Bình.wav").write_bytes(b"thanh binh")
+        (self.root / "voices").mkdir()
+        (self.root / "voices" / "cdwhy.wav").write_bytes(b"cdwhy")
+        self.prepare()
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        with patch.object(review, "ROOT", self.root), \
+                patch.object(review, "load_config", return_value={"voice": "cdwhy", "candidates": ["Thanh Bình", "Mai Anh"]}):
+            self.assertEqual(client.get("/api/voices/Thanh Bình/sample", headers=headers).content, b"thanh binh")
+            self.assertEqual(client.get("/api/voices/cdwhy/sample", headers=headers).content, b"cdwhy")
+            self.assertEqual(client.get("/api/voices/Mai Anh/sample", headers=headers).status_code, 404)
+            self.assertEqual(client.get("/api/voices/..%2Fsecret/sample", headers=headers).status_code, 404)
+            self.assertEqual(client.get("/api/voices/cdwhy/sample").status_code, 403)
+
     def test_api_auth_and_media_path(self):
         self.prepare()
         app = create_app(self.project.root, self.store.path, "owner@example.test")

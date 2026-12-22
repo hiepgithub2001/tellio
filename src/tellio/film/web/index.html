@@ -698,6 +698,9 @@
       function textInput(id, placeholder, version) {
         return `<textarea ${draftAttrs(id, version)} placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}">${esc(draftValue(id, version))}</textarea>`;
       }
+      function voiceSample(voice) {
+        return `/api/voices/${encodeURIComponent(voice)}/sample`;
+      }
       function refCard(asset) {
         const selected = data.state.assets[asset.id] || {
           version: "",
@@ -732,7 +735,7 @@
           if (!selected.approved)
             content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
           if (character || narrator)
-            content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+            content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label><p class="muted" id="voice-sample-label-${asset.id}">Sample of ${esc(voice)}</p><audio controls preload="none" id="voice-sample-${asset.id}" src="${voiceSample(voice)}"></audio>`;
           if (narrator)
             content += `<p class="muted">Changing the narration voice after production starts will regenerate affected narration shots.</p>`;
           content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)", selected.version)}${selected.approved ? "" : btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
@@ -1116,6 +1119,14 @@
       });
       $("#main").onchange = (e) => {
         const control = e.target;
+        if (control.id?.startsWith("voice-") && control.tagName === "SELECT") {
+          // Hear the chosen voice at once: its saved sample, before any new candidate is generated.
+          const id = control.id.slice("voice-".length);
+          const player = $("#voice-sample-" + id);
+          $("#voice-sample-label-" + id).textContent = "Sample of " + control.value;
+          player.src = voiceSample(control.value);
+          player.play().catch(() => {});
+        }
         if (control.id === "scene-select") {
           selectScene(control.value);
           editing = false;
