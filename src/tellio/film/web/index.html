@@ -191,6 +191,7 @@
         gap: 8px;
         margin: 10px 0;
       }
+      .review-plan-fields .plan-field:not(.compact) { grid-column: 1 / -1; }
       .plan-field {
         min-width: 0;
         border: 1px solid var(--line);
@@ -742,7 +743,7 @@
           }
           editing = false;
           notice(opts.message || "Review saved");
-          if (base === origin && jobsView === wasJobs) await refresh(true, opts.advance);
+          if (base === origin && jobsView === wasJobs) await refresh(true, opts.advance, opts.focusShot);
         } catch (e) {
           if (opts.onError) opts.onError(e.message);
           else notice(e.message);
@@ -1247,17 +1248,21 @@
           aria-label="Edit ${esc(screenplayFields[field])}" title="Edit ${esc(screenplayFields[field])}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4zM14 6l4 4"/></svg></button>`;
       }
+      function shotPlanFields(scene, shot, sel, voiceJob, review = false) {
+        const ids = reviewIds(scene.id, shot.id, sel);
+        const field = (name, value, compact = false) => `<section class="plan-field${compact ? " compact" : ""}"><div class="plan-field-head"><h4>${esc(screenplayFields[name])}</h4>${planEditIcon(name, ids)}</div><p>${esc(value || "—")}</p></section>`;
+        const refs = shot.assets.map((id) => data.plan.assets.find((asset) => asset.id === id)?.name || id).join(", ");
+        const voice = `${lineKind(shot, sel)} · ${speakerLabel(shot, voiceJob)}`;
+        return `<div class="plan-fields${review ? " review-plan-fields" : ""}">${field("still", shot.still)}${field("motion", shot.motion)}
+          ${field("dialogue", shot.dialogue)}${shot.speaker ? field("dialogue_zh", shot.dialogue_zh) : ""}
+          ${field("speaker", voice, true)}${field("continues_from", review ? continuityLabel(scene.id, shot) : continuesFrom(scene.id, shot) || "New moment", true)}${field("assets", refs)}</div>`;
+      }
       function planShotCard(scene, shot) {
         const sel = data.shots[scene.id + "/" + shot.id];
         const id = `${scene.id}-${shot.id}`, ids = reviewIds(scene.id, shot.id, sel), prefix = `plan-${id}-`;
         const notes = data.state.reviews.filter((event) => event.verdict === `screenplay-feedback:${scene.id}/${shot.id}`);
-        const field = (name, value, compact = false) => `<section class="plan-field${compact ? " compact" : ""}"><div class="plan-field-head"><h4>${esc(screenplayFields[name])}</h4>${planEditIcon(name, ids)}</div><p>${esc(value || "—")}</p></section>`;
-        const refs = shot.assets.map((id) => data.plan.assets.find((asset) => asset.id === id)?.name || id).join(", ");
-        const voice = `${lineKind(shot, sel)} · ${speakerLabel(shot, shotJobs(scene, shot).a)}`;
         return `<article class="plan-shot" id="plan-shot-${id}"><div class="plan-shot-head"><h3>Shot ${esc(shot.id)} · ${shot.seconds}s</h3>${planEditIcon("seconds", ids)}</div>
-          <div class="plan-fields">${field("still", shot.still)}${field("motion", shot.motion)}
-          ${field("dialogue", shot.dialogue)}${shot.speaker ? field("dialogue_zh", shot.dialogue_zh) : ""}
-          ${field("speaker", voice, true)}${field("continues_from", continuesFrom(scene.id, shot) || "New moment", true)}${field("assets", refs)}</div>
+          ${shotPlanFields(scene, shot, sel, shotJobs(scene, shot).a)}
           <details ${planDetails(id + "-feedback")}><summary>Screenplay feedback${notes.length ? ` (${notes.length})` : ""}</summary>
             ${notes.map((note) => `<p>${esc(note.feedback)}<br><small>${new Date(note.at * 1000).toLocaleString()}</small></p>`).join("")}
             ${textInput(prefix + "feedback", "Feedback for the screenplay author", sel.revision)}
@@ -1320,6 +1325,7 @@
         save.disabled = cancel.disabled = close.disabled = true;
         try {
           await post("/plan/shot", {...detail, ...changes}, {
+            focusShot: tab === "inbox" ? detail : null,
             onSaved: () => $("#screenplay-editor").close(),
             onError: (message) => { error.textContent = message; error.hidden = false; },
           });
@@ -1440,7 +1446,7 @@
         const stage = shotStage(scene, shot), id = `${scene.id}-${shot.id}`;
         const tag = { approved: "Video approved", video: "Video review", still: "Storyboard review", generating: "In production" }[stage];
         let body = `<article class="panel shot${reviewCursor?.scene === scene.id && reviewCursor?.shot === shot.id ? " review-target" : ""}" id="shot-${id}">
-          <h3>Shot ${shot.id} · ${shot.seconds}s</h3><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}${sel.audio_revision ? " · Audio " + esc(sel.audio_revision) : ""}</span>`;
+          <div class="plan-shot-head"><h3>Shot ${shot.id} · ${shot.seconds}s</h3>${planEditIcon("seconds", ids)}</div><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}${sel.audio_revision ? " · Audio " + esc(sel.audio_revision) : ""}</span>`;
         if (sel.still_approved) {
           body += `<div class="shot-media"><div><h4>Approved still</h4>${img || waiting(k)}${img ? jobMeta(k) : ""}</div>
             <div><h4>Generated take</h4>${video || (priorVideo ? priorVideo + '<small>Previous preview · new narration pending</small>' : "") || waiting(v?.status === "failed" || c?.status === "done" ? v : c || v)}
@@ -1449,9 +1455,7 @@
           body += img || waiting(k);
           if (img) body += jobMeta(k);
         }
-        body += `${shotReferences(k, shot, sel, id)}<p>${esc(shot.still)}</p><p class="muted">${esc(shot.motion)}</p>
-          <p class="muted"><small>${esc(continuityLabel(scene.id, shot))}</small></p>
-          ${shot.dialogue ? `<p>${lineKind(shot, sel)} · ${esc(speakerLabel(shot, a))}: ${esc(shot.dialogue)}${shot.dialogue_zh ? `<br><span class="muted">${sel.thought ? "Mandarin screenplay" : "Flow says (Mandarin)"}: ${esc(shot.dialogue_zh)}</span>` : ""}</p>` : ""}
+        body += `${shotReferences(k, shot, sel, id)}${shotPlanFields(scene, shot, sel, a, true)}
           ${media(a, ".wav") || waiting(a)}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}`;
         if (!shot.speaker && data.state.assets.narrator?.approved) {
           body += `<details><summary>Edit narration only · keep image and video</summary>
@@ -1582,7 +1586,7 @@
         }
         $("#main").innerHTML = body;
       }
-      async function refresh(force = false, advance = null) {
+      async function refresh(force = false, advance = null, focusShot = null) {
         if (jobsView) { await refreshStudioJobs(force); return; }
         if (seriesTab) { if (force || (!document.hidden && !playbackActive())) await refreshCatalog(force); return; }
         if (!base) return;
@@ -1603,9 +1607,22 @@
           const anchor = !advance && tab === "inbox" ? visibleReviewAnchor() : null;
           data = result;
           indexJobs();
-          const next = advance ? nextReview(advance) : null;
+          let next = advance ? nextReview(advance) : null;
+          if (focusShot && tab === "inbox") {
+            const scene = sceneList().find((item) => item.id === focusShot.scene);
+            const shot = scene?.shots.find((item) => item.id === focusShot.shot);
+            if (shot) {
+              if (!matchesFilter(scene, shot)) {
+                shotFilter = "all";
+                writeLocal(viewKey("filter"), shotFilter);
+              }
+              selectScene(scene.id);
+              reviewCursor = {scene: scene.id, shot: shot.id};
+              next = `shot-${scene.id}-${shot.id}`;
+            }
+          }
           render();
-          if (advance) seekReview(next);
+          if (advance || next) seekReview(next);
           else if (anchor) {
             const card = document.getElementById(anchor.id);
             if (card) window.scrollBy({ top: card.getBoundingClientRect().top - anchor.top, behavior: "instant" });
