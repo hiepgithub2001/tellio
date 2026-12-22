@@ -14,13 +14,14 @@ from threading import Lock
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.middleware.gzip import GZipMiddleware
 from PIL import Image
 from pydantic import BaseModel, Field
 
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import ffmpeg
 from tellio.film import generation, review
-from tellio.film.project import Project, object_hash, read, review_assets
+from tellio.film.project import Project, identifier, object_hash, read, review_assets
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
 
@@ -163,11 +164,97 @@ class Batch(BaseModel):
     reviews: list[StillDecision]
 
 
+class ReviewCompression(GZipMiddleware):
+    """Compress JSON documents while keeping range-based media streaming intact."""
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if (scope["type"] == "http" and scope["method"] == "GET"
+                and ((path.startswith("/api/episodes/") and path.count("/") == 4)
+                     or path.startswith("/api/series/"))):
+            await super().__call__(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
+def series_overview(root, story, store):
+    """Chapter summaries and shared asset usage without serializing full job histories."""
+    jobs_by_episode = {}
+    for job in store.all().values():
+        if job.payload.get("story") == story and (job.kind.startswith("film_") or job.payload.get("film")):
+            jobs_by_episode.setdefault(job.payload.get("episode"), []).append(job)
+    chapters, assets = [], {}
+    for path in sorted((root / story / "episodes").glob("*/episode.json")):
+        project = Project(story, path.parent.name, root)
+        with project.lock():
+            state = project.state()
+            plan = read(project.plan_dir(state["version"]) / "episode.json")
+            shots = {f"{scene['id']}/{shot['id']}": project.selection(scene["id"], shot["id"])
+                     for scene in plan["scenes"] for shot in scene["shots"]}
+            jobs = jobs_by_episode.get(project.episode, [])
+            current = [j for j in jobs if not review.job_is_superseded(j, state, shots)]
+            completed = {}
+            for job in current:
+                if job.status == "done" and job.payload.get("shot"):
+                    key = (job.payload["scene"] + "/" + job.payload["shot"], job.kind)
+                    completed[key] = job
+
+            def available(shot_id, kind, suffix):
+                job = completed.get((shot_id, kind))
+                return job is not None and any(m["path"].endswith(suffix) and project.path(m["path"]).is_file()
+                                               for m in review.job_media(project, job))
+
+            stills = videos = 0
+            for shot_id, selection in shots.items():
+                if selection["take_approved"]:
+                    continue
+                if selection["still_approved"]:
+                    videos += available(shot_id, "film_check", ".mp4")
+                else:
+                    stills += (available(shot_id, "film_keyframe", ".png")
+                               and (shot_id, "film_voice") in completed)
+            ref_needed = sum(not a["approved"] for a in state["assets"].values())
+            ref_ready = any(j.status == "done" and j.payload.get("asset") in state["assets"]
+                            and not state["assets"][j.payload["asset"]]["approved"] for j in current)
+            approved = sum(bool(s["take_approved"]) for s in shots.values())
+            export = state.get("export") or {}
+            upload = next((j for j in jobs if j.id == export.get("upload_job")), None)
+            waiting = videos + stills if state["approved"] and not ref_needed else 0
+            if not state["approved"]:
+                status = "Screenplay review"
+            elif ref_needed and ref_ready:
+                status = "Reference review"
+            elif waiting:
+                status = "Video review" if videos else "Storyboard review"
+            elif export.get("youtube_id") or (upload and upload.status == "done"):
+                status = "Published"
+            elif upload:
+                status = "Metadata pending" if upload.checkpoint.get("youtube_id") else "Upload pending"
+            elif export.get("approved"):
+                status = "Completed"
+            elif export and approved == len(shots) and any(j.kind == "film_merge" and j.status == "done" for j in current):
+                status = "Final review"
+            else:
+                status = "In production"
+            chapters.append({"episode": project.episode, "title": plan["title"], "status": status,
+                             "approved": approved, "total": len(shots), "waiting": waiting,
+                             "active": sum(j.status in ("pending", "running") for j in current)})
+            definitions = {asset["id"]: asset for asset in review_assets(plan)}
+            for asset_id, value in state["assets"].items():
+                definition = definitions.get(asset_id, {"name": asset_id, "category": "narration"})
+                entry = assets.setdefault(asset_id, {"id": asset_id, "name": definition.get("name", asset_id),
+                                                     "category": definition["category"], "chapters": []})
+                entry["chapters"].append({"episode": project.episode, "version": value["version"],
+                                          "approved": bool(value["approved"]), "voice": value.get("voice")})
+    return {"chapters": chapters, "assets": list(assets.values())}
+
+
 def create_app(root=None, database=None, owner=None):
     root = Path(root or ROOT / "ai-films")
     database = Path(database or DATABASE)
     owner = owner or os.environ.get("TELLIO_FILM_OWNER")
     app = FastAPI(title="Tellio Film Review", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(ReviewCompression, minimum_size=2048, compresslevel=3)
     artifact_lock = Lock()
     video_lock = Lock()
 
@@ -228,15 +315,38 @@ def create_app(root=None, database=None, owner=None):
     def episodes():
         return [{"story": path.parents[2].name, "episode": path.parent.name} for path in sorted(root.glob("*/episodes/*/episode.json"))]
 
+    @app.get("/api/series", dependencies=auth)
+    def series_list():
+        stories = sorted({path.parents[2].name for path in root.glob("*/episodes/*/episode.json")})
+        result = []
+        for story in stories:
+            book = ROOT / "stories" / story / "book.json"
+            title = read(book).get("title") if book.is_file() else None
+            result.append({"story": story, "title": title or story.replace("-", " ").title()})
+        return result
+
+    @app.get("/api/series/{story}", dependencies=auth)
+    def series(story: str):
+        try:
+            identifier(story)
+        except ValueError:
+            raise HTTPException(404, "Series not found") from None
+        with JobStore(database) as store:
+            result = series_overview(root, story, store)
+        if not result["chapters"]:
+            raise HTTPException(404, "Series not found")
+        return result
+
     @app.get("/api/episodes/{story}/{episode}", dependencies=auth)
     def overview(story: str, episode: str, request: Request):
         p = project(story, episode)
         with JobStore(database) as store, p.lock():
             state = p.state()
-            plan = p.current_plan()
-            plan["assets"] = review_assets(plan)
+            plan = read(p.plan_dir(state["version"]) / "episode.json")
             shots = {f"{scene['id']}/{shot['id']}": p.selection(scene["id"], shot["id"])
                      for scene in plan["scenes"] for shot in scene["shots"]}
+            plan = p.current_plan(plan=plan, selections=shots)
+            plan["assets"] = review_assets(plan)
             definitions = {asset["id"]: asset for asset in plan["assets"]}
             jobs = []
             all_jobs = store.all()
@@ -267,7 +377,7 @@ def create_app(root=None, database=None, owner=None):
                 jobs.append(item)
             content = {"plan": plan, "state": state, "shots": shots, "jobs": jobs, "voice_options": review.voice_options()}
         response = JSONResponse(content)
-        etag = '"' + hashlib.sha256(response.body).hexdigest() + '"'
+        etag = 'W/"' + hashlib.sha256(response.body).hexdigest() + '"'
         headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
         if request.headers.get("If-None-Match") == etag:
             return Response(status_code=304, headers=headers)

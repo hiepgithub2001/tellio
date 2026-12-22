@@ -51,6 +51,16 @@
         color: var(--accent);
         margin-right: auto;
       }
+      .bar select { min-width: 0; max-width: min(38vw, 420px); }
+      .chapter-list { display: grid; gap: 10px; }
+      .chapter-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+      .chapter-row h3 { margin: 0 0 6px; }
+      .chapter-progress { width: min(100%, 240px); height: 7px; accent-color: var(--green); }
+      .chapter-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 16px 0; }
+      .chapter-controls select { max-width: 100%; }
+      .asset-usage { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+      .asset-usage button { font-size: .85rem; }
+      .shot { content-visibility: auto; contain-intrinsic-size: auto 450px; }
       h1 {
         font-size: clamp(1.7rem, 4vw, 2.8rem);
         line-height: 1.1;
@@ -504,6 +514,20 @@
         .bar select {
           max-width: 100%;
         }
+        .bar {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto auto;
+          grid-template-areas: "brand chapters refresh" "series chapter chapter";
+          gap: 8px;
+        }
+        .bar .brand { grid-area: brand; font-size: .95rem; margin: 0; }
+        #series { grid-area: series; width: 100%; }
+        #episode { grid-area: chapter; width: 100%; }
+        #chapters { grid-area: chapters; }
+        #refresh { grid-area: refresh; }
+        .bar button, .bar select { padding: .5rem .6rem; font-size: .9rem; }
+        .chapter-row { grid-template-columns: 1fr; }
+        .chapter-row button { justify-self: start; }
         .comparison {
           grid-template-columns: 1fr;
         }
@@ -525,9 +549,11 @@
   <body>
     <header>
       <div class="bar">
-        <span class="brand">Tellio · Film</span
-        ><select id="episode" aria-label="Select episode"></select
-        ><button id="refresh">Refresh</button>
+        <span class="brand">Tellio · Film</span>
+        <select id="series" aria-label="Select series"></select>
+        <select id="episode" aria-label="Select chapter"></select>
+        <button id="chapters">Chapters</button>
+        <button id="refresh">Refresh</button>
       </div>
     </header>
     <main id="main"><p>Loading episode…</p></main>
@@ -575,6 +601,14 @@
       let base = "",
         data = null,
         etag = "",
+        seriesTab = null,
+        catalog = null,
+        catalogRequest = null,
+        chapterFilter = "all",
+        jobIndex = new Map(),
+        shotCache = new WeakMap(),
+        deferred = new Map(),
+        deferredId = 0,
         tab = Object.hasOwn(labels, location.hash.slice(1))
           ? location.hash.slice(1)
           : "inbox",
@@ -675,13 +709,20 @@
         return `<button ${primary ? 'class="primary"' : ""} data-action="${action}" ${attrs}>${esc(label)}</button>`;
       }
       function job(kind, criteria) {
-        return data.jobs
-          .filter(
-            (j) =>
-              j.kind === kind &&
-              Object.entries(criteria).every(([k, v]) => j.payload[k] === v),
-          )
-          .at(-1);
+        const bucket = jobIndex.get(jobBucket(kind, criteria)) || [];
+        return bucket.findLast((j) => Object.entries(criteria).every(([k, v]) => j.payload[k] === v));
+      }
+      function jobBucket(kind, payload) {
+        return [kind, payload.scene || "", payload.shot || "", payload.asset || ""].join("/");
+      }
+      function indexJobs() {
+        jobIndex = new Map();
+        shotCache = new WeakMap();
+        for (const j of data.jobs) {
+          const key = jobBucket(j.kind, j.payload);
+          if (!jobIndex.has(key)) jobIndex.set(key, []);
+          jobIndex.get(key).push(j);
+        }
       }
       function findMedia(j, ext) {
         return j?.media?.find((m) => m.available && m.name.endsWith(ext));
@@ -828,8 +869,8 @@
         playlists = { loading: true, items: [] };
         get("/api/youtube/playlists").then((r) => {
           playlists = { items: r.playlists || [], error: r.error };
-          render();
-        }).catch(() => { playlists = { items: [], error: "Could not list playlists" }; render(); });
+          if (!seriesTab && tab === "final" && !playbackActive()) render();
+        }).catch(() => { playlists = { items: [], error: "Could not list playlists" }; if (!seriesTab && tab === "final" && !playbackActive()) render(); });
       }
       function uploadPanel(exp) {
         // "Upload to YouTube" approves the final episode and queues its upload ahead of other uploads.
@@ -865,6 +906,12 @@
         }
         return details.length || timing ? `<small class="job-meta">${details.map(esc).join(" · ")}${details.length && timing ? " · " : ""}${timing}</small>` : "";
       }
+      function deferredContent(open, generate) {
+        if (open) return generate();
+        const id = String(++deferredId);
+        deferred.set(id, generate);
+        return `<div data-deferred="${id}"></div>`;
+      }
       function jobGroups(jobs) {
         return ["running", "failed", "pending", "done", "superseded"].map((status) => {
           const group = jobs.filter((j) => (j.superseded ? "superseded" : j.status) === status);
@@ -875,7 +922,7 @@
             : saved === "open";
           return `<details class="job-group" data-job-group="${esc(key)}" ${open ? "open" : ""}>
             <summary>${labels[status]} <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
-            ${group.map((j) => `<div class="job">
+            ${deferredContent(open, () => group.map((j) => `<div class="job">
               <b>#${j.id} ${esc(j.kind)} · ${esc(labels[status])}</b><br>
               <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take,
                 j.payload.audio_revision ? "Audio " + j.payload.audio_revision : ""].filter(Boolean).join(" / "))}</small>
@@ -885,7 +932,7 @@
               ${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}
               ${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}
               ${!j.superseded && (j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error)) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}
-            </div>`).join("") || '<p class="muted">No jobs with this status.</p>'}
+            </div>`).join("") || '<p class="muted">No jobs with this status.</p>')}
           </details>`;
         }).join("");
       }
@@ -899,7 +946,7 @@
         return `/api/voices/${encodeURIComponent(voice)}/sample?seconds=6`;
       }
       function sampleAudio(id, voice) {
-        return `<div id="voice-audio-${id}"><audio controls src="${voiceSample(voice)}"></audio><p class="muted">Six-second sample of ${esc(voice)}.</p></div>`;
+        return `<div id="voice-audio-${id}"><audio controls preload="none" src="${voiceSample(voice)}"></audio><p class="muted">Six-second sample of ${esc(voice)}.</p></div>`;
       }
       function refCard(asset) {
         const selected = data.state.assets[asset.id] || {
@@ -921,7 +968,7 @@
         const ready =
           current?.status === "done" &&
           (narrator ? sound : front && (!character || (profile && body)));
-        let content = `<article class="panel shot"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${selected.approved ? "good" : ""}">${selected.approved ? "Approved" : selected.version}</span>`;
+        let content = `<article class="panel shot" id="reference-${esc(asset.id)}"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${selected.approved ? "good" : ""}">${selected.approved ? "Approved" : selected.version}</span>`;
         if (narrator) {
           content += `<h3>Vietnamese narration · <span id="voice-name-${asset.id}">${esc(voice)}</span></h3>${voice === current?.payload?.voice && sound ? `<div id="voice-audio-${asset.id}">${sound}<p class="muted">${esc(current.payload.voice_sample || asset.voice_sample)}</p></div>` : sampleAudio(asset.id, voice)}`;
         } else if (character) {
@@ -969,7 +1016,7 @@
               `<label><input type="checkbox" data-reference-shot="${id}" value="${esc(a.id)}" ${selected.includes(a.id) ? "checked" : ""}> ${esc(a.name || a.id)}</label>`,
           )
           .join("");
-        return `<details><summary>Reference images and generation prompt</summary><div class="comparison reference-previews">${previews}</div>${current?.generation_prompt ? `<p class="muted" style="white-space:pre-wrap">${esc(current.generation_prompt)}</p>` : ""}${!sel.still_approved && current?.status === "done" ? `<h3>References for the next candidate</h3><p class="muted">Changes apply when you request a new still.</p><div class="actions">${options}</div>` : ""}</details>`;
+        return `<details><summary>Reference images and generation prompt</summary>${deferredContent(false, () => `<div class="comparison reference-previews">${previews}</div>`)}${current?.generation_prompt ? `<p class="muted" style="white-space:pre-wrap">${esc(current.generation_prompt)}</p>` : ""}${!sel.still_approved && current?.status === "done" ? `<h3>References for the next candidate</h3><p class="muted">Changes apply when you request a new still.</p><div class="actions">${options}</div>` : ""}</details>`;
       }
       function delivery(shot, sel) {
         return (sel && sel.delivery) || shot.delivery || "speech";
@@ -1114,17 +1161,20 @@
         }
       }
       function shotJobs(scene, shot) {
+        if (shotCache.has(shot)) return shotCache.get(shot);
         const sel = data.shots[scene.id + "/" + shot.id];
         const key = { scene: scene.id, shot: shot.id, version: sel.version };
         const take = { ...key, keyframe: sel.keyframe, take: sel.take };
         const audio = { audio_revision: sel.audio_revision };
-        return {
+        const result = {
           sel,
           k: job("film_keyframe", { ...key, keyframe: sel.keyframe }),
           v: job("film_check", { ...take, ...audio }),
           c: job("film_clip", take),
           a: job("film_voice", { ...key, ...audio }),
         };
+        shotCache.set(shot, result);
+        return result;
       }
       function shotStage(scene, shot) {
         const { sel, k, v, a } = shotJobs(scene, shot);
@@ -1169,11 +1219,11 @@
         return `shot-${next.scene.id}-${next.shot.id}`;
       }
       function previousCandidates(scene, shot, k, v) {
-        return data.jobs.filter((j) =>
-          j.payload.scene === scene.id && j.payload.shot === shot.id &&
-          j.status === "done" && j !== k && j !== v &&
-          ((j.kind === "film_keyframe" && findMedia(j, ".png")) || (j.kind === "film_check" && findMedia(j, ".mp4")))
-        ).reverse();
+        const criteria = {scene: scene.id, shot: shot.id};
+        return ["film_keyframe", "film_check"].flatMap((kind) => jobIndex.get(jobBucket(kind, criteria)) || [])
+          .filter((j) => j.status === "done" && j !== k && j !== v &&
+            ((j.kind === "film_keyframe" && findMedia(j, ".png")) || (j.kind === "film_check" && findMedia(j, ".mp4"))))
+          .sort((a, b) => b.id - a.id);
       }
       function versionLabel(j) {
         return [j.payload.version, j.payload.keyframe, j.payload.take,
@@ -1190,7 +1240,7 @@
         return `<details class="review-history"><summary>Compare versions (${candidates.length})</summary>
           <label>Previous candidate<select data-compare-scene="${scene.id}" data-compare-shot="${shot.id}">
           ${candidates.map((j) => `<option value="${j.id}">${j.kind === "film_check" ? "Video" : "Still"} · ${esc(versionLabel(j))}</option>`).join("")}</select></label>
-          <div id="compare-${scene.id}-${shot.id}">${versionPair(first, video ? v : k, video ? ".mp4" : ".png")}</div></details>`;
+          ${deferredContent(false, () => `<div id="compare-${scene.id}-${shot.id}">${versionPair(first, video ? v : k, video ? ".mp4" : ".png")}</div>`)}</details>`;
       }
       function shotCard(scene, shot) {
         const { sel, k, v, c, a } = shotJobs(scene, shot);
@@ -1291,6 +1341,8 @@
           ${Object.entries(options).map(([key, name]) => `<option value="${key}" ${quality === key ? "selected" : ""}>${name}</option>`).join("")}</select></label>`;
       }
       function render() {
+        deferred = new Map();
+        if (seriesTab) { renderCatalog(); return; }
         if (!data) return;
         stopClip();
         const { plan, state, shots, jobs } = data;
@@ -1306,10 +1358,12 @@
         const exportJob =
           state.export && job("film_merge", { version: state.export.version });
         const exportVideo = media(exportJob, ".mp4");
-        let body = `<div class="status">${esc(plan.story)} / Episode ${esc(plan.episode)}</div><h1>${esc(plan.title)}</h1><p class="muted">${esc(plan.style)}</p><div class="stats"><div class="metric"><span class="muted">References approved</span><strong>${count(refs, "approved")}/${refs.length}</strong></div><div class="metric"><span class="muted">Stills approved</span><strong>${count(values, "still_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Video approved</span><strong>${count(values, "take_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Active jobs</span><strong>${waitingJobs}</strong></div></div><div class="section tabs">${["inbox", "plan", "references", "jobs", "final"].map((t) => `<button class="${tab === t ? "active" : ""}" data-action="tab" data-tab="${t}">${labels[t]}</button>`).join("")}</div>`;
+        const chapterIndex = catalog?.chapters.findIndex((chapter) => chapter.episode === plan.episode) ?? -1;
+        let body = `<div class="chapter-controls"><button data-action="chapter-prev" ${chapterIndex <= 0 ? "disabled" : ""}>← Previous chapter</button>
+          <button data-action="chapter-next" ${chapterIndex < 0 || chapterIndex >= catalog.chapters.length - 1 ? "disabled" : ""}>Next chapter →</button></div><div class="status">${esc(plan.story)} / Episode ${esc(plan.episode)}</div><h1>${esc(plan.title)}</h1><p class="muted">${esc(plan.style)}</p><div class="stats"><div class="metric"><span class="muted">References approved</span><strong>${count(refs, "approved")}/${refs.length}</strong></div><div class="metric"><span class="muted">Stills approved</span><strong>${count(values, "still_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Video approved</span><strong>${count(values, "take_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Active jobs</span><strong>${waitingJobs}</strong></div></div><div class="section tabs">${["inbox", "plan", "references", "jobs", "final"].map((t) => `<button class="${tab === t ? "active" : ""}" data-action="tab" data-tab="${t}">${labels[t]}</button>`).join("")}</div>`;
         if (tab === "inbox" || tab === "final") body += qualityPicker();
         if (tab === "plan" || (!state.approved && tab === "inbox")) {
-          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details ${planDetails(s.id)}><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((shot) => planShotCard(s, shot)).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
+          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details ${planDetails(s.id)}><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${deferredContent(readLocal(viewKey("plan-detail:" + s.id)) === "open", () => s.shots.map((shot) => planShotCard(s, shot)).join(""))}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
         }
         if (
           tab === "references" ||
@@ -1342,6 +1396,7 @@
         $("#main").innerHTML = body;
       }
       async function refresh(force = false, advance = null) {
+        if (seriesTab) { if (force || (!document.hidden && !playbackActive())) await refreshCatalog(force); return; }
         if (!base) return;
         if (!force && (refreshRequest || busy || editing || document.activeElement?.dataset.draft ||
           playbackActive() || document.hidden || $("#zoom").open || $("#screenplay-editor").open))
@@ -1358,6 +1413,7 @@
             playbackActive() || $("#zoom").open || $("#screenplay-editor").open))) return;
           etag = response.headers.get("ETag") || "";
           data = result;
+          indexJobs();
           const next = advanceReview(advance);
           render();
           if (next) document.getElementById(next)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1367,37 +1423,143 @@
           if (refreshRequest === controller) refreshRequest = null;
         }
       }
+      function chapterTitle(chapter) {
+        return chapter.episode + " · " + chapter.title.replace(/^Chương\s+\d+\s*[—–:-]\s*/i, "");
+      }
+      function updateChapterPicker() {
+        const current = seriesTab ? "" : base.split("/").at(-1);
+        const options = '<option value="">All chapters</option>' + catalog.chapters.map((chapter) =>
+          `<option value="${esc(chapter.episode)}">${esc(chapterTitle(chapter))}</option>`).join("");
+        $("#episode").innerHTML = options;
+        $("#episode").value = current;
+      }
+      function renderCatalog() {
+        if (!catalog) return;
+        const title = $("#series").selectedOptions[0]?.textContent || "";
+        const tabs = [["chapters", "Chapters"], ["characters", "Characters"], ["locations", "Locations"], ["voices", "Voices"]];
+        let body = `<h1>${esc(title)}</h1><div class="section tabs">${tabs.map(([key, label]) =>
+          `<button class="${seriesTab === key ? "active" : ""}" data-action="series-tab" data-tab="${key}">${label}</button>`).join("")}</div>`;
+        if (seriesTab === "chapters") {
+          const reviewStatuses = ["Screenplay review", "Reference review", "Storyboard review", "Video review", "Final review"];
+          const filters = {all: "All chapters", review: "Waiting for approval", production: "In production", completed: "Completed", published: "Published"};
+          const chapters = catalog.chapters.filter((chapter) => {
+            if (chapterFilter === "review") return reviewStatuses.includes(chapter.status);
+            if (chapterFilter === "production") return ["In production", "Upload pending", "Metadata pending"].includes(chapter.status);
+            if (chapterFilter === "completed") return chapter.status === "Completed";
+            if (chapterFilter === "published") return chapter.status === "Published";
+            return true;
+          });
+          body += `<div class="chapter-controls"><label>Show <select id="chapter-filter">${Object.entries(filters).map(([key, label]) =>
+            `<option value="${key}" ${chapterFilter === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+            <span class="muted">${chapters.length} of ${catalog.chapters.length} chapters</span></div><div class="chapter-list">`;
+          body += chapters.map((chapter) => `<article class="panel chapter-row"><div>
+            <h3>${esc(chapterTitle(chapter))}</h3><p class="status ${chapter.status === "Published" ? "good" : ""}">${esc(chapter.status)}</p>
+            <progress class="chapter-progress" value="${chapter.approved}" max="${chapter.total || 1}"></progress>
+            <div><small>${chapter.approved}/${chapter.total} videos approved · ${chapter.waiting} shots awaiting review · ${chapter.active} active jobs</small></div></div>
+            ${btn("Open chapter", "open-chapter", `data-episode="${esc(chapter.episode)}"`)}</article>`).join("") || '<p class="muted">No chapters match this filter.</p>';
+          body += "</div>";
+        } else {
+          const assets = catalog.assets.filter((asset) => seriesTab === "voices" ?
+            ["characters", "narration"].includes(asset.category) : asset.category === seriesTab);
+          body += '<div class="chapter-list">' + (assets.map((asset) => `<article class="panel"><h3>${esc(asset.name)}</h3>
+            ${seriesTab === "voices" ? [...new Set(asset.chapters.map((chapter) => chapter.voice).filter(Boolean))].map((voice) =>
+              `<div><small>${esc(voice)}</small><audio controls preload="none" src="${voiceSample(voice)}"></audio></div>`).join("") : ""}
+            <div class="asset-usage">${asset.chapters.map((chapter) => btn(
+              `Chapter ${chapter.episode} · ${seriesTab === "voices" ? (chapter.voice || "Voice pending") : chapter.version} · ${chapter.approved ? "Approved" : "Pending"}`,
+              "open-chapter", `data-episode="${esc(chapter.episode)}" data-asset="${esc(asset.id)}"`)).join("")}</div></article>`).join("") || '<p class="muted">No references yet.</p>') + "</div>";
+        }
+        $("#main").innerHTML = body;
+      }
+      async function refreshCatalog(force = false) {
+        if (catalogRequest && !force) return;
+        catalogRequest?.abort();
+        const controller = new AbortController();
+        catalogRequest = controller;
+        const story = $("#series").value;
+        try {
+          const result = await get("/api/series/" + story, {signal: controller.signal});
+          if (controller.signal.aborted || story !== $("#series").value) return;
+          const changed = JSON.stringify(catalog) !== JSON.stringify(result);
+          catalog = result;
+          if (changed || force) updateChapterPicker();
+          if (seriesTab && (changed || force)) renderCatalog();
+        } catch (e) {
+          if (e.name !== "AbortError") notice(e.message);
+        } finally {
+          if (catalogRequest === controller) catalogRequest = null;
+        }
+      }
+      async function openChapter(episode, asset = "") {
+        if (busy || !episode) return;
+        refreshRequest?.abort();
+        stopClip();
+        seriesTab = null;
+        const story = $("#series").value;
+        base = "/api/episodes/" + story + "/" + episode;
+        $("#episode").value = episode;
+        writeLocal("tellio-film-episode", story + "/" + episode);
+        writeLocal("tellio-film-last:" + story, episode);
+        writeLocal("tellio-film-selected-series", story);
+        writeLocal("tellio-film-series-view", "chapter");
+        if (asset) tab = "references";
+        etag = "";
+        data = null;
+        editing = false;
+        loadView();
+        $("#main").innerHTML = "<p>Loading chapter…</p>";
+        await refresh(true);
+        if (asset && base === "/api/episodes/" + story + "/" + episode)
+          document.getElementById("reference-" + asset)?.scrollIntoView({block: "start"});
+      }
+      async function showSeries(preferred = "") {
+        if (busy) return;
+        refreshRequest?.abort();
+        stopClip();
+        base = "";
+        data = null;
+        seriesTab = "chapters";
+        deferred.clear();
+        chapterFilter = "all";
+        catalog = null;
+        editing = false;
+        $("#episode").innerHTML = '<option value="">Loading chapters…</option>';
+        $("#main").innerHTML = "<p>Loading chapters…</p>";
+        const story = $("#series").value;
+        writeLocal("tellio-film-selected-series", story);
+        writeLocal("tellio-film-series-view", "catalog");
+        await refreshCatalog(true);
+        if (story === $("#series").value && seriesTab && preferred && catalog?.chapters.some((c) => c.episode === preferred))
+          await openChapter(preferred);
+      }
       async function init() {
         try {
-          const episodes = await get("/api/episodes");
-          $("#episode").innerHTML = episodes
-            .map(
-              (x) =>
-                `<option value="${esc(x.story + "/" + x.episode)}">${esc(x.story)} · ${esc(x.episode)}</option>`,
-            )
-            .join("");
-          if (!episodes.length) {
+          const series = await get("/api/series");
+          $("#series").innerHTML = series.map((item) =>
+            `<option value="${esc(item.story)}">${esc(item.title)}</option>`).join("");
+          if (!series.length) {
             $("#main").innerHTML = "<p>No planned episodes yet.</p>";
             return;
           }
-          // Reopen the episode last viewed, if it is still listed.
-          const last = readLocal("tellio-film-episode");
-          if (episodes.some((x) => x.story + "/" + x.episode === last)) $("#episode").value = last;
-          base = "/api/episodes/" + $("#episode").value;
-          loadView();
-          await refresh(true);
+          const last = (readLocal("tellio-film-episode") || "").split("/");
+          const selected = readLocal("tellio-film-selected-series") || last[0];
+          if (series.some((item) => item.story === selected)) $("#series").value = selected;
+          const preferred = readLocal("tellio-film-last:" + $("#series").value) ||
+            (last[0] === $("#series").value ? last[1] : "");
+          await showSeries(readLocal("tellio-film-series-view") === "catalog" ? "" : preferred);
         } catch (e) {
           $("#main").textContent = e.message;
         }
       }
-      $("#episode").onchange = () => {
-        writeLocal("tellio-film-episode", $("#episode").value);
-        base = "/api/episodes/" + $("#episode").value;
-        etag = "";
-        editing = false;
-        loadView();
-        refresh(true);
+      $("#series").onchange = () => {
+        if (busy) { $("#series").value = base.split("/")[3]; return; }
+        showSeries(readLocal("tellio-film-last:" + $("#series").value) || "");
       };
+      $("#episode").onchange = () => {
+        if (busy) { $("#episode").value = base.split("/").at(-1); return; }
+        if ($("#episode").value) openChapter($("#episode").value);
+        else showSeries();
+      };
+      $("#chapters").onclick = () => showSeries();
       $("#refresh").onclick = () => {
         editing = false;
         refresh(true);
@@ -1410,6 +1572,14 @@
       $("#screenplay-editor").addEventListener("close", () => { activePlanEdit = null; editing = false; });
       $("#main").addEventListener("toggle", (e) => {
         const group = e.target;
+        if (group.open && group.isConnected) {
+          const placeholder = group.querySelector(":scope > [data-deferred]");
+          const generate = placeholder && deferred.get(placeholder.dataset.deferred);
+          if (generate) {
+            deferred.delete(placeholder.dataset.deferred);
+            placeholder.outerHTML = generate();
+          }
+        }
         if (group.dataset.jobGroup && group.isConnected) {
           writeLocal(group.dataset.jobGroup, group.open ? "open" : "closed");
         }
@@ -1434,7 +1604,10 @@
           post("/assets/voice", { asset: id, voice: control.value }, { quiet: true });
           return;
         }
-        if (control.id === "scene-select") {
+        if (control.id === "chapter-filter") {
+          chapterFilter = control.value;
+          renderCatalog();
+        } else if (control.id === "scene-select") {
           selectScene(control.value);
           editing = false;
           render();
@@ -1479,6 +1652,21 @@
             shot: d.shot,
             expected_revision: Number(d.revision),
           };
+        if (d.action === "series-tab") {
+          seriesTab = d.tab;
+          renderCatalog();
+          return;
+        }
+        if (d.action === "open-chapter") {
+          openChapter(d.episode, d.asset);
+          return;
+        }
+        if (d.action === "chapter-prev" || d.action === "chapter-next") {
+          const index = catalog.chapters.findIndex((c) => c.episode === data.plan.episode);
+          const chapter = catalog.chapters[index + (d.action === "chapter-prev" ? -1 : 1)];
+          if (chapter) openChapter(chapter.episode);
+          return;
+        }
         switch (d.action) {
           case "scene-prev":
           case "scene-next": {

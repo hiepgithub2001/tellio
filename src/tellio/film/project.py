@@ -136,12 +136,14 @@ class Project:
     def plan(self):
         return read(self.plan_dir(self.state()["version"]) / "episode.json")
 
-    def current_plan(self):
+    def current_plan(self, *, plan=None, selections=None):
         """The submitted plan with each shot's current screenplay revision and audio line."""
-        plan = self.plan()
+        if plan is None:
+            plan = self.plan()
         for scene in plan["scenes"]:
             for index, shot in enumerate(scene["shots"]):
-                sel = self.selection(scene["id"], shot["id"])
+                sel = (self.selection(scene["id"], shot["id"]) if selections is None
+                       else selections[f"{scene['id']}/{shot['id']}"])
                 spec = with_audio_line(with_chinese(self.spec(scene["id"], shot["id"], sel["version"]), sel), sel)
                 if sel.get("delivery"):
                     spec["delivery"] = sel["delivery"]

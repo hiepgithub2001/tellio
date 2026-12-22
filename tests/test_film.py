@@ -383,6 +383,39 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(client.get("/", headers=headers).status_code, 200)
         self.assertRaises(ValueError, self.project.path, "../secrets/token")
 
+    def test_series_catalog_and_review_compression(self):
+        self.prepare()
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        self.assertEqual(client.get("/api/series", headers=headers).json(), [{"story": "story", "title": "Story"}])
+        self.assertEqual(client.get("/api/series/story").status_code, 403)
+        self.assertEqual(client.get("/api/series/missing", headers=headers).status_code, 404)
+        catalog = client.get("/api/series/story", headers=headers).json()
+        chapter = catalog["chapters"][0]
+        self.assertEqual((chapter["episode"], chapter["approved"], chapter["total"], chapter["waiting"], chapter["status"]),
+                         ("0001", 0, 4, 4, "Storyboard review"))
+        self.assertEqual(catalog["assets"][0]["chapters"][0]["approved"], True)
+        self.approve_stills()
+        chapter = client.get("/api/series/story", headers=headers).json()["chapters"][0]
+        self.assertEqual((chapter["waiting"], chapter["status"]), (0, "In production"))
+        response = client.get("/api/episodes/story/0001", headers={**headers, "Accept-Encoding": "gzip"})
+        self.assertEqual(response.headers["content-encoding"], "gzip")
+        self.assertEqual(client.get("/api/episodes/story/0001",
+                                    headers={**headers, "If-None-Match": response.headers["etag"]}).status_code, 304)
+        for story, episode in (("story", "0002"), ("other", "0001")):
+            project = Project(story, episode, self.project.root)
+            source = self.root / "stories" / story / "chapters" / episode / "clean.txt"
+            source.parent.mkdir(parents=True)
+            source.write_text("Another scene")
+            with patch.object(planning, "ROOT", self.root), patch.object(planning, "validate", legacy_validate):
+                planning.submit(self.store, story, episode, draft(), project.root)
+                planning.build(project, "v001")
+        catalog = client.get("/api/series/story", headers=headers).json()
+        self.assertEqual([c["episode"] for c in catalog["chapters"]], ["0001", "0002"])
+        self.assertEqual(catalog["chapters"][1]["status"], "Screenplay review")
+        self.assertEqual([c["episode"] for c in catalog["assets"][0]["chapters"]], ["0001", "0002"])
+        self.assertEqual([c["episode"] for c in client.get("/api/series/other", headers=headers).json()["chapters"]], ["0001"])
+
     def test_review_thumbnail_and_new_media_after_cache(self):
         self.prepare()
         client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
