@@ -1126,28 +1126,22 @@ class FilmTests(unittest.TestCase):
         sel = p.selection("001", "001")
         sel["dialogue_zh"] = "旧的。"
         save(p.selection_path("001", "001"), sel)
-        review.revise_still(p, self.store, "001", "001", rev, "He thinks it",
-                            {"speaker": "actor", "dialogue": "Một ý nghĩ.", "delivery": "thought"})
-        self.assertNotIn("dialogue_zh", p.selection("001", "001"))   # it translated the old line
+        review.revise_still(p, self.store, "001", "001", rev, "He says it",
+                            {"speaker": "actor", "dialogue": "Một câu nói.", "delivery": "speech"})
         spoken = p.selection("001", "001")["version"]
         old_voice = p.state()["assets"]["actor"]["voice"]
         keyframes = {j.id for j in self.jobs("film_keyframe")}
-        # Only the voice changes: the pictures stay the same files, so other shots' image jobs keep their input.
-        review.review_asset(p, self.store, "actor", p.state()["revision"], "reject", voice="Thiện Minh")
-        newer = self.jobs("film_reference")[-1]
-        self.assertEqual(newer.payload["visual_source"], "v001")
-        directory = p.asset_dir(asset, newer.payload["version"])
-        (directory / "voice.wav").parent.mkdir(parents=True, exist_ok=True)
-        (directory / "voice.wav").write_bytes(b"voice")
-        first = read(p.path(self.store.get(self.jobs("film_reference")[0].id).checkpoint["manifest"]))
-        self.complete(newer, p.path(first["artifact"]["path"]), extras=[*first["extras"][:2], p.manifest(directory / "voice.wav")],
-                      voice="Thiện Minh")
-        review.review_asset(p, self.store, "actor", p.state()["revision"], "approve")
+        jobs = len(self.jobs("film_reference"))
+        # 22 Dec: a voice change is an audio-only revision; the still and Flow video stay.
+        review.set_voice(p, self.store, "actor", "Thiện Minh")
         self.assertNotEqual(old_voice, "Thiện Minh")
-        self.assertNotEqual(p.selection("001", "001")["version"], spoken)   # the speaking shot is revoiced
+        self.assertEqual(len(self.jobs("film_reference")), jobs)            # no new picture candidate
+        sel = p.selection("001", "001")
+        self.assertEqual((sel["version"], sel["audio_revision"]), (spoken, "v001"))   # same shot version
         voice = next(j for j in self.jobs("film_voice") if j.payload.get("shot") == "001"
-                     and j.payload["version"] == p.selection("001", "001")["version"])
+                     and j.payload.get("audio_revision") == "v001")
         self.assertEqual(voice.payload["voice"], "Thiện Minh")
+        self.assertNotIn("narration", voice.payload)                         # the same line, a new voice
         self.assertEqual(p.selection("001", "002")["version"], "v001")      # a shot without his line is untouched
         self.assertTrue(keyframes <= {j.id for j in self.jobs("film_keyframe")})
 

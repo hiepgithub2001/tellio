@@ -140,7 +140,9 @@ def take_payload(project, scene, shot, sel):
 
 def audio_payload(payload, sel):
     if sel.get("audio_revision"):
-        line = {"thought": sel["thought"], "thought_zh": sel["thought_zh"]} if sel.get("thought") else {"narration": sel["narration"]}
+        # A voice-only revision (a new voice for the same line) carries no line of its own.
+        line = ({"thought": sel["thought"], "thought_zh": sel["thought_zh"]} if sel.get("thought")
+                else {"narration": sel["narration"]} if sel.get("narration") else {})
         return {**payload, "audio_revision": sel["audio_revision"], **line}
     return payload
 
@@ -249,11 +251,11 @@ def sync(project, store):
                 continue
             prior_voice = previous.payload.get("voice") or spec.get("voice") or load_config("film.json")["voice"]
             if prior_voice != narrator:
-                revise_narration(project, scene, sid, sel, spec, narrator)
+                revoice(project, scene, sid, sel, "narrator-voice-change", narrator)
                 if state.get("export") and state["export"]["approved"]:
                     state["export"]["approved"] = False
                     save(project.folder / "episode.json", state)
-    # A character's voice changed after its lines were voiced: like the narrator's, the shot gets a new version.
+    # A character's voice changed after its lines were voiced: like the narrator's, only the sound is made again.
     for scene, shot in project.shots():
         sid = shot["id"]
         sel = project.selection(scene, sid)
@@ -261,12 +263,7 @@ def sync(project, store):
         speaker = spec.get("speaker")
         previous = existing.get(key("film_voice", audio_payload(shot_payload(project, scene, sid, sel), sel)))
         if speaker in assets and previous and previous.payload.get("voice") != assets[speaker]["voice"]:
-            if sel.get("thought"):
-                target = audio_payload(take_payload(project, scene, sid, sel), sel)
-                sel.update(audio_revision=next_id(sel["audio_revision"]), take_approved=None)
-                record(project.selection_path(scene, sid), sel, "character-voice-change", assets[speaker]["voice"], target)
-            else:
-                revise_narration(project, scene, sid, sel, spec, assets[speaker]["voice"])
+            revoice(project, scene, sid, sel, "character-voice-change", assets[speaker]["voice"])
             if state.get("export") and state["export"]["approved"]:
                 state["export"]["approved"] = False
                 save(project.folder / "episode.json", state)
@@ -310,15 +307,13 @@ def sync(project, store):
     freeze_export(project, store, state, selected)
 
 
-def revise_narration(project, scene, shot, selection, spec, voice):
-    revision = next_id(selection["version"])
-    updated = {**spec, "version": revision, "voice": voice}
-    immutable(project.shot_dir(scene, shot) / "specs" / f"{revision}.json", updated)
-    target = take_payload(project, scene, shot, selection)
-    selection.update(version=revision, keyframe="k001", take="t001", still_approved=None, take_approved=None,
-                     feedback="")
-    record(project.selection_path(scene, shot), selection, "narrator-voice-change", voice, target)
-    return selection, updated
+def revoice(project, scene, shot, selection, action, voice):
+    """A new voice for the same line: an audio-only revision. The approved still and Flow video stay; only the
+    voice and the reviewed clip (film_voice, film_check) are made again, and the clip needs approving again."""
+    target = audio_payload(take_payload(project, scene, shot, selection), selection)
+    selection.update(audio_revision=next_id(selection["audio_revision"]) if selection.get("audio_revision") else "v001",
+                     take_approved=None)
+    record(project.selection_path(scene, shot), selection, action, voice, target)
 
 
 def freeze_export(project, store, state, selected):
