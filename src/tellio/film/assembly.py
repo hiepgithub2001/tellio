@@ -53,6 +53,22 @@ def take_mix(clip, spec, delivery, seconds, voice_length, cfg):
     return mix, speech
 
 
+def fit_voice(audio, length, seconds, target):
+    """A voice longer than the video is sped up (atempo keeps the pitch) to end 0.05 s inside it, into `target`.
+    The raw voice may need at most film.json "max_voice_speedup" (1.25x); a longer one would sound rushed and is
+    refused. Returns (voice file, its length, speed)."""
+    speed = length / (seconds - 0.05)
+    if speed <= 1:
+        return audio, length, 1.0
+    limit = load_config("film.json").get("max_voice_speedup", 1.25)
+    if speed > limit:
+        raise ValueError(f"The voice is {length:.1f} s for a {seconds:.1f} s video: fitting it needs more than {limit}x "
+                         "speed and would rush it. Shorten the line, or lengthen the shot.")
+    ffmpeg("-i", str(audio), "-af", f"atempo={speed:.4f}", str(part(target)))
+    part(target).replace(target)
+    return target, duration(target), round(speed, 3)
+
+
 def check(project, job, ctx):
     p = job.payload
     selection = project.selection(p["scene"], p["shot"])
@@ -67,8 +83,10 @@ def check(project, job, ctx):
     length, voice_length = duration(clip), duration(audio)
     if not length or "Video:" not in info(clip) or length < spec["seconds"] - 0.15:
         raise ValueError("Clip has a missing video stream or insufficient duration")
-    if not voice_length or voice_length > spec["seconds"] + 0.1:
-        raise ValueError("Dialogue exceeds planned shot duration; revise shot timing before rendering again")
+    if not voice_length:
+        raise ValueError("Generated voice file is invalid")
+    # The voice is made before the video; it is fitted here, to the video Flow made.
+    audio, voice_length, voice_speed = fit_voice(audio, voice_length, length, directory / "voice.wav")
     ffmpeg("-xerror", "-i", str(clip), "-f", "null", "-")
     cfg = load_config("film.json")
     preview = directory / "preview.mp4"
@@ -98,7 +116,8 @@ def check(project, job, ctx):
     subtitle_tmp.replace(subtitles)
     manifest = {"artifact": project.manifest(preview), "extras": [project.manifest(poster), project.manifest(subtitles)],
                 "duration": duration(preview),
-                "voice_duration": voice_length, "voice_offset": mix["offset"], "flow_speech": speech,
+                "voice_duration": voice_length, "voice_speed": voice_speed, "voice_offset": mix["offset"],
+                "flow_speech": speech,
                 "warnings": warnings, "input_hash": object_hash([clip_manifest, spec])}
     path = directory / "check.json"
     save(path, manifest)

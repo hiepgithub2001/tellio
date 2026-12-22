@@ -550,10 +550,11 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
             raise ValueError("Regenerate with the updated references before approving")
         audio, _ = result(store, "film_voice", audio_payload(shot_payload(project, scene, shot, sel), sel), project)
         seconds = project.spec(scene, shot, sel["version"])["seconds"]
-        if audio["duration"] > seconds + 0.1:
-            limit = load_config("film.json")["max_voice_speedup"]
-            raise ValueError(f"The voice is {audio['duration']:.1f} s for a {seconds} s shot: more than "
-                             f"{limit}x speed-up would rush it. Shorten the line, or lengthen the shot.")
+        # A voice a little longer than the shot is sped up to fit the video when the take is checked.
+        limit = load_config("film.json").get("max_voice_speedup", 1.25)
+        if audio["duration"] > (seconds - 0.05) * limit:
+            raise ValueError(f"The voice is {audio['duration']:.1f} s for a {seconds} s shot: fitting it needs more "
+                             f"than {limit}x speed and would rush it. Shorten the line, or lengthen the shot.")
         sel["still_approved"] = {"artifact": item["artifact"], "input_hash": item["input_hash"], "revision": expected + 1}
     elif verdict == "reject" and (feedback.strip() or reference_ids is not None):
         if reference_ids is not None:

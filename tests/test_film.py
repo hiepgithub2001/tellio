@@ -297,19 +297,24 @@ class FilmTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
 
-    def test_a_voice_longer_than_its_shot_is_sped_up_to_fit(self):
+    def test_a_voice_longer_than_its_video_is_sped_up_to_fit_up_to_the_limit(self):
         # 22 Dec: 004/003's narration was 6.4 s in a 6 s shot and blocked the still's approval.
-        for seconds, spoken in ((6, 6.4), (6, 7.3), (6, 7.6), (6, 5)):
+        for video, spoken in ((6.02, 6.4), (6.02, 7.3), (6.02, 5)):
             audio = self.root / f"line-{spoken}.wav"
             ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:sample_rate=24000", "-t", str(spoken), str(audio))
-            length, speed = generation.fit_voice(audio, duration(audio), seconds)
-            if spoken < seconds or spoken > (seconds - 0.05) * 1.25:
-                # a short line is left alone; so is one that would need more than 1.25x: it is shortened in review
-                self.assertEqual((speed, round(length, 2)), (1.0, spoken))
+            path, length, speed = assembly.fit_voice(audio, duration(audio), video, self.root / f"fit-{spoken}.wav")
+            if spoken < video:
+                self.assertEqual((path, speed, round(length, 2)), (audio, 1.0, spoken))     # left alone
             else:
-                self.assertLessEqual(length, seconds)
-                self.assertGreater(length, seconds - 0.2)
-                self.assertAlmostEqual(speed, spoken / (seconds - 0.05), places=2)
+                self.assertEqual(path, self.root / f"fit-{spoken}.wav")
+                self.assertLessEqual(length, video)
+                self.assertGreater(length, video - 0.2)
+                self.assertAlmostEqual(speed, spoken / (video - 0.05), places=2)
+                self.assertAlmostEqual(duration(audio), spoken, places=1)          # the raw voice is kept
+        audio = self.root / "too-long.wav"
+        ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:sample_rate=24000", "-t", "7.6", str(audio))
+        with self.assertRaisesRegex(ValueError, "more than 1.25x"):
+            assembly.fit_voice(audio, duration(audio), 6.02, self.root / "x.wav")
 
     def test_voice_candidates_include_local_clones(self):
         voices = self.root / "voices"
