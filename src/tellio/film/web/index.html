@@ -144,6 +144,12 @@
         display: block;
         cursor: pointer;
       }
+      /* A select is as wide as its longest option (an earlier shot's still text): keep it inside the card. */
+      label > select {
+        max-width: 100%;
+        min-width: 0;
+        text-overflow: ellipsis;
+      }
       .section {
         margin: 22px 0;
       }
@@ -346,6 +352,7 @@
         color: #ffb4a4;
       }
       .job-status { font-weight: 600; }
+      label .hint { display: block; margin: 2px 0 6px; }
       .job-status::before { content: "● "; }
       .job-status.running { color: #8ec5ff; }
       .job-status.pending { color: var(--accent); }
@@ -1134,7 +1141,7 @@
             content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
           if (narrator)
             content += `<p class="muted">Changing the narration voice after production starts will regenerate affected narration shots.</p>`;
-          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback" : "Describe a visual correction in English", selected.version)}${selected.approved ? "" : btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
+          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback" : "Instruction for the next picture, in English: describe the look you want, not the mistake", selected.version)}${selected.approved ? "" : btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
         }
         return content + "</article>";
       }
@@ -1454,12 +1461,12 @@
         }
         if (stage === "still") {
           body += `<label><input type="checkbox" class="still-check" ${ids}> Select still for scene approval</label>
-            ${textInput("still-" + id, "Describe changes to this still", sel.revision)}
+            <label>Instruction for the next still<small class="hint">Flow does not see this picture. Describe the result you want, not the mistake: who and what is where on screen (left, right, foreground), which way they face, what each hand holds.</small>${textInput("still-" + id, "e.g. The desk runs left to right across the frame; Lý Đinh Sơn sits behind it on the right, facing screen left", sel.revision)}</label>
             <label>Continues from (its approved still goes to Flow with this one)<select id="still-continues-${id}" data-current="${esc(continuesFrom(scene.id, shot))}">${continuityOptions(scene.id, shot)}</select></label>
             ${btn("Approve still", "still-approve", ids, true)}${btn("Request still change", "still-reject", ids)}`;
         }
         if (video) {
-          body += `${textInput("take-" + id, "Reason or improved motion for retake", sel.revision)}
+          body += `<label>Instruction for the next video<small class="hint">Flow does not see this video. Describe the motion you want from the still, as one continuous take: who moves, how, and what the camera does.</small>${textInput("take-" + id, "e.g. One continuous take, no cut. He keeps the receiver at his left ear; his right hand stays out of frame; slow push-in", sel.revision)}</label>
             ${shot.speaker && shot.dialogue ? `<label>Line on the retake<select id="delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>` : ""}
             ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}${upscaleStatus(sel, scene, shot, ids)}`;
         }
