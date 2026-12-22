@@ -1,4 +1,4 @@
-"""Download new chapters of a story from truyenfull. Payload: {url, slug, all?, max?, delay?, refetch?}."""
+"""Download new chapters of a story from truyenfull. Payload: {url, slug, all?, max?, delay?, workers?, refetch?}."""
 
 from tellio.kernel.job import Done, Fatal
 from tellio.kernel.registry import Handler, register
@@ -17,5 +17,5 @@ class FetchTruyenfull(Handler):
         except ValueError as e:
             return Fatal(str(e))
         p = job.payload
-        runner("tellio.kinds.fetch_truyenfull.truyenfull", [p["url"], p["slug"], *flags(p, ["all", "max", "delay", "refetch"])])
+        runner("tellio.kinds.fetch_truyenfull.truyenfull", [p["url"], p["slug"], *flags(p, ["all", "max", "delay", "workers", "refetch"])])
         return Done()

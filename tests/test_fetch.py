@@ -86,6 +86,13 @@ class FetchTests(unittest.TestCase):
         self.assertTrue((self.story() / "cover-source.jpg").is_file())
         self.assertIn("host: site.test", (self.story() / "source.txt").read_text(encoding="utf-8"))
 
+    def test_three_workers_save_the_same_book_in_order(self):
+        self.assertIn("3 at a time", self.fetch("--all", "--workers", "3"))
+        book = json.loads((self.story() / "book.json").read_text(encoding="utf-8"))
+        self.assertEqual([c["n"] for c in book["chapters"]], [1, 2, 3])
+        raw = (self.story() / "chapters/0002/raw.txt").read_text(encoding="utf-8")
+        self.assertEqual(raw, "Chương 2: Đường xa\n\nPhần đầu.\nPhần sau.\n")
+
     def test_rerun_fetches_only_new_chapters(self):
         self.fetch()
         self.requests.clear()

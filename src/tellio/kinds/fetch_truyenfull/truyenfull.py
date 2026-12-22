@@ -22,8 +22,12 @@ import argparse
 import json
 import re
 import sys
+import threading
 import time
+from collections import deque
+from itertools import islice
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -176,6 +180,16 @@ def continuous_chapter_title(title, number):
     return VOLUME_TITLE.sub(f"Chương {number}", title, count=1)
 
 
+def in_order(pool, work, items, ahead):
+    """work(item) for each item, `ahead` at a time, results in the items' order. The next item starts only
+    after a result is taken, so a caller that stops leaves at most `ahead - 1` more running."""
+    items, running = iter(items), deque()
+    running.extend(pool.submit(work, item) for item in islice(items, ahead))
+    while running:
+        yield running.popleft().result()
+        running.extend(pool.submit(work, item) for item in islice(items, 1))
+
+
 def save_book(story_dir, book):
     book["chapters"].sort(key=lambda c: c["n"])
     tmp = story_dir / "book.json.tmp"
@@ -210,6 +224,7 @@ def main():
     p.add_argument("--all", action="store_true", help="follow every page of the chapter list")
     p.add_argument("--max", type=int, default=0, help="stop after N chapters (0 = no limit)")
     p.add_argument("--delay", type=float, default=1.5, help="seconds between requests")
+    p.add_argument("--workers", type=int, default=1, help="chapters downloaded at the same time")
     p.add_argument("--refetch", action="store_true", help="fetch chapters again even if saved")
     p.add_argument("--inspect", action="store_true", help="show page structure and exit")
     args = p.parse_args()
@@ -253,33 +268,46 @@ def main():
     todo = [(n, urls) for n, urls in parts.items()
             if args.refetch or n not in known or not (chapters_dir / f"{n:04d}" / "raw.txt").exists()]
     print(f"{len(parts)} chapters listed ({len(links)} pages), {len(parts) - len(todo)} already saved, "
-          f"{len(todo)} to fetch, {args.delay}s apart.")
+          f"{len(todo)} to fetch, {args.delay}s apart, {args.workers} at a time.")
 
-    failures = 0
-    for k, (n, urls) in enumerate(todo, 1):
+    local = threading.local()
+
+    def download(item):
+        """One chapter's title and text (its parts joined), or the web.Error. Each worker keeps its own
+        connection and waits `delay` after each page, so N workers make about N requests per delay."""
+        n, urls = item
+        local.session = getattr(local, "session", None) or web.session()
         try:
             title, bodies = "", []
             for u in urls:
-                t, b = extract_content(web.page(u, session, tries=3))
+                t, b = extract_content(web.page(u, local.session, tries=3))
                 if GARBLED.search(t + b):  # stored garbled on the site: undo it
                     t, b = repair(t), repair(b)
                     if GARBLED.search(t + b):
                         print(f"  [{n}] text looks garbled (wrong character set), check raw.txt")
                 title = title or t
                 bodies.append(b)
-                if len(urls) > 1:
-                    time.sleep(args.delay)
+                time.sleep(args.delay)
             body = "\n".join(b for b in bodies if b)
             if len(urls) > 1:  # "Chương 87-1: Tên (1)" -> "Chương 87: Tên"
                 title = re.sub(r"\s*\(1\)\s*$", "", re.sub(r"^(Chương \d+)-1\b", r"\1", title))
-            failures = 0
+            return title, body
         except web.Error as e:
+            return e
+
+    failures = 0
+    pool = ThreadPoolExecutor(max(1, args.workers))
+    for k, ((n, urls), result) in enumerate(zip(todo, in_order(pool, download, todo, max(1, args.workers))), 1):
+        if isinstance(result, web.Error):
             failures += 1
-            print(f"  [{n}] failed after retries: {e}")
+            print(f"  [{n}] failed after retries: {result}")
             if failures >= 5:
                 print("  5 failures in a row, stopping. Run again to resume.")
+                pool.shutdown(cancel_futures=True)
                 break
             continue
+        failures = 0
+        title, body = result
         link = urls[0]
         if not body:
             print(f"  [{n}] empty page, skipped (check content_selector with --inspect)")
@@ -304,7 +332,7 @@ def main():
         if k % 20 == 0 or k == len(todo):
             save_book(story_dir, book)
             print(f"  [{k}/{len(todo)}] chương {n}: {chapter_title[:50]}")
-        time.sleep(args.delay)
+    pool.shutdown()
 
     save_book(story_dir, book)
     (story_dir / "source.txt").write_text(

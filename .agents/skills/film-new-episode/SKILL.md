@@ -22,7 +22,7 @@ Read all of these, in full:
 1. `workflows/film/screenplay-prompt.md`, the rules for the screenplay. Follow every rule; `AGENTS.md` adds the
    voice rules.
 2. The chapter: `stories/STORY/chapters/NNNN/clean.txt`.
-3. The series cast and places: the highest `ai-films/STORY/series/series/vNNN/series.json`.
+3. The series cast and places: the highest `ai-films/STORY/series/vNNN/series.json`.
 4. `ai-films/STORY/context.json` (country, language, era).
 5. The previous episode's approved plan, for continuity and style: in
    `ai-films/STORY/episodes/<previous>/episode.json` take `version`, then read
