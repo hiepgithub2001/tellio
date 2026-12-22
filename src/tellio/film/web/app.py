@@ -82,13 +82,18 @@ def job_provider(job, manifest, config):
     return generation.provider(config, progress, job.kind == "film_clip")
 
 
-def request_dispatch(database):
-    """Run the shared dispatcher after a review response, independently of the web server."""
+def request_dispatch(database, job=None):
+    """Run the shared dispatcher after a review response, independently of the web server; with `job`, start
+    only that job (Start). Without it nothing runs when jobs.json "auto_start" is false: new jobs stay pending."""
+    from tellio.kernel.config import auto_start
+    if job is None and not auto_start():
+        return
     try:
         DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
         with DISPATCH_LOG.open("a", encoding="utf-8") as log:
             print("after a film review:", file=log, flush=True)
-            command = [sys.executable, "-u", "-m", "tellio", "--database", str(database), "dispatch", "--wait", "60"]
+            command = [sys.executable, "-u", "-m", "tellio", "--database", str(database), "dispatch", "--wait", "60",
+                       *(["--job", str(job)] if job is not None else [])]
             # The NAS dashboard is a user service. Keep its detached workers out of
             # the dashboard's cgroup so restarting the UI cannot kill a render.
             if os.environ.get("INVOCATION_ID"):
@@ -391,7 +396,25 @@ def create_app(root=None, database=None, owner=None):
                 store.retry(job_id)
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
-        background_tasks.add_task(request_dispatch, database)
+        background_tasks.add_task(request_dispatch, database, job_id)
+        return {"ok": True}
+
+    @app.post("/api/episodes/{story}/{episode}/jobs/{job_id}/start", dependencies=auth)
+    def start(story: str, episode: str, job_id: int, background_tasks: BackgroundTasks):
+        """Start one pending job now, if nothing it needs is missing (jobs.json "auto_start": false keeps
+        new jobs pending until this)."""
+        p = project(story, episode)
+        with JobStore(database) as store:
+            job = store.get(job_id)
+            if not job or not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
+                raise HTTPException(404, "Job not found")
+            if job.status != "pending":
+                raise HTTPException(409, f"Job #{job_id} is {job.status}, not pending")
+            if review.current_job_is_superseded(p, job):
+                raise HTTPException(409, "Job belongs to a superseded revision or approval. Review the current shot instead.")
+            if job.run_after > time.time():     # a retry not yet due: due now
+                store.retry(job_id)
+        background_tasks.add_task(request_dispatch, database, job_id)
         return {"ok": True}
 
     @app.post("/api/episodes/{story}/{episode}/sync", dependencies=auth)

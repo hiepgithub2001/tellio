@@ -19,6 +19,7 @@ from tellio.film import archive, assembly, generation, import_take, planning, re
 from tellio.film import project as film_project  # noqa: E402
 from tellio.film.project import with_chinese, with_audio_line  # noqa: E402
 from tellio.film.project import Project, read, review_assets, save  # noqa: E402
+from tellio.film.web import app as web_app  # noqa: E402
 from tellio.film.web.app import create_app  # noqa: E402
 from tellio.kernel.context import Context  # noqa: E402
 from tellio.kernel.job import Done, Fatal, Job  # noqa: E402
@@ -505,7 +506,7 @@ class FilmTests(unittest.TestCase):
         headers = {"Tailscale-User-Login": "owner@example.test", "X-Tellio-Review": "1"}
         url = "/api/episodes/story/0001"
 
-        def verify_jobs(database):
+        def verify_jobs(database, job=None):
             self.assertEqual(database, self.store.path)
             with JobStore(database) as store:
                 clips = [j for j in store.all().values() if j.kind == "film_clip"]
@@ -527,6 +528,19 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(dispatch.call_count, 1)
             self.assertEqual(client.post(url + f"/jobs/{clip.id}/retry", headers=headers).status_code, 200)
             self.assertEqual(dispatch.call_count, 2)
+            dispatch.assert_called_with(self.store.path, clip.id)               # a retry starts that job
+            # A new job waits as pending; Start runs it (and only it).
+            self.assertEqual(client.post(url + "/jobs/9999/start", headers=headers).status_code, 404)
+            self.assertEqual(client.post(url + f"/jobs/{clip.id}/start", headers=headers).status_code, 200)
+            dispatch.assert_called_with(self.store.path, clip.id)
+            self.store.claim(clip.id)
+            response = client.post(url + f"/jobs/{clip.id}/start", headers=headers)
+            self.assertEqual((response.status_code, response.json()["detail"]), (409, f"Job #{clip.id} is running, not pending"))
+        with patch("tellio.kernel.config.auto_start", return_value=False), patch("subprocess.run") as run:
+            web_app.request_dispatch(self.store.path)
+            run.assert_not_called()
+            web_app.request_dispatch(self.store.path, 7)
+            self.assertEqual(run.call_args.args[0][-2:], ["--job", "7"])
 
     def test_superseded_film_jobs_cannot_be_retried(self):
         self.prepare()

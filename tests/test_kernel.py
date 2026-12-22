@@ -300,7 +300,7 @@ class TickTests(Base):
         return dispatcher.tick(self.store, kw.pop("kinds", self.kinds), list(probes), lock_dir=self.locks,
                                log_dir=self.root / "logs", dispatch_lock=self.root / "dispatch.lock",
                                spawner=kw.pop("spawner", self.spawner), wait=kw.pop("wait", 0),
-                               only=kw.pop("only", None), dry_run=kw.pop("dry_run", False))
+                               only=kw.pop("only", None), dry_run=kw.pop("dry_run", False), jobs=kw.pop("jobs", None))
 
     def test_starts_each_job_once_per_tick(self):
         one = self.add()
@@ -375,6 +375,11 @@ class TickTests(Base):
         self.assertEqual(self.store.get(other).status, "pending")
         self.assertEqual(self.store.get(other).blocked_reason, "old reason")    # left as it was
 
+    def test_jobs_starts_only_the_job_asked_for(self):
+        first, second = self.add(), self.add()
+        self.assertEqual(self.tick(jobs={second}), [second])            # Start on the review page
+        self.assertEqual(self.store.get(first).status, "pending")
+
     def test_only_still_needs_a_dependency_of_another_kind_done(self):
         kinds = {**self.kinds, "other_kind": {"max_concurrent": 5}}
         first = self.store.add("other_kind", {})[0]
@@ -423,7 +428,7 @@ class TickTests(Base):
             cli._dispatch(self.store, only=["test_kind,other_kind", "test_kind"], dry_run=True)
             with self.assertRaisesRegex(ValueError, "unknown kind nope"):
                 cli._dispatch(self.store, only=["nope"])
-        self.assertEqual(calls, [{"wait": 0, "only": {"test_kind", "other_kind"}, "dry_run": True}])
+        self.assertEqual(calls, [{"wait": 0, "only": {"test_kind", "other_kind"}, "dry_run": True, "jobs": None}])
 
     def test_spawn_failure_requeues(self):
         job = self.add()
@@ -506,7 +511,7 @@ class ExecutorTests(Base):
         from tellio import cli
         log, slept, ran = self.root / "logs" / "dispatch.log", [], []
         fd = try_lock(self.root / "job.lock")
-        with patch.object(cli.paths, "DISPATCH_LOG", log), \
+        with patch.object(cli.paths, "DISPATCH_LOG", log), patch("tellio.kernel.config.auto_start", return_value=True), \
                 patch.object(cli, "_dispatch", lambda store, wait: ran.append(wait)):
             cli._tick_when_due(self.store, time.time() + 2 * 3600, fd, sleep=slept.append)
             self.assertEqual((slept, ran), ([], []))           # far off: cron's tick takes it
@@ -532,10 +537,20 @@ class ExecutorTests(Base):
     def test_cli_tick_after_done_writes_to_the_dispatch_log(self):
         from tellio import cli
         log = self.root / "logs" / "dispatch.log"
-        with patch.object(cli.paths, "DISPATCH_LOG", log), \
+        with patch.object(cli.paths, "DISPATCH_LOG", log), patch("tellio.kernel.config.auto_start", return_value=True), \
                 patch.object(cli, "_dispatch", lambda store, wait: print(f"tick ran, waits {wait} s for the lock")):
             cli._tick_now(self.store)
         self.assertEqual(log.read_text(encoding="utf-8"), "after a job ends:\ntick ran, waits 60 s for the lock\n")
+
+    def test_without_auto_start_no_tick_follows_a_job_or_a_due_retry(self):
+        # jobs.json "auto_start": false: the next jobs stay pending until started by hand.
+        from tellio import cli
+        naps = []
+        with patch("tellio.kernel.config.auto_start", return_value=False), patch.object(cli, "_dispatch") as dispatch:
+            cli._tick_now(self.store)
+            cli._tick_when_due(self.store, 0, None, sleep=naps.append)
+        dispatch.assert_not_called()
+        self.assertEqual(naps, [])
 
 
 HOLD = """

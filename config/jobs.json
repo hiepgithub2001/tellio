@@ -1,5 +1,7 @@
 {
   "_comment": "Read by `tellio dispatch` every hour by cron and right after a job is done. peak = estimated free amount a job needs to start (GB; first estimates until measured). Nothing is reserved.",
+  "auto_start": false,
+  "_auto_start": "false: a new job waits as pending until it is started by hand (the review page's Start, or tellio dispatch); no tick runs after a job ends or a review action.",
   "probes": ["gpu_ssh", "cpu", "disk:/mnt/ssd", "flow_browser"],
   "fetch_truyenfull":  { "max_concurrent": 1, "retry_after_min": 30 },
   "fetch_youtube":     { "max_concurrent": 1, "retry_after_min": 30, "peak": { "disk_gb": 1 } },

@@ -37,27 +37,28 @@ def recover(store, lock_dir, dry_run=False) -> list[int]:
 
 
 def tick(store, kinds: dict, probes, *, lock_dir=paths.LOCKS, log_dir=paths.LOGS,
-         dispatch_lock=paths.DISPATCH_LOCK, spawner=spawn, wait=0, only=None, dry_run=False) -> list[int]:
+         dispatch_lock=paths.DISPATCH_LOCK, spawner=spawn, wait=0, only=None, dry_run=False, jobs=None) -> list[int]:
     """Start every job that fits now; return their ids. Cron and the tick after a Done share one
     lock: cron exits when it is taken (wait=0); the tick after a Done waits up to `wait` seconds.
     only: a set of kinds; jobs of other kinds are left as they are.
+    jobs: a set of job ids; other jobs are left as they are (Start on the review page).
     dry_run: takes no lock and changes nothing; prints what a tick would do now and returns the
     ids it would start."""
     lock_dir.mkdir(parents=True, exist_ok=True)
     if dry_run:
-        return _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run=True)
+        return _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run=True, jobs=jobs)
     dispatch_lock.parent.mkdir(parents=True, exist_ok=True)
     admission = wait_lock(dispatch_lock, wait) if wait else try_lock(dispatch_lock)
     if admission is None:
         print("Another tick is running.", flush=True)
         return []
     try:
-        return _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run=False)
+        return _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run=False, jobs=jobs)
     finally:
         os.close(admission)
 
 
-def _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run) -> list[int]:
+def _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run, jobs=None) -> list[int]:
     head = time.strftime("%Y-%m-%d %H:%M:%S UTC ", time.gmtime(now())) + ("dry run" if dry_run else "tick")
     print(head + (f", only {', '.join(sorted(only))}" if only else ""), flush=True)
     recover(store, lock_dir, dry_run)
@@ -76,6 +77,8 @@ def _walk(store, kinds, probes, lock_dir, log_dir, spawner, only, dry_run) -> li
             print(f"wait job {job.id}: {reason}", flush=True)
 
     for job in candidates(store, at, only, record=not dry_run):
+        if jobs is not None and job.id not in jobs:
+            continue
         if job.kind not in HANDLERS or job.kind not in kinds:
             wait(job, f"kind {job.kind!r} is not configured")
             continue
