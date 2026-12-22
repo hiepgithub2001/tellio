@@ -550,9 +550,9 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
             raise ValueError("Regenerate with the updated references before approving")
         audio, _ = result(store, "film_voice", audio_payload(shot_payload(project, scene, shot, sel), sel), project)
         seconds = project.spec(scene, shot, sel["version"])["seconds"]
-        # A voice a little longer than the shot is sped up to fit the video when the take is checked.
+        # The voice job fits a line up to 1.25x longer than its planned shot; a longer one is still too long here.
         limit = load_config("film.json").get("max_voice_speedup", 1.25)
-        if audio["duration"] > (seconds - 0.05) * limit:
+        if audio["duration"] > seconds + 0.1:
             raise ValueError(f"The voice is {audio['duration']:.1f} s for a {seconds} s shot: fitting it needs more "
                              f"than {limit}x speed and would rush it. Shorten the line, or lengthen the shot.")
         sel["still_approved"] = {"artifact": item["artifact"], "input_hash": item["input_hash"], "revision": expected + 1}

@@ -850,6 +850,19 @@ class FilmTests(unittest.TestCase):
         new_voice = next(j for j in self.jobs("film_voice") if j.payload.get("shot") == "002")
         self.assertEqual(new_voice.payload["voice"], sample.payload["voice"])
         self.assertEqual(new_voice.depends_on, [sample.id])
+        # A line a little longer than its planned shot is sped up to it by the voice job.
+        planned = p.spec("001", "002", new_voice.payload["version"])["seconds"]
+        line = p.audio(new_voice.payload)
+
+        def long_line(*args):
+            line.parent.mkdir(parents=True, exist_ok=True)
+            ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:sample_rate=24000", "-t", str(planned * 1.1), str(line))
+
+        with patch.object(generation.gpu, "run_module", side_effect=long_line):
+            generation.voice(p, new_voice, Context(self.store, new_voice))
+        made = read(line.with_suffix(".json"))
+        self.assertLessEqual(made["duration"], planned)
+        self.assertGreater(made["speed"], 1.05)
         frame = next(j for j in self.jobs("film_keyframe") if j.payload["shot"] == "001")
         self.complete(legacy_job, p.audio(legacy_job.payload), duration=1)
         self.complete(frame, p.keyframe(frame.payload))

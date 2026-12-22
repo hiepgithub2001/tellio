@@ -564,7 +564,17 @@ def voice(project, job, ctx):
     length = duration(audio)
     if length is None or length <= 0:
         raise ValueError("Generated voice file is invalid")
-    manifest = {"artifact": project.manifest(audio), "duration": length, "input_hash": fingerprint}
+    # First fit: a line longer than its planned shot (4, 6, 8 s...) is sped up to it, at most 1.25x; a longer one
+    # stays raw and still approval asks for a shorter line. film_check fits it again to the video Flow made.
+    from tellio.film.assembly import fit_voice
+    speed = 1.0
+    try:
+        fitted, length, speed = fit_voice(audio, length, spec["seconds"], audio.with_name("fitted.wav"))
+        if fitted != audio:
+            fitted.replace(audio)
+    except ValueError:
+        pass
+    manifest = {"artifact": project.manifest(audio), "duration": length, "speed": speed, "input_hash": fingerprint}
     path = audio.with_suffix(".json")
     save(path, manifest)
     ctx.save(stage="copied", manifest=project.relative(path), output=project.relative(audio), input_hash=manifest["input_hash"])
