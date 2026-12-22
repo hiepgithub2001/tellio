@@ -1063,11 +1063,13 @@ class FilmTests(unittest.TestCase):
         self.store.claim(job.id)
         self.store.finish(job.id, Done())
         jobs = len(self.jobs("film_reference"))
+        revision = self.project.state()["revision"]
         review.set_voice(self.project, self.store, "actor", "Thiện Minh")
+        self.assertEqual(self.project.state()["revision"], revision)       # the open page can still approve
         selected = self.project.state()["assets"]["actor"]
         self.assertEqual((selected["voice"], selected["candidate_voice"]), ("Thiện Minh", job.payload["voice"]))
         self.assertEqual(len(self.jobs("film_reference")), jobs)          # no new candidate
-        review.review_asset(self.project, self.store, "actor", self.project.state()["revision"], "approve")
+        review.review_asset(self.project, self.store, "actor", revision, "approve")
         selected = self.project.state()["assets"]["actor"]
         self.assertTrue(selected["approved"])
         self.assertEqual(selected["voice"], "Thiện Minh")

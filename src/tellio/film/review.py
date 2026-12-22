@@ -503,7 +503,8 @@ def set_voice(project, store, asset_id, voice):
                 with project.series_lock():
                     save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
                          {"asset_hash": object_hash(asset), "selection": selected})
-            record(project.folder / "episode.json", state, f"voice:{asset_id}:{voice}", "", {"asset": asset_id})
+            # A voice choice is not a review: it leaves the revision alone, so an open page can still approve.
+            save(project.folder / "episode.json", state)
         sync(project, store)
 
 
