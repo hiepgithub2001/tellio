@@ -309,7 +309,25 @@ def create_app(root=None, database=None, owner=None):
 
     @app.get("/", dependencies=auth)
     def home():
-        return FileResponse(Path(__file__).with_name("index.html"), media_type="text/html")
+        return FileResponse(Path(__file__).with_name("index.html"), media_type="text/html",
+                            headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/manifest.webmanifest", dependencies=auth)
+    def web_manifest():
+        return FileResponse(Path(__file__).with_name("manifest.webmanifest"), media_type="application/manifest+json",
+                            headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/service-worker.js", dependencies=auth)
+    def service_worker():
+        return FileResponse(Path(__file__).with_name("service-worker.js"), media_type="application/javascript",
+                            headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/icons/{size}.png", dependencies=auth)
+    def app_icon(size: int):
+        if size not in (180, 192, 512):
+            raise HTTPException(404, "Icon not found")
+        return FileResponse(Path(__file__).with_name("icons") / f"{size}.png", media_type="image/png",
+                            headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get("/api/episodes", dependencies=auth)
     def episodes():

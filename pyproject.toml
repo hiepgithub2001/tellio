@@ -15,4 +15,4 @@ tellio = "tellio.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"tellio.film.web" = ["index.html"]
+"tellio.film.web" = ["index.html", "manifest.webmanifest", "service-worker.js", "icons/*.png"]

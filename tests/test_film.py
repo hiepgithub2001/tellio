@@ -416,6 +416,31 @@ class FilmTests(unittest.TestCase):
         self.assertEqual([c["episode"] for c in catalog["assets"][0]["chapters"]], ["0001", "0002"])
         self.assertEqual([c["episode"] for c in client.get("/api/series/other", headers=headers).json()["chapters"]], ["0001"])
 
+    def test_studio_pwa_assets(self):
+        from io import BytesIO
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        home = client.get("/", headers=headers)
+        self.assertIn('rel="manifest" href="/manifest.webmanifest"', home.text)
+        self.assertIn("<title>Tellio Studio</title>", home.text)
+        response = client.get("/manifest.webmanifest", headers=headers)
+        self.assertEqual(response.headers["content-type"], "application/manifest+json")
+        manifest = response.json()
+        self.assertEqual((manifest["name"], manifest["start_url"], manifest["display"]), ("Tellio Studio", "/", "standalone"))
+        for size in (180, 192, 512):
+            url = f"/icons/{size}.png"
+            icon = client.get(url, headers=headers)
+            self.assertEqual(icon.headers["content-type"], "image/png")
+            with Image.open(BytesIO(icon.content)) as image:
+                self.assertEqual(image.size, (size, size))
+            self.assertEqual(client.get(url).status_code, 403)
+        self.assertEqual(client.get("/icons/123.png", headers=headers).status_code, 404)
+        worker = client.get("/service-worker.js", headers=headers)
+        self.assertEqual(worker.status_code, 200)
+        self.assertIn("application/javascript", worker.headers["content-type"])
+        self.assertEqual(client.get("/service-worker.js").status_code, 403)
+        self.assertEqual(client.get("/manifest.webmanifest").status_code, 403)
+
     def test_review_thumbnail_and_new_media_after_cache(self):
         self.prepare()
         client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))

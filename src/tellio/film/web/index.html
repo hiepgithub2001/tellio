@@ -3,7 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Tellio · Film Review</title>
+    <meta name="theme-color" content="#15181e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Tellio Studio" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/192.png" />
+    <link rel="apple-touch-icon" href="/icons/180.png" />
+    <title>Tellio Studio</title>
     <style>
       :root {
         color-scheme: dark;
@@ -525,6 +531,7 @@
         #episode { grid-area: chapter; width: 100%; }
         #chapters { grid-area: chapters; }
         #refresh { grid-area: refresh; }
+        #install-app:not([hidden]) { grid-column: 1 / -1; }
         .bar button, .bar select { padding: .5rem .6rem; font-size: .9rem; }
         .chapter-row { grid-template-columns: 1fr; }
         .chapter-row button { justify-self: start; }
@@ -549,11 +556,12 @@
   <body>
     <header>
       <div class="bar">
-        <span class="brand">Tellio · Film</span>
+        <span class="brand">Tellio Studio</span>
         <select id="series" aria-label="Select series"></select>
         <select id="episode" aria-label="Select chapter"></select>
         <button id="chapters">Chapters</button>
         <button id="refresh">Refresh</button>
+        <button id="install-app" hidden>Install app</button>
       </div>
     </header>
     <main id="main"><p>Loading episode…</p></main>
@@ -1847,6 +1855,27 @@
           if (media !== e.target) media.pause();
         }
       }, true);
+      let installPrompt = null;
+      window.addEventListener("beforeinstallprompt", (event) => {
+        event.preventDefault();
+        installPrompt = event;
+        $("#install-app").hidden = false;
+      });
+      $("#install-app").onclick = async () => {
+        if (!installPrompt) return;
+        const prompt = installPrompt;
+        installPrompt = null;
+        $("#install-app").hidden = true;
+        await prompt.prompt();
+      };
+      window.addEventListener("appinstalled", () => {
+        installPrompt = null;
+        $("#install-app").hidden = true;
+      });
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/service-worker.js").catch((error) =>
+          console.warn("Tellio Studio offline navigation unavailable", error));
+      }
       init();
       setInterval(() => refresh(false), 15000);
       setInterval(() => {

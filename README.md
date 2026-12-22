@@ -813,7 +813,9 @@ private service environment (`~/.config/tellio/film-review.env`), run `tellio fi
 Tailscale Serve. The NAS service runs on port 8100 and validates the Tailscale identity header
 on every request. The browser can play and seek generated media over HTTP range responses.
 State-changing requests require the review request header. The review app is responsive
-for use on a phone or computer. See [Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers).
+for use on a phone or computer. Install **Tellio Studio** from Chrome's Install app menu
+on Android or Safari's Add to Home Screen action on iOS. Connect to Tailscale to review
+projects, stream media and save decisions. See [Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers).
 
 The model workflows derive from the [FLUX.2 Klein guide](https://docs.comfy.org/tutorials/flux/flux-2-klein)
 and [Wan 2.2 guide](https://docs.comfy.org/tutorials/video/wan/wan2_2). Automatic lip synchronization
