@@ -147,8 +147,48 @@
         padding: 14px 0;
         border-top: 1px solid var(--line);
       }
-      .plan-shot h3 {
-        margin: 0 0 8px;
+      .plan-shot-head, .plan-field-head, .editor-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .plan-shot-head h3, .plan-field-head h4, .editor-head h2 {
+        margin: 0;
+      }
+      .plan-fields {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin: 10px 0;
+      }
+      .plan-field {
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+      .plan-field h4 {
+        color: var(--muted);
+        font-size: 0.86rem;
+      }
+      .plan-field p {
+        margin: 4px 0 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .plan-edit-icon {
+        flex: 0 0 auto;
+        padding: 5px;
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        background: transparent;
+      }
+      .plan-edit-icon svg {
+        width: 18px;
+        height: 18px;
       }
       .plan-shot details {
         margin: 8px 0;
@@ -305,6 +345,48 @@
         max-height: 78vh;
         object-fit: contain;
       }
+      #screenplay-editor {
+        width: 820px;
+        max-width: calc(100vw - 24px);
+        max-height: calc(100dvh - 24px);
+        padding: 18px;
+        overflow: auto;
+      }
+      #screenplay-editor form {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-top: 14px;
+      }
+      #screenplay-editor textarea {
+        display: block;
+        min-height: 240px;
+        margin-top: 6px;
+        line-height: 1.5;
+        font: inherit;
+      }
+      #screenplay-editor textarea.editor-secondary {
+        min-height: 110px;
+      }
+      #screenplay-editor select, #screenplay-editor input[type="number"] {
+        display: block;
+        width: 100%;
+        margin-top: 6px;
+      }
+      #screenplay-editor .editor-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        position: sticky;
+        bottom: 0;
+        background: var(--panel);
+        padding-top: 8px;
+      }
+      #screenplay-editor .editor-error {
+        color: var(--danger, #ff9b8a);
+        white-space: pre-wrap;
+      }
       .body-reference .media {
         aspect-ratio: 4/5;
         max-height: 420px;
@@ -374,6 +456,15 @@
         display: inline-block;
       }
       @media (max-width: 600px) {
+        .plan-field:not(.compact) {
+          grid-column: 1 / -1;
+        }
+        #screenplay-editor {
+          padding: 14px;
+        }
+        #screenplay-editor textarea {
+          min-height: 190px;
+        }
         main,
         .bar {
           padding: 14px;
@@ -414,6 +505,15 @@
     <dialog id="zoom">
       <button id="closeZoom">Close</button><img alt="Full-size reference" />
     </dialog>
+    <dialog id="screenplay-editor" aria-labelledby="screenplay-editor-title">
+      <div class="editor-head"><h2 id="screenplay-editor-title"></h2><button type="button" id="close-screenplay-editor" aria-label="Close editor">×</button></div>
+      <p class="muted" id="screenplay-editor-shot"></p>
+      <form id="screenplay-editor-form">
+        <div id="screenplay-editor-fields"></div>
+        <p id="screenplay-editor-error" class="editor-error" role="alert" hidden></p>
+        <div class="editor-actions"><button type="button" id="cancel-screenplay-editor">Cancel</button><button type="submit" class="primary" id="save-screenplay-editor">Save changes</button></div>
+      </form>
+    </dialog>
     <div id="toast" hidden class="toast" role="status"></div>
     <script>
       const labels = {
@@ -453,6 +553,7 @@
         editing = false,
         refreshRequest = null,
         activeClip = null,
+        activePlanEdit = null,
         currentScene = "",
         shotFilter = "all",
         quality = readLocal("tellio-film-quality") || "auto";
@@ -524,6 +625,7 @@
             body: JSON.stringify(body),
           });
           drafts.forEach((key) => writeLocal(key, null));
+          opts.onSaved?.();
           if (opts.quiet) {
             // Keep the page as it is while the sample plays; the next refresh shows the saved state.
             notice("Voice saved");
@@ -534,7 +636,8 @@
           notice("Review saved");
           if (base === origin) await refresh(true, opts.advance);
         } catch (e) {
-          notice(e.message);
+          if (opts.onError) opts.onError(e.message);
+          else notice(e.message);
         } finally {
           busy = false;
         }
@@ -839,38 +942,101 @@
         // Who speaks, and the voice the narration job actually uses (falls back to the plan's).
         const who = (data.plan.assets || []).find((x) => x.id === shot.speaker)?.name;
         const voice = voiceJob?.payload.voice || shot.voice || "cdwhy";
-        return `${who || "Narrator"} (voice ${voice})`;
+        return `${who || shot.speaker || "Narrator"} (voice ${voice})`;
       }
       function planDetails(key) {
         const saved = viewKey("plan-detail:" + key);
         return `data-plan-detail="${esc(saved)}" ${readLocal(saved) === "open" ? "open" : ""}`;
       }
+      const screenplayFields = {
+        still: "Visual description", motion: "Motion and camera", dialogue: "Vietnamese line",
+        dialogue_zh: "Mandarin line", speaker: "Speaker and delivery", continues_from: "Continuity",
+        assets: "Characters and locations", seconds: "Duration",
+      };
+      function planEditIcon(field, ids) {
+        return `<button type="button" class="plan-edit-icon" data-action="plan-edit" data-field="${field}" ${ids}
+          aria-label="Edit ${esc(screenplayFields[field])}" title="Edit ${esc(screenplayFields[field])}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4zM14 6l4 4"/></svg></button>`;
+      }
       function planShotCard(scene, shot) {
         const sel = data.shots[scene.id + "/" + shot.id];
         const id = `${scene.id}-${shot.id}`, ids = reviewIds(scene.id, shot.id, sel), prefix = `plan-${id}-`;
         const notes = data.state.reviews.filter((event) => event.verdict === `screenplay-feedback:${scene.id}/${shot.id}`);
-        const field = (name, label, initial) => `<label>${label}<textarea ${draftAttrs(prefix + name, sel.revision)}>${esc(draftValue(prefix + name, sel.revision, initial || ""))}</textarea></label>`;
-        const refs = data.plan.assets.filter((asset) => asset.category !== "narration");
-        return `<article class="plan-shot"><h3>Shot ${esc(shot.id)} · ${shot.seconds}s</h3>
-          <p>${esc(shot.still)} — ${esc(shot.motion)}</p>
-          <p class="muted">${lineKind(shot, sel)} · ${esc(speakerLabel(shot, shotJobs(scene, shot).a))}: ${esc(shot.dialogue || "")}
-          ${shot.dialogue_zh ? `<br>Mandarin screenplay: ${esc(shot.dialogue_zh)}` : ""}</p>
+        const field = (name, value, compact = false) => `<section class="plan-field${compact ? " compact" : ""}"><div class="plan-field-head"><h4>${esc(screenplayFields[name])}</h4>${planEditIcon(name, ids)}</div><p>${esc(value || "—")}</p></section>`;
+        const refs = shot.assets.map((id) => data.plan.assets.find((asset) => asset.id === id)?.name || id).join(", ");
+        const voice = `${lineKind(shot, sel)} · ${speakerLabel(shot, shotJobs(scene, shot).a)}`;
+        return `<article class="plan-shot"><div class="plan-shot-head"><h3>Shot ${esc(shot.id)} · ${shot.seconds}s</h3>${planEditIcon("seconds", ids)}</div>
+          <div class="plan-fields">${field("still", shot.still)}${field("motion", shot.motion)}
+          ${field("dialogue", shot.dialogue)}${shot.speaker ? field("dialogue_zh", shot.dialogue_zh) : ""}
+          ${field("speaker", voice, true)}${field("continues_from", continuesFrom(scene.id, shot) || "New moment", true)}${field("assets", refs)}</div>
           <details ${planDetails(id + "-feedback")}><summary>Screenplay feedback${notes.length ? ` (${notes.length})` : ""}</summary>
             ${notes.map((note) => `<p>${esc(note.feedback)}<br><small>${new Date(note.at * 1000).toLocaleString()}</small></p>`).join("")}
             ${textInput(prefix + "feedback", "Feedback for the screenplay author", sel.revision)}
-            ${btn("Save feedback", "plan-feedback", ids)}</details>
-          <details ${planDetails(id + "-edit")}><summary>Edit screenplay</summary>
-            <label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" ${draftAttrs(prefix + "seconds", sel.revision)} value="${esc(draftValue(prefix + "seconds", sel.revision, shot.seconds))}"></label>
-            ${field("still", "Visual description (English)", shot.still)}
-            ${field("motion", "Motion and camera (English)", shot.motion)}
-            ${field("dialogue", "Vietnamese line", shot.dialogue)}
-            ${field("dialogue-zh", "Mandarin line (character speech or thought)", shot.dialogue_zh)}
-            <label>Spoken by<select ${draftAttrs(prefix + "speaker", sel.revision)}>${speakerOptions(draftValue(prefix + "speaker", sel.revision, shot.speaker || ""))}</select></label>
-            <label>Delivery<select ${draftAttrs(prefix + "delivery", sel.revision)}>${deliveryOptions(draftValue(prefix + "delivery", sel.revision, delivery(shot, sel)))}</select></label>
-            <label>Continues from<select ${draftAttrs(prefix + "continues", sel.revision)}>${continuityOptions(scene.id, {...shot, continues_from: draftValue(prefix + "continues", sel.revision, continuesFrom(scene.id, shot))})}</select></label>
-            <p>Characters and locations in this shot</p><div class="actions">${refs.map((asset) => `<label><input type="checkbox" data-plan-asset="${id}" value="${esc(asset.id)}" ${shot.assets.includes(asset.id) ? "checked" : ""}> ${esc(asset.name || asset.id)}</label>`).join("")}</div>
-            ${data.state.approved ? '<p class="muted">Visual or spoken-dialogue changes require new shot approval. Narration and inner-thought edits can reuse approved visuals.</p>' : ""}
-            ${btn("Save screenplay changes", "plan-shot", ids, true)}</details></article>`;
+            ${btn("Save feedback", "plan-feedback", ids)}</details></article>`;
+      }
+      function openPlanEditor(detail, field) {
+        const scene = sceneList().find((scene) => scene.id === detail.scene);
+        const shot = scene?.shots.find((shot) => shot.id === detail.shot);
+        if (!shot || !Object.hasOwn(screenplayFields, field)) return;
+        const sel = data.shots[detail.scene + "/" + detail.shot];
+        activePlanEdit = {detail, field, assets: [...shot.assets]};
+        $("#screenplay-editor-title").textContent = screenplayFields[field];
+        $("#screenplay-editor-shot").textContent = `${scene.title} · Shot ${shot.id}`;
+        $("#screenplay-editor-error").hidden = true;
+        const text = (name, label, value, secondary = false) => `<textarea name="${name}" aria-label="${esc(label)}" ${secondary ? 'class="editor-secondary"' : ""} required>${esc(value || "")}</textarea>`;
+        const labelledText = (name, label, value) => `<label>${esc(label)}${text(name, label, value, true)}</label>`;
+        let fields;
+        if (field === "seconds") {
+          fields = `<label>Seconds<input type="number" name="seconds" min="1" max="10" step="any" required value="${shot.seconds}"></label>`;
+          if (/\d+(?:\.\d+)?\s*[–-]\s*\d+(?:\.\d+)?\s*s\b/.test(shot.motion)) fields += labelledText("motion", "Motion and camera (adjust timed actions)", shot.motion);
+        } else if (field === "speaker") {
+          fields = `<label>Spoken by<select name="speaker">${speakerOptions(shot.speaker)}</select></label>
+            <div id="character-delivery-editor"><label>Delivery<select name="delivery">${deliveryOptions(delivery(shot, sel))}</select></label>
+            ${labelledText("dialogue_zh", "Mandarin translation", shot.dialogue_zh)}</div>`;
+        } else if (field === "continues_from") {
+          fields = `<label>Continues from<select name="continues_from">${continuityOptions(scene.id, shot)}</select></label>`;
+        } else if (field === "assets") {
+          fields = data.plan.assets.filter((asset) => asset.category !== "narration").map((asset) =>
+            `<label><input type="checkbox" name="assets" value="${esc(asset.id)}" ${shot.assets.includes(asset.id) ? "checked" : ""}> ${esc(asset.name || asset.id)}</label>`).join("");
+        } else {
+          fields = text(field, screenplayFields[field], shot[field]);
+          if (field === "dialogue" && shot.speaker) fields += labelledText("dialogue_zh", "Mandarin translation (update if the meaning changes)", shot.dialogue_zh);
+        }
+        $("#screenplay-editor-fields").innerHTML = fields;
+        updateSpeakerEditor();
+        $("#screenplay-editor").showModal();
+        $("#screenplay-editor-fields").querySelector("textarea, input, select")?.focus();
+      }
+      function updateSpeakerEditor() {
+        const speaker = $("#screenplay-editor-fields select[name='speaker']");
+        if (!speaker) return;
+        const group = $("#character-delivery-editor");
+        group.hidden = !speaker.value;
+        group.querySelectorAll("select, textarea").forEach((control) => control.disabled = group.hidden);
+      }
+      async function savePlanEditor(event) {
+        event.preventDefault();
+        if (!activePlanEdit || busy) return;
+        const {detail, field, assets} = activePlanEdit;
+        const form = new FormData(event.currentTarget);
+        const changes = Object.fromEntries(form);
+        if (field === "seconds") changes.seconds = Number(changes.seconds);
+        if (field === "assets") {
+          const selected = form.getAll("assets");
+          changes.assets = [...assets.filter((id) => selected.includes(id)), ...selected.filter((id) => !assets.includes(id))];
+        }
+        const save = $("#save-screenplay-editor"), cancel = $("#cancel-screenplay-editor"), close = $("#close-screenplay-editor");
+        const error = $("#screenplay-editor-error");
+        error.hidden = true;
+        save.disabled = cancel.disabled = close.disabled = true;
+        try {
+          await post("/plan/shot", {...detail, ...changes}, {
+            onSaved: () => $("#screenplay-editor").close(),
+            onError: (message) => { error.textContent = message; error.hidden = false; },
+          });
+        } finally {
+          save.disabled = cancel.disabled = close.disabled = false;
+        }
       }
       function shotJobs(scene, shot) {
         const sel = data.shots[scene.id + "/" + shot.id];
@@ -1103,7 +1269,7 @@
       async function refresh(force = false, advance = null) {
         if (!base) return;
         if (!force && (refreshRequest || busy || editing || document.activeElement?.dataset.draft ||
-          playbackActive() || document.hidden || $("#zoom").open))
+          playbackActive() || document.hidden || $("#zoom").open || $("#screenplay-editor").open))
           return;
         refreshRequest?.abort();
         const controller = new AbortController();
@@ -1114,7 +1280,7 @@
           if (response.status === 304) return;
           const result = await response.json();
           if (controller.signal.aborted || (!force && (busy || editing || document.activeElement?.dataset.draft ||
-            playbackActive() || $("#zoom").open))) return;
+            playbackActive() || $("#zoom").open || $("#screenplay-editor").open))) return;
           etag = response.headers.get("ETag") || "";
           data = result;
           const next = advanceReview(advance);
@@ -1162,6 +1328,11 @@
         refresh(true);
       };
       $("#closeZoom").onclick = () => $("#zoom").close();
+      $("#close-screenplay-editor").onclick = $("#cancel-screenplay-editor").onclick = () => $("#screenplay-editor").close();
+      $("#screenplay-editor-form").onsubmit = savePlanEditor;
+      $("#screenplay-editor-fields").onchange = updateSpeakerEditor;
+      $("#screenplay-editor").addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
+      $("#screenplay-editor").addEventListener("close", () => { activePlanEdit = null; editing = false; });
       $("#main").addEventListener("toggle", (e) => {
         const group = e.target;
         if (group.dataset.jobGroup && group.isConnected) {
@@ -1277,18 +1448,9 @@
             post("/plan/feedback", {...detail, expected_revision: data.state.revision, shot_revision: Number(d.revision),
               feedback: $("#plan-" + id + "-feedback").value}, {clear: ["plan-" + id + "-feedback"]});
             break;
-          case "plan-shot": {
-            const prefix = "plan-" + id + "-";
-            const input = (field) => document.getElementById(prefix + field).value;
-            const originalAssets = sceneList().find((scene) => scene.id === d.scene).shots.find((shot) => shot.id === d.shot).assets;
-            const selectedAssets = [...document.querySelectorAll(`[data-plan-asset="${id}"]:checked`)].map((item) => item.value);
-            const assets = [...originalAssets.filter((asset) => selectedAssets.includes(asset)), ...selectedAssets.filter((asset) => !originalAssets.includes(asset))];
-            post("/plan/shot", {...detail, still: input("still"), motion: input("motion"), seconds: Number(input("seconds")),
-              dialogue: input("dialogue"), dialogue_zh: input("dialogue-zh"), speaker: input("speaker"), delivery: input("delivery"),
-              continues_from: input("continues"), assets},
-              {clear: ["still", "motion", "seconds", "dialogue", "dialogue-zh", "speaker", "delivery", "continues"].map((field) => prefix + field)});
+          case "plan-edit":
+            openPlanEditor(detail, d.field);
             break;
-          }
           case "assets-batch": {
             const assets = [
               ...document.querySelectorAll(".asset-check:checked"),
