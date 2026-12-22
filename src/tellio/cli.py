@@ -51,25 +51,25 @@ def _label(job):
 def _kinds():
     from tellio.kernel import config
     from tellio.kernel.registry import load_kinds
-    probes, kinds = config.load()
+    probes, kinds, shared_caps = config.load()
     load_kinds(kinds)
-    return probes, kinds
+    return probes, kinds, shared_caps
 
 
 def _dispatch(store, wait=0, only=None, dry_run=False):
     from tellio.kernel import resources
     from tellio.kernel.dispatcher import tick
-    probes, kinds = _kinds()
+    probes, kinds, shared_caps = _kinds()
     if only:
         only = {k.strip() for part in only for k in part.split(",") if k.strip()}
         if unknown := sorted(only - set(kinds)):
             raise ValueError(f"unknown kind {', '.join(unknown)}; configured: {', '.join(sorted(kinds))}")
-    tick(store, kinds, resources.from_config(probes), wait=wait, only=only or None, dry_run=dry_run)
+    tick(store, kinds, resources.from_config(probes), wait=wait, only=only or None, dry_run=dry_run, shared_caps=shared_caps)
 
 
 def _exec(store, args):
     from tellio.kernel.executor import execute
-    _, kinds = _kinds()
+    _, kinds, _ = _kinds()
     # args.lock_fd is the job lock inherited from the dispatcher: it stays open until we exit, or until
     # a retry lets it go to tick when it is due.
     execute(store, kinds, args.id, after_done=lambda: _tick_now(store),
@@ -80,7 +80,7 @@ RETRY_TICK_MAX = 30 * 60
 
 
 def _tick_when_due(store, at, lock_fd, sleep=time.sleep):
-    """After a Retry, tick when it is due, so the queue does not wait for the hourly cron. Retries due
+    """After a Retry, tick when it is due, so the queue does not wait for the next cron tick. Retries due
     in more than 30 minutes are left to cron. The job lock is let go first: the tick must claim it."""
     delay = at - now()
     if delay > RETRY_TICK_MAX:
@@ -93,7 +93,7 @@ def _tick_when_due(store, at, lock_fd, sleep=time.sleep):
 
 def _tick_now(store, why="after a job ends:"):
     """A tick right after a job is done, logged with cron's ticks. It shares cron's lock and waits
-    up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for an hour."""
+    up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them waiting."""
     from contextlib import redirect_stdout
     paths.DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(paths.DISPATCH_LOG, "a", encoding="utf-8") as log, redirect_stdout(log):

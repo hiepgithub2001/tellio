@@ -83,6 +83,73 @@ def job_provider(job, manifest, config):
     return generation.provider(config, progress, job.kind == "film_clip")
 
 
+def studio_job(job):
+    return (job.kind.startswith("film_") or (job.kind == "youtube_upload" and job.payload.get("film") is True)) and all(
+        isinstance(job.payload.get(field), str) for field in ("story", "episode"))
+
+
+def job_summary(job, all_jobs, superseded, config, manifest=None):
+    return {"id": job.id, "kind": job.kind, "status": job.status, "priority": job.priority,
+            "payload": job.payload, "superseded": superseded,
+            "error": job.last_error, "blocked": job.blocked_reason, "depends_on": job.depends_on,
+            "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"],
+            "attempts": job.attempts, "started_at": job.started_at, "updated_at": job.updated_at,
+            "run_after": job.run_after, "stage": job.checkpoint.get("stage"),
+            "provider": job_provider(job, manifest, config)}
+
+
+def jobs_for_studio(root, store):
+    """Read shared production history without loading generation media or full prompts."""
+    all_jobs = store.all()
+    config = load_config("film.json")
+    groups = {}
+    for job in all_jobs.values():
+        if studio_job(job):
+            groups.setdefault((job.payload["story"], job.payload["episode"]), []).append(job)
+    result = []
+    for (story, episode), jobs in groups.items():
+        try:
+            p = Project(story, episode, root)
+        except ValueError:
+            continue
+        state, shots = None, {}
+        chapter_available = (p.folder / "episode.json").is_file()
+        if chapter_available and any(job.status in ("pending", "failed") for job in jobs):
+            with p.lock():
+                state = p.state()
+                plan = read(p.plan_dir(state["version"]) / "episode.json")
+                shots = {f"{scene['id']}/{shot['id']}": p.selection(scene["id"], shot["id"])
+                         for scene in plan["scenes"] for shot in scene["shots"]}
+        for job in jobs:
+            superseded = False
+            if job.status in ("pending", "failed"):
+                if job.kind == "film_plan":
+                    superseded = (not (p.plan_dir(job.payload["version"]) / "draft.json").is_file()
+                                  or bool(state and job.payload["version"] < state["version"]))
+                elif state is None:
+                    superseded = True
+                else:
+                    superseded = review.job_is_superseded(job, state, shots)
+            item = job_summary(job, all_jobs, superseded, config)
+            item["payload"] = {field: job.payload[field] for field in
+                               ("story", "episode", "scene", "shot", "asset", "version", "keyframe", "take", "audio_revision")
+                               if field in job.payload}
+            item["retryable"] = job.kind.startswith("film_") and not superseded and job.status in ("pending", "failed")
+            item["chapter_available"] = chapter_available
+            result.append(item)
+    return sorted(result, key=lambda item: item["id"])
+
+
+def conditional_json(content, request):
+    response = JSONResponse(content)
+    etag = 'W/"' + hashlib.sha256(response.body).hexdigest() + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("If-None-Match") == etag:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return response
+
+
 def request_dispatch(database):
     """After a review response the new jobs wait as pending. While any job runs, nothing more is started
     here: the tick after that job ends starts them, so a review never races a running job. An idle queue
@@ -171,7 +238,7 @@ class ReviewCompression(GZipMiddleware):
         path = scope.get("path", "")
         if (scope["type"] == "http" and scope["method"] == "GET"
                 and ((path.startswith("/api/episodes/") and path.count("/") == 4)
-                     or path.startswith("/api/series/"))):
+                     or path.startswith("/api/series/") or path == "/api/jobs")):
             await super().__call__(scope, receive, send)
         else:
             await self.app(scope, receive, send)
@@ -355,6 +422,17 @@ def create_app(root=None, database=None, owner=None):
             raise HTTPException(404, "Series not found")
         return result
 
+    @app.get("/api/jobs", dependencies=auth)
+    def studio_jobs(request: Request):
+        with JobStore(database) as store:
+            content = {"jobs": jobs_for_studio(root, store)}
+        return conditional_json(content, request)
+
+    @app.post("/api/jobs/dispatch", dependencies=auth)
+    def dispatch_jobs(background_tasks: BackgroundTasks):
+        background_tasks.add_task(request_dispatch, database)
+        return {"ok": True}
+
     @app.get("/api/episodes/{story}/{episode}", dependencies=auth)
     def overview(story: str, episode: str, request: Request):
         p = project(story, episode)
@@ -373,14 +451,10 @@ def create_app(root=None, database=None, owner=None):
                 if not (job.kind.startswith("film_") or job.payload.get("film")) or any(
                         job.payload.get(k) != v for k, v in review.base(p).items()):
                     continue
-                item = {"id": job.id, "kind": job.kind, "status": job.status, "payload": job.payload,
-                        "superseded": job.status in ("pending", "failed") and review.job_is_superseded(job, state, shots),
-                        "error": job.last_error, "blocked": job.blocked_reason, "depends_on": job.depends_on,
-                        "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"],
-                        "attempts": job.attempts, "started_at": job.started_at, "updated_at": job.updated_at,
-                        "run_after": job.run_after, "stage": job.checkpoint.get("stage")}
                 manifest = read(p.path(job.checkpoint["manifest"])) if job.status == "done" and job.checkpoint.get("manifest") else None
-                item["provider"] = job_provider(job, manifest, config)
+                item = job_summary(job, all_jobs,
+                                   job.status in ("pending", "failed") and review.job_is_superseded(job, state, shots),
+                                   config, manifest)
                 item["media"] = [{"id": object_hash(m["path"]), "name": Path(m["path"]).name, "available": p.path(m["path"]).exists()}
                                  for m in review.job_media(p, job, manifest)]
                 if job.kind == "film_keyframe":
@@ -394,13 +468,7 @@ def create_app(root=None, database=None, owner=None):
                         item["generation_prompt"] = manifest.get("generation", {}).get("prompt")
                 jobs.append(item)
             content = {"plan": plan, "state": state, "shots": shots, "jobs": jobs, "voice_options": review.voice_options()}
-        response = JSONResponse(content)
-        etag = 'W/"' + hashlib.sha256(response.body).hexdigest() + '"'
-        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
-        if request.headers.get("If-None-Match") == etag:
-            return Response(status_code=304, headers=headers)
-        response.headers.update(headers)
-        return response
+        return conditional_json(content, request)
 
     @app.get("/api/episodes/{story}/{episode}/artifacts/{artifact_id}", dependencies=auth)
     def artifact(story: str, episode: str, artifact_id: str, thumbnail: bool = False, quality: str = "original"):
@@ -511,19 +579,44 @@ def create_app(root=None, database=None, owner=None):
         except Exception as error:   # quota or sign-in: the page still offers a new playlist by name
             return {"playlists": [], "error": str(error)[:300]}
 
+    def retry_film_job(store, p, job):
+        with p.lock():
+            try:
+                if job.kind == "film_plan":
+                    if not (p.plan_dir(job.payload["version"]) / "draft.json").is_file():
+                        raise ValueError("Screenplay draft is missing")
+                    if (p.folder / "episode.json").is_file() and job.payload["version"] < p.state()["version"]:
+                        raise ValueError("Job belongs to a superseded revision or approval. Review the current shot instead.")
+                elif review.current_job_is_superseded(p, job):
+                    raise ValueError("Job belongs to a superseded revision or approval. Review the current shot instead.")
+                store.retry(job.id)
+            except (ValueError, FileNotFoundError) as error:
+                raise HTTPException(409, str(error)) from None
+
+    @app.post("/api/jobs/{job_id}/retry", dependencies=auth)
+    def retry_studio_job(job_id: int, background_tasks: BackgroundTasks):
+        with JobStore(database) as store:
+            job = store.get(job_id)
+            if not job or not studio_job(job) or not job.kind.startswith("film_"):
+                raise HTTPException(404, "Job not found")
+            try:
+                p = Project.from_payload(job.payload, root)
+            except ValueError:
+                raise HTTPException(404, "Job not found") from None
+            if not p.folder.is_dir():
+                raise HTTPException(404, "Episode not found")
+            retry_film_job(store, p, job)
+        background_tasks.add_task(request_dispatch, database)
+        return {"ok": True}
+
     @app.post("/api/episodes/{story}/{episode}/jobs/{job_id}/retry", dependencies=auth)
     def retry(story: str, episode: str, job_id: int, background_tasks: BackgroundTasks):
         p = project(story, episode)
-        with JobStore(database) as store, p.lock():
+        with JobStore(database) as store:
             job = store.get(job_id)
             if not job or not job.kind.startswith("film_") or any(job.payload.get(k) != v for k, v in review.base(p).items()):
                 raise HTTPException(404, "Job not found")
-            try:
-                if review.current_job_is_superseded(p, job):
-                    raise ValueError("Job belongs to a superseded revision or approval. Review the current shot instead.")
-                store.retry(job_id)
-            except ValueError as error:
-                raise HTTPException(409, str(error)) from None
+            retry_film_job(store, p, job)
         background_tasks.add_task(request_dispatch, database)
         return {"ok": True}
 

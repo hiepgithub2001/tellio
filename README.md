@@ -34,7 +34,7 @@ downloads the model from Hugging Face. ffmpeg comes with `imageio-ffmpeg`.
 
 ## NAS job dispatcher
 
-One cron line runs `tellio dispatch` every hour, on the hour. Each tick starts every job
+One cron line runs `tellio dispatch` every two minutes. Each tick starts every job
 that fits now, then exits; it never waits for work. Each job runs in its own
 detached process (`tellio exec <id>`), logged to `logs/jobs/<id>.log`.
 
@@ -47,8 +47,8 @@ By hand, a tick takes two more flags:
 
 A dry run takes no lock, saves no reason and starts nothing. `--kind` leaves jobs of
 other kinds as they are; a dependency of another kind must still be done.
-A person adds every job. No job ever creates another job: jobs that depend on each
-other are added together, each with its `depends_on`.
+Manual submissions and the film production workflow create jobs with their dependencies
+in `depends_on`.
 
 | Kind | What it does | Runs on |
 | --- | --- | --- |
@@ -73,14 +73,15 @@ other are added together, each with its `depends_on`.
    started chain goes on before a new one; then the lowest id. A failed, missing or
    cyclic dependency, or a retry time not reached yet, is recorded as the job's
    `blocked_reason` (shown by `jobs list`).
-5. Admit: kind enabled, fewer running than `max_concurrent`, no kind cooldown, every
+5. Admit: kind enabled, fewer running than `max_concurrent` and any shared concurrency
+   caps, no kind cooldown, every
    resource in the kind's `peak` known and free enough, one start per resource per
    tick, and the kind's own check (GPU kinds: no earlier run still holds its GPU lock).
    Nothing is reserved.
 6. Take the job lock, claim the job in SQLite (`pending → running`, attempts + 1) and
    start the executor, which inherits the lock and holds it until it exits.
 
-Cron runs a tick every hour; it wakes the queue for retries, cooldowns, crash recovery
+Cron runs a tick every two minutes; it wakes the queue for retries, cooldowns, crash recovery
 and new jobs. When a job ends `Done` or `Fatal` (which frees its resource), its executor also runs one
 tick at once, so the jobs that needed it start without waiting for cron if resources
 allow. When a job ends `Retry` due within 30 minutes, its executor lets the job lock go,
@@ -143,12 +144,12 @@ Set `"enabled": false` in a kind to stop new starts; running jobs finish.
 ### Schedule
 
 ```cron
-*/10 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch --kind youtube_upload >> logs/dispatch.log 2>&1 # tellio-dispatch-youtube
+*/2 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch
 ```
 
-Only YouTube uploads start on a timer, every 10 minutes. The hourly tick for every kind is off: other jobs
-start with `tellio dispatch`, or with the tick that runs after a job ends. To turn the hourly tick back on,
-add `0 * * * * cd /mnt/ssd/tellio && PYTHONUNBUFFERED=1 .venv/bin/tellio dispatch >> logs/dispatch.log 2>&1 # tellio-dispatch`.
+The timer considers all configured kinds. Google Flow jobs share one slot; audiobook rendering,
+film voice rendering and film dubbing share three slots; YouTube uploads have one slot.
+Individual kind caps, live resource checks, dependency checks and retry/cooldown times still apply.
 Every tick shares one dispatcher lock: a tick that finds it busy skips its turn.
 
 The deploy line next to it is in "Tests, CI and deploy".
@@ -174,6 +175,9 @@ playlist (steps 2 and 4 below) first.
 `audiobook_render` and `youtube_upload` are normally added by `jobs plan`, which also
 chains them. Options: `--priority N` (higher starts first), `--depends-on 12,13` (start
 only after those jobs are done), `--key NAME` (adding the same key again adds nothing).
+`jobs add` and `jobs plan` are manual submissions and default to priority 0.
+System-generated jobs, including the film production workflow, default to priority 1.
+Narrator reference jobs use priority 2, and final film uploads use priority 100.
 `jobs add` prints the new job's id, for the next job's `--depends-on`.
 
 ```bash
@@ -588,7 +592,7 @@ stories/<slug>/
 voice_test/<voice>.wav           from tellio voice --voices-test (one folder for every story), text.txt = what they read
 config/
   youtube.json                   video metadata and dedicated playlist IDs by story slug
-  jobs.json                      dispatcher probes; per kind: enabled, max_concurrent, retry_after_min, peak
+  jobs.json                      dispatcher probes, shared caps, per-kind concurrency, retries and peak resources
   gpu.json                       where tellio publish/render send work: ssh user@host, folder, python
   voice.json                     narrator voice, candidates, temperature, batch size
   pauses.json                    silence after each kind of block (seconds), jitter
@@ -664,7 +668,7 @@ Production runs the loopback ComfyUI process as a user systemd service using
 it over an SSH tunnel that holds the existing exclusive GPU render lock. `config/film.json`
 controls dimensions, frame rate, model API port, default narrator and retention.
 `config/jobs.json` sets provisional peak memory requirements and concurrency for each kind.
-The hourly dispatch schedule applies; review actions also run a tick at once. The engineering smoke test on the
+The two-minute dispatch schedule applies; review actions also run a tick at once. The engineering smoke test on the
 RTX 4080 SUPER on 20 December 2026 produced a 1280×704 reference in 35 s, a
 reference-conditioned 1280×704 keyframe in 31 s, and a 640×352, 25-frame video in 55 s.
 The video test sampled 15,637 MiB total GPU memory use and 2.04 GiB minimum available
@@ -789,7 +793,7 @@ the dispatcher at once. Pick one of the channel's playlists, or "New playlist…
 created). The video is public, titled from the book and the screenplay ("Quan Khí – Tập 1: …"). It gets the
 Vietnamese subtitles (required: no `episode.srt`, no upload), a description (the screenplay's `summary_vi`, or
 the opening narration, then the cast, an AI-made notice and hashtags), tags (book, cast, genre), category, language,
-the AI-content flag, and the first shot's approved still as its thumbnail. A failed or quota-limited try stays queued, and the 10-minute upload cron retries it;
+the AI-content flag, and the first shot's approved still as its thumbnail. A failed or quota-limited try stays queued, and the two-minute dispatcher checks when it may retry;
 the panel shows the job and then the YouTube link.
 
 Prepare cast and location reference candidates while reviewing the screenplay, and approve each character’s images and voice and the dedicated narrator voice. After these approvals, batch-approve the valid stills
@@ -813,7 +817,9 @@ private service environment (`~/.config/tellio/film-review.env`), run `tellio fi
 Tailscale Serve. The NAS service runs on port 8100 and validates the Tailscale identity header
 on every request. The browser can play and seek generated media over HTTP range responses.
 State-changing requests require the review request header. The review app is responsive
-for use on a phone or computer. Install **Tellio Studio** from Chrome's Install app menu
+for use on a phone or computer. The app-wide Jobs view lists film production jobs across
+all series and chapters, including final film uploads, with filters and status groups.
+Install **Tellio Studio** from Chrome's Install app menu
 on Android or Safari's Add to Home Screen action on iOS. Connect to Tailscale to review
 projects, stream media and save decisions. See [Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers).
 

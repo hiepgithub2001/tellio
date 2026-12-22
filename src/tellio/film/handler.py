@@ -1,6 +1,6 @@
 """Common film handler outcome and validation logic."""
 
-from tellio.adapters import comfyui, flow_browser
+from tellio.adapters import comfyui, flow_browser, gpu
 from tellio.adapters.config import load_config
 from tellio.film import assembly, generation, planning, review, upscale
 from tellio.film.project import Project
@@ -11,12 +11,13 @@ from tellio.kernel.registry import Handler
 
 class FilmHandler(Handler):
     def required_peak(self, job):
-        if self.kind not in ("film_reference", "film_keyframe", "film_clip") or generation.uses_local(job, load_config("film.json")):
+        if self.kind not in ("film_reference", "film_keyframe", "film_clip"):
             return self.peak
-        if self.kind == "film_reference" and "voice" in job.payload:
-            return load_config("jobs.json")["film_voice"]["peak"]
-        # One Flow browser serves every Flow job, whatever its kind: start one at a time.
-        return {"flow_browser": 1}
+        routes = generation.generation_routes(job, load_config("film.json"))
+        peak = dict(self.peak) if "local" in routes else {}
+        if "flow" in routes:
+            peak["flow_browser"] = 1
+        return peak
 
     def can_start(self, job):
         if self.kind != "film_plan":
@@ -41,6 +42,8 @@ class FilmHandler(Handler):
             cfg = load_config("film.json")
             if (self.kind == "film_upscale" or generation.uses_local(job, cfg)) and not comfyui.available(cfg["comfy_port"]):
                 return "ComfyUI is not ready on the GPU PC"
+        if self.kind == "film_voice" and not gpu.lock_free(gpu.RENDER_LOCK):
+            return "The GPU voice rendering lock is occupied"
         return None
 
     def run(self, job, ctx):

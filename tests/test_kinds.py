@@ -563,6 +563,7 @@ class CliTests(Base):
     def test_add_list_status_retry(self):
         self.assertIn("Added job 1", self.cli("jobs", "add", "film_dubbing", "--payload", '{"film": "Heat"}', "--priority", "2"))
         self.assertIn("Added job 2", self.cli("jobs", "add", "film_dubbing", "--payload", '{"film": "Ran"}', "--depends-on", "1"))
+        self.assertEqual((self.store.get(1).priority, self.store.get(2).priority), (2, 0))
         self.assertIn("key k already", self.cli("jobs", "add", "x", "--payload", "{}", "--key", "k")
                       and self.cli("jobs", "add", "x", "--payload", "{}", "--key", "k"))
         listing = self.cli("jobs", "list", "--kind", "film_dubbing")
@@ -600,10 +601,11 @@ class CliTests(Base):
 
     def test_config_loads_every_kind(self):
         from tellio.kernel import config
-        probes, kinds = config.load()
+        probes, kinds, shared_caps = config.load()
         self.assertEqual(sorted(kinds), sorted(KINDS))
         self.assertEqual(probes, ["gpu_ssh", "cpu", "disk:/mnt/ssd", "flow_browser"])
         self.assertEqual(kinds["youtube_upload"]["retry_after_min"], 120)
+        self.assertEqual(shared_caps, {"voice_render": 3, "flow_browser": 1})
 
 
 if __name__ == "__main__":

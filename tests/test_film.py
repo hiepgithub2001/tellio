@@ -385,6 +385,7 @@ class FilmTests(unittest.TestCase):
 
     def test_series_catalog_and_review_compression(self):
         self.prepare()
+        self.assertTrue(all(job.priority == 1 for job in self.store.all().values()))
         client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
         headers = {"Tailscale-User-Login": "owner@example.test"}
         self.assertEqual(client.get("/api/series", headers=headers).json(), [{"story": "story", "title": "Story"}])
@@ -415,6 +416,27 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(catalog["chapters"][1]["status"], "Screenplay review")
         self.assertEqual([c["episode"] for c in catalog["assets"][0]["chapters"]], ["0001", "0002"])
         self.assertEqual([c["episode"] for c in client.get("/api/series/other", headers=headers).json()["chapters"]], ["0001"])
+        manual, _ = self.store.add("youtube_upload", {"story": "story", "chapters": [1]}, priority=0)
+        film_upload, _ = self.store.add("youtube_upload", {"film": True, "story": "other", "episode": "0001", "version": "v001"})
+        response = client.get("/api/jobs", headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(client.get("/api/jobs").status_code, 403)
+        self.assertEqual(client.get("/api/jobs", headers={**headers, "If-None-Match": response.headers["etag"]}).status_code, 304)
+        jobs = {j["id"]: j for j in response.json()["jobs"]}
+        self.assertEqual({(j["payload"]["story"], j["payload"]["episode"]) for j in jobs.values()},
+                         {("story", "0001"), ("story", "0002"), ("other", "0001")})
+        self.assertNotIn(manual, jobs)
+        self.assertIn(film_upload, jobs)
+        self.assertFalse(jobs[film_upload]["retryable"])
+        self.assertTrue(all("media" not in j and "references" not in j for j in jobs.values()))
+        with patch("tellio.film.web.app.request_dispatch") as dispatch:
+            post_headers = {**headers, "X-Tellio-Review": "1"}
+            self.assertEqual(client.post("/api/jobs/dispatch", headers=headers).status_code, 403)
+            self.assertEqual(client.post("/api/jobs/dispatch", headers=post_headers).status_code, 200)
+            self.assertEqual(client.post(f"/api/jobs/{manual}/retry", headers=post_headers).status_code, 404)
+            clip = self.jobs("film_clip")[0]
+            self.assertEqual(client.post(f"/api/jobs/{clip.id}/retry", headers=post_headers).status_code, 200)
+            self.assertEqual(dispatch.call_count, 2)
 
     def test_studio_pwa_assets(self):
         from io import BytesIO
@@ -626,6 +648,8 @@ class FilmTests(unittest.TestCase):
                 response = client.post(url + f"/jobs/{job.id}/retry", headers=headers)
                 self.assertEqual(response.status_code, 409)
                 self.assertIn("superseded", response.json()["detail"])
+                response = client.post(f"/api/jobs/{job.id}/retry", headers=headers)
+                self.assertEqual(response.status_code, 409)
             dispatch.assert_not_called()
         self.assertEqual(self.store.get(clip.id).status, "failed")
         self.assertEqual(self.store.get(check.id).status, "pending")
@@ -863,6 +887,21 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(handler.required_peak(job), {"vram_gb": 14.5})
             job.checkpoint = {"input_hash": "legacy"}
             self.assertEqual(handler.required_peak(job), {"vram_gb": 14.5})
+
+    def test_character_reference_admission_tracks_flow_and_local_phases(self):
+        load_kinds(["film_reference"])
+        handler = HANDLERS["film_reference"]({"peak": {"vram_gb": 13}})
+        job = Job(1, "film_reference", {"voice": "cdwhy"})
+        cfg = {**generation.load_config("film.json"), "image_provider": "flow"}
+        with patch("tellio.film.handler.load_config", return_value=cfg):
+            self.assertEqual(handler.required_peak(job), {"flow_browser": 1})
+            job.checkpoint["front"] = {"stage": "copied", "provider": "flow"}
+            job.checkpoint["profile"] = {"stage": "fallback", "provider": "local"}
+            self.assertEqual(handler.required_peak(job), {"flow_browser": 1, "vram_gb": 13})
+            job.checkpoint["profile"]["stage"] = "copied"
+            self.assertEqual(handler.required_peak(job), {"flow_browser": 1})
+            job.payload["visual_source"] = "v001"
+            self.assertEqual(handler.required_peak(job), {})
 
     def test_plan_revision_blocks_stale_screenplay_approval(self):
         changed = draft()

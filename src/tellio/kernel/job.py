@@ -12,7 +12,7 @@ class Job:
     kind: str
     payload: dict
     status: str = PENDING
-    priority: int = 0
+    priority: int = 1
     run_after: float = 0
     depends_on: list[int] = field(default_factory=list)
     attempts: int = 0

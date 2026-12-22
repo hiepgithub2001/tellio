@@ -139,6 +139,15 @@ class StoreTests(Base):
     def test_database_is_private(self):
         self.assertEqual((self.root / "jobs.sqlite3").stat().st_mode & 0o777, 0o600)
 
+    def test_retry_does_not_reset_a_concurrently_claimed_job(self):
+        job_id = self.add()
+        pending = self.store.get(job_id)
+        self.assertTrue(self.store.claim(job_id))
+        with patch.object(self.store, "get", return_value=pending):
+            with self.assertRaises(ValueError):
+                self.store.retry(job_id)
+        self.assertEqual(self.store.get(job_id).status, "running")
+
 
 class WalkTests(Base):
     def test_priority_then_id(self):
@@ -154,10 +163,11 @@ class WalkTests(Base):
         self.assertEqual(self.walk(), [after_first, new])  # the chain goes on before job `new` starts
 
     def test_priority_beats_a_done_dependency(self):
-        first = self.add()
-        after_first = self.add(depends_on=[first])
-        urgent = self.add(priority=1)
+        first = self.add(priority=0)
+        after_first = self.add(depends_on=[first], priority=0)
+        urgent = self.add()
         self.done(first)
+        self.assertEqual(self.store.get(urgent).priority, 1)
         self.assertEqual(self.walk(), [urgent, after_first])
 
     def test_a_job_takes_the_priority_of_jobs_waiting_on_it(self):
@@ -300,7 +310,7 @@ class TickTests(Base):
         return dispatcher.tick(self.store, kw.pop("kinds", self.kinds), list(probes), lock_dir=self.locks,
                                log_dir=self.root / "logs", dispatch_lock=self.root / "dispatch.lock",
                                spawner=kw.pop("spawner", self.spawner), wait=kw.pop("wait", 0),
-                               only=kw.pop("only", None), dry_run=kw.pop("dry_run", False))
+                               only=kw.pop("only", None), dry_run=kw.pop("dry_run", False), **kw)
 
     def test_starts_each_job_once_per_tick(self):
         one = self.add()
@@ -315,6 +325,40 @@ class TickTests(Base):
         a, b = self.add(), self.add()
         self.assertEqual(self.tick([Fixed({"vram_gb": 10})], kinds=kinds), [a])
         self.assertIn("one start per tick", self.store.get(b).blocked_reason)
+
+    def test_shared_flow_cap_counts_running_jobs_of_other_kinds_before_browser_lock(self):
+        kinds = {kind: {"max_concurrent": 3, "peak": {"flow_browser": 1}} for kind in ("test_kind", "other_kind")}
+        first = self.add()
+        second = self.store.add("other_kind", {})[0]
+        self.store.claim(first)
+        self.locks.mkdir()
+        held = try_lock(self.locks / f"{first}.lock")
+        try:
+            self.assertEqual(self.tick([Fixed({"flow_browser": 1})], kinds=kinds, only={"other_kind"},
+                                       shared_caps={"flow_browser": 1}), [])
+            self.assertIn("shared cap 1", self.store.get(second).blocked_reason)
+        finally:
+            os.close(held)
+
+    def test_shared_voice_cap_is_combined_and_remaining_resources_are_checked(self):
+        kinds = {kind: {"max_concurrent": 3, "shared_groups": ["voice_render"], "peak": {"vram_gb": 4}}
+                 for kind in ("test_kind", "other_kind")}
+        running = [self.add(), self.store.add("other_kind", {})[0]]
+        third = self.add()
+        fourth = self.store.add("other_kind", {})[0]
+        self.locks.mkdir()
+        held = []
+        for job_id in running:
+            self.store.claim(job_id)
+            held.append(try_lock(self.locks / f"{job_id}.lock"))
+        try:
+            self.assertEqual(self.tick([Fixed({"vram_gb": 2})], kinds=kinds, shared_caps={"voice_render": 3}), [])
+            self.assertIn("free 2.0 < peak 4", self.store.get(third).blocked_reason)
+            self.assertEqual(self.tick([Fixed({"vram_gb": 10})], kinds=kinds, shared_caps={"voice_render": 3}), [third])
+            self.assertIn("shared cap 3", self.store.get(fourth).blocked_reason)
+        finally:
+            for fd in held:
+                os.close(fd)
 
     def test_unknown_resource_waits(self):
         kinds = {"test_kind": {"peak": {"vram_gb": 1}}}
@@ -418,12 +462,12 @@ class TickTests(Base):
     def test_cli_kind_flag(self):
         from tellio import cli
         calls = []
-        with patch.object(cli, "_kinds", lambda: ([], {"test_kind": {}, "other_kind": {}})), \
+        with patch.object(cli, "_kinds", lambda: ([], {"test_kind": {}, "other_kind": {}}, {"voice_render": 3})), \
                 patch("tellio.kernel.dispatcher.tick", lambda *a, **kw: calls.append(kw)):
             cli._dispatch(self.store, only=["test_kind,other_kind", "test_kind"], dry_run=True)
             with self.assertRaisesRegex(ValueError, "unknown kind nope"):
                 cli._dispatch(self.store, only=["nope"])
-        self.assertEqual(calls, [{"wait": 0, "only": {"test_kind", "other_kind"}, "dry_run": True}])
+        self.assertEqual(calls, [{"wait": 0, "only": {"test_kind", "other_kind"}, "dry_run": True, "shared_caps": {"voice_render": 3}}])
 
     def test_spawn_failure_requeues(self):
         job = self.add()

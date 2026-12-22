@@ -60,11 +60,19 @@ def provider(cfg, progress, video=False):
     return cfg.get("video_provider" if video else "image_provider", "local")
 
 
-def uses_local(job, cfg):
+def generation_routes(job, cfg):
+    """Providers needed by the candidate's unfinished image or video generation phases."""
     if job.kind == "film_reference":
-        phases = (job.checkpoint.get(name, {}) for name in ("front", "profile", "body"))
-        return any(provider(cfg, phase) == "local" for phase in phases)
-    return provider(cfg, job.checkpoint, job.kind == "film_clip") == "local"
+        if job.payload.get("visual_source"):
+            return set()
+        names = ("front", "profile", "body") if "voice" in job.payload else ("front",)
+        phases = (job.checkpoint.get(name, {}) for name in names)
+        return {provider(cfg, phase) for phase in phases if phase.get("stage") not in ("copied", "reused")}
+    return {provider(cfg, job.checkpoint, job.kind == "film_clip")}
+
+
+def uses_local(job, cfg):
+    return "local" in generation_routes(job, cfg)
 
 
 def render_flow(project, target, manifest_path, cfg, values, refs, seconds, progress, checkpoint):

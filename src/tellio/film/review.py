@@ -14,7 +14,7 @@ def key(kind, payload):
     return ":".join([kind, *parts])
 
 
-def enqueue(store, kind, payload, depends=(), priority=0):
+def enqueue(store, kind, payload, depends=(), priority=1):
     job_id, _ = store.add(kind, payload, depends_on=depends, key=key(kind, payload), priority=priority)
     if store.get(job_id).payload != payload:
         raise ValueError(f"Job input changed for {key(kind, payload)}")
@@ -226,7 +226,8 @@ def sync(project, store):
                 save(project.folder / "episode.json", state)
         selected = assets[asset["id"]]
         payload = asset_payload(project, asset, selected)
-        asset_jobs[asset["id"]] = enqueue(store, asset_kind(asset), payload, priority=int(asset["category"] == "narration"))
+        asset_jobs[asset["id"]] = enqueue(store, asset_kind(asset), payload,
+                                          priority=2 if asset["category"] == "narration" else 1)
     if not state["approved"] or not all(a["approved"] for aid, a in assets.items() if aid != "narrator"):
         return
     existing = {j.key: j for j in store.all().values()}
@@ -744,7 +745,7 @@ def approve_export(project, store, expected, export_version):
 
 def upload_export(project, store, expected, export_version, playlist_id="", playlist_name=""):
     """The final panel's "Upload to YouTube": approve the export and queue its upload ahead of other uploads.
-    A failed upload stays queued; the youtube_upload cron retries it."""
+    A failed upload stays queued; the dispatcher retries it when eligible."""
     playlist_id, playlist_name = playlist_id.strip(), playlist_name.strip()
     if bool(playlist_id) == bool(playlist_name):
         raise ValueError("Pick a playlist or name a new one")

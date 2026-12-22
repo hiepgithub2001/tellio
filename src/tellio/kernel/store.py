@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     key TEXT UNIQUE,
     payload TEXT NOT NULL CHECK(json_valid(payload)),
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'running', 'done', 'failed')),
-    priority INTEGER NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 1,
     run_after REAL NOT NULL DEFAULT 0,
     depends_on TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(depends_on)),
     attempts INTEGER NOT NULL DEFAULT 0,
@@ -60,9 +60,10 @@ class JobStore:
             data[key] = json.loads(data[key])
         return Job(**data)
 
-    def add(self, kind, payload, *, priority=0, depends_on=(), key=None, checkpoint=None,
+    def add(self, kind, payload, *, priority=1, depends_on=(), key=None, checkpoint=None,
             status=PENDING, attempts=0, run_after=0, last_error=None) -> tuple[int, bool]:
-        """Insert a job; (id, True). A job with the same key already there: (its id, False)."""
+        """Insert a system job (default priority 1); manual callers pass 0 or their chosen priority.
+        Returns (id, True). A job with the same key already there: (its id, False)."""
         if not isinstance(payload, dict):
             raise ValueError("A payload is a JSON object.")
         if status not in STATUSES or status == RUNNING:
@@ -166,7 +167,9 @@ class JobStore:
         if job.status not in (FAILED, PENDING):
             raise ValueError(f"Job {job_id} is {job.status}; only failed or waiting jobs can be retried.")
         error = f"retried by hand after: {job.last_error}" if job.last_error else None
-        self.db.execute(
+        cur = self.db.execute(
             "UPDATE jobs SET status=?, run_after=0, blocked_reason=NULL, last_error=?, checkpoint=?, "
-            "updated_at=? WHERE id=?",
-            (PENDING, error, json.dumps(job.checkpoint if checkpoint is None else checkpoint), now(), job_id))
+            "updated_at=? WHERE id=? AND status IN (?,?)",
+            (PENDING, error, json.dumps(job.checkpoint if checkpoint is None else checkpoint), now(), job_id, FAILED, PENDING))
+        if not cur.rowcount:
+            raise ValueError(f"Job {job_id} is no longer failed or waiting.")
