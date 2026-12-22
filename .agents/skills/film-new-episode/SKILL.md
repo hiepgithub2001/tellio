@@ -45,6 +45,12 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
   structured description.
 - Keep the source story. Do not invent plot.
 - Read every Vietnamese line aloud in your head; rewrite any that sounds written rather than spoken.
+- Write two layers (screenplay-prompt.md, "Two layers"). The Vietnamese `dialogue` is what the audience hears and
+  reads: keep the chapter's names, ranks, offices and politics in it as they are. What Google Flow is given (scene
+  `title`, `still`, `motion`, `dialogue_zh`, new asset `prompt`s) must be Flow-safe: names are fine, but no Party,
+  Party or government body or political title (省委, 书记, 秘书长, "provincial Party committee", "Secretary-General").
+  Rewrite those fields so the picture and the Mandarin sound still play the same beat ("我是省委的。李丁山在吗？"
+  becomes "喂，你好。李丁山在吗？"), never by cutting the Vietnamese line.
 
 ## 4. Check, then review as a continuity editor
 
@@ -52,8 +58,11 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
 .venv/bin/tellio film check STORY NNNN ai-films/STORY/episodes/NNNN/codex-draft.json
 ```
 
-It prints `Valid: …` or the first broken rule with its shot. Fix and run it again until valid. Then do the
-continuity-editor pass from screenplay-prompt.md over the whole draft and fix what it finds; check again.
+It prints `Valid: …` or the first broken rule with its shot. Fix and run it again until valid. A "Party or state
+title or place" error names the Flow-facing field to rewrite; fix only that field and keep the Vietnamese line. The
+check knows a fixed list of words, so also read every Flow-facing field yourself for anything political it missed
+(an office, an organ, a campaign, a slogan). Then do the continuity-editor pass from screenplay-prompt.md over the
+whole draft and fix what it finds; check again.
 
 ## 5. Submit and build
 

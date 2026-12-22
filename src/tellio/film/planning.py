@@ -8,6 +8,13 @@ from tellio.film.project import (DELIVERY, Project, digest, identifier, immutabl
 
 
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
+# What Google Flow is given must not speak of the Party or the state: on 22 Dec it deleted 002/002's video four times
+# ("Secretary-General of the provincial Party committee", "我是省委的") and made it at once without them. Names are fine.
+# The screenplay author rewrites these fields; the Vietnamese dialogue, voice and subtitles keep the story as it is.
+POLITICAL = re.compile(r"党|省委|市委|县委|地委|常委|纪委|政委|中央|书记|秘书长|政府|总理|省长|市长|县长|部长|厅长|局长|处长|乡长|镇长")
+POLITICAL_EN = re.compile(r"\bCommunist\b|\bParty\s+(?:committee|secretary|school|cadre|chief|member|official|headquarters)|"
+                          r"\b(?:provincial|municipal|city|county|district|prefectural|central|township)\s+(?:Party\s+)?"
+                          r"(?:committee|government)\b|\bSecretary-General\b|\bPolitburo\b|\bcadres?\b", re.I)
 
 
 MAX_CAST_IN_FRAME = 4
@@ -100,10 +107,37 @@ def series_assets(project):
     return {asset["id"]: asset for asset in read(versions[-1])["assets"]} if versions else {}
 
 
+def flow_safe(plan, known=()):
+    """What Flow sees holds no Party or state title or place: scene titles, stills, motion, the Mandarin lines and
+    new cast and place descriptions. Only for a new screenplay: shots Flow already accepted can still be edited."""
+    def refuse(where, field, found):
+        raise ValueError(f"{where}: {field} mentions \"{found}\", a Party or state title or place, which Google Flow "
+                         "refuses. Rewrite it without (a name, a look, \"the office\", \"a senior official\"); the "
+                         "Vietnamese dialogue keeps it for the voice and subtitles")
+    for asset in plan["assets"]:
+        found = asset["id"] not in known and POLITICAL_EN.search(asset["prompt"])
+        if found:
+            refuse(f"Asset {asset['id']}", "prompt", found.group(0))
+    for scene in plan["scenes"]:
+        found = POLITICAL_EN.search(scene.get("title", ""))
+        if found:
+            refuse(f"Scene {scene['id']}", "title", found.group(0))
+        for shot in scene["shots"]:
+            where = f"Shot {scene['id']}/{shot['id']}"
+            for field in ("still", "motion"):
+                found = POLITICAL_EN.search(shot.get(field, ""))
+                if found:
+                    refuse(where, field, found.group(0))
+            found = POLITICAL.search(shot.get("dialogue_zh", ""))
+            if found:
+                refuse(where, "dialogue_zh", found.group(0))
+
+
 def check(project, plan):
     """Every rule a draft must pass before it is submitted. A series asset is reused word for word."""
     series = series_assets(project)
     validate(plan, known=set(series))
+    flow_safe(plan, known=set(series))
     for asset in plan["assets"]:
         if asset["id"] in series and asset != series[asset["id"]]:
             raise ValueError(f"Series asset {asset['id']} changed: copy it exactly from the series, "

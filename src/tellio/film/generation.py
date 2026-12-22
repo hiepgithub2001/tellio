@@ -110,7 +110,7 @@ def render_flow(project, target, manifest_path, cfg, values, refs, seconds, prog
                 project_url = client.open_project(project_url)
                 checkpoint(provider="flow", input_hash=fingerprint, flow_project_url=project_url)
                 if not asset:
-                    before = progress.get("flow_before")
+                    before, submitted = progress.get("flow_before"), False
                     if before is None:
                         before = client.prepare(prompt, refs, video=video, model=model, aspect=aspect,
                                                 resolution=resolution, seconds=duration)
@@ -118,7 +118,8 @@ def render_flow(project, target, manifest_path, cfg, values, refs, seconds, prog
                         # Generate. An interrupted click is reconciled, never repeated.
                         checkpoint(stage="submitting", flow_before=before)
                         client.submit()
-                    asset = client.wait(before, video=video, timeout=cfg["flow_timeout_seconds"])
+                        submitted = True
+                    asset = client.wait(before, video=video, timeout=cfg["flow_timeout_seconds"], submitted=submitted)
                     checkpoint(stage="downloading", flow_asset=asset)
                 if video and "/edit/" not in asset:   # a permanent link: the 1080p can be fetched again later
                     asset = client.media_link(asset)
@@ -176,8 +177,10 @@ def render(project, job, ctx, target, manifest_path, prompt, refs=(), seconds=No
         try:
             render_flow(project, target, manifest_path, cfg, values, refs, seconds, progress, checkpoint)
         except (flow_browser.Unavailable, TimeoutError) as error:
-            if isinstance(error, flow_browser.NotStarted):
-                # Nothing was made: forget the baseline so the next attempt clicks Generate again.
+            if isinstance(error, (flow_browser.NotStarted, flow_browser.Lost)):
+                # Nothing was made, or Flow refused it: forget the baseline so the next attempt clicks Generate
+                # again. A kept baseline made 22 Dec's retries of refused clips wait on a stale project grid and
+                # fail at once with "multiple unexpected candidates".
                 checkpoint(flow_before=None, stage=None)
             if isinstance(error, (TimeoutError, flow_browser.NotStarted)) and job.attempts < 2:
                 raise   # one more try first: Flow sometimes drops or delays a request
@@ -399,6 +402,7 @@ def speech_direction(spec, names, voice_seconds, delivery=None, language="Mandar
     line = spec.get("dialogue", "").strip()
     speaker = names.get(spec.get("speaker"))
     chinese = spec.get("dialogue_zh", "").strip()
+
     accent = f"Any voice in this clip speaks {language}."
     if not line or not speaker:
         return f"No one speaks on camera; mouths stay closed. {QUIET} {accent}"

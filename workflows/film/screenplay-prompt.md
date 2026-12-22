@@ -5,7 +5,9 @@ review when available. Read the complete source chapter and review the sequence 
 
 Use the source chapter and recurring character, location and voice references to write the episode JSON for Tellio.
 Keep the visual descriptions, motion and generation instructions in English. Write character dialogue, thoughts and
-narration in Vietnamese. For a character's line, supply its Mandarin equivalent in `dialogue_zh`.
+narration in Vietnamese. For a character's line, supply its Mandarin equivalent in `dialogue_zh`. Everything Flow
+is given must be Flow-safe while the Vietnamese keeps the full story: see the last section, "Two layers".
+
 
 - Earlier episodes' characters and locations are in `ai-films/<story>/series/vNNN/series.json` (the
   highest version). Reuse each one that appears in this episode by copying its asset object exactly, with the same
@@ -105,3 +107,27 @@ Before revising a screenplay, read the episode's `episode.json` review history f
 reviewer's feedback or edit. Read the current shot specs selected by `selection.json`, including any revised voice lines.
 Address the relevant feedback in the revision, preserve direct reviewer edits unless the reviewer asks to change them,
 and carry applicable storytelling and continuity preferences into subsequent episodes.
+
+## Two layers: the story for the audience, a Flow-safe version for the picture
+
+The audience follows the story through the **Vietnamese** `dialogue` (voice and subtitles). It is the main content:
+keep it true to the chapter, with every name, rank, office and political fact the story needs ("Tôi ở Tỉnh ủy",
+"Trưởng ban thư ký Tống"). Never weaken it to please the video model.
+
+Google Flow only draws the picture and adds a Mandarin sound bed. It refuses videos that speak of the Party or the
+state (22 Dec: a shot was deleted four times for "Secretary-General of the provincial Party committee" and
+"我是省委的", then made at once without them). So everything Flow is given must be **Flow-safe**: scene `title`, `still`,
+`motion`, `dialogue_zh`, and the `prompt` of every new character and place.
+
+- Use names freely: Hạ Tưởng, Lý Đinh Sơn, Tống, 李丁山, 宋主席 are fine.
+- Leave out the Party, Party or government bodies and political titles: Communist Party, provincial/municipal/county
+  (Party) committee, Party secretary, Secretary-General, cadre, 党, 省委, 市委, 书记, 秘书长, 市长, 局长 and the like.
+  Say instead what the picture needs: a person's name and look, "a senior official", "a government office", "the
+  office building across the city".
+- `dialogue_zh` need not translate the Vietnamese line word for word: it is atmosphere under our voice. Keep its
+  length and feeling and the beat it plays (a question stays a question), and drop or replace the political part
+  ("我是省委的。李丁山在吗？" becomes "喂，你好。李丁山在吗？").
+- A new character's first sentence names age, sex and a neutral role ("a senior provincial official"), never a Party
+  title. Series characters are copied exactly as they are.
+- `tellio film check` rejects a draft whose Flow-facing fields break this, and says which field: rewrite that field
+  only, and leave the Vietnamese line as it is.

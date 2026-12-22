@@ -46,6 +46,13 @@ def tile(media_id, color, *, generated, name=""):
             f'<button aria-label="More options">more_vert</button>{label}</flow-tile-container>')
 
 
+def video_tile(color):
+    """A Flow video tile: no media id, only a signed thumbnail link (here the picture itself)."""
+    return (f'<flow-tile-container style="display:block"><flow-video-tile><img class="thumbnail" '
+            f'src="data:image/png;base64,{png(color)}"></flow-video-tile>'
+            '<button aria-label="Reuse prompt">Reuse prompt</button></flow-tile-container>')
+
+
 PAGE = """<html><head><style>
 flow-tile-container button { display: none }            /* Flow shows a tile's buttons on hover only */
 flow-tile-container:hover button { display: inline }
@@ -116,7 +123,24 @@ class FlowPageTests(unittest.TestCase):
         with patch.object(fb, "GONE_SECONDS", 0.5), self.assertRaises(fb.Unavailable) as caught:
             self.client.wait([], video=True, timeout=30)
         self.assertNotIsInstance(caught.exception, fb.NotStarted)
+        self.assertIsInstance(caught.exception, fb.Lost)   # so a retry by hand clicks Generate again
         self.assertIn("removed or refused the generation: Video has been deleted", str(caught.exception))
+
+    def test_an_older_video_with_a_new_link_is_not_taken_right_after_generate(self):
+        # 22 Dec: job 768 took job 868's video, made 16 minutes earlier, 20 s after its own Generate: a video
+        # tile is known only by its signed thumbnail link, and that link no longer matched the baseline.
+        self.show(video_tile("red") +
+                  '<script>setTimeout(() => document.body.insertAdjacentHTML("beforeend",'
+                  ' "<flow-pending-tile>5%</flow-pending-tile>"), 2500);'
+                  'setTimeout(() => { document.querySelector("flow-pending-tile").remove();'
+                  f' document.body.insertAdjacentHTML("beforeend", {video_tile("green")!r}); }}, 5000)</script>')
+        result = self.client.wait(["link-before-re-signing"], video=True, timeout=30, submitted=True)
+        self.assertIn(png("green"), result)
+
+    def test_a_resumed_wait_still_takes_a_finished_video(self):
+        # A job interrupted after Generate finds its finished video on the next run, with no progress tile.
+        self.show(video_tile("green"))
+        self.assertIn(png("green"), self.client.wait([], video=True, timeout=5))
 
     def test_a_refusal_in_vietnamese_is_read_too(self):
         # 21 Dec: Flow switched to Vietnamese and the reason came back as "no reason shown".

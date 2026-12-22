@@ -30,6 +30,11 @@ class Unavailable(RuntimeError):
     pass
 
 
+class Lost(Unavailable):
+    """The clicked generation cannot be followed any further: Flow refused or removed it, or the results
+    cannot be told apart. Waiting again would find nothing, so a person's retry clicks Generate again."""
+
+
 class NotStarted(Unavailable):
     """Generate was clicked but Flow never showed the generation in progress: nothing was made,
     so the next attempt may click Generate again."""
@@ -370,7 +375,11 @@ class Client:
         lines = [line.strip() for line in self.page.locator("body").inner_text().splitlines()]
         return next((line for line in lines if REFUSED.search(line)), "no reason shown")
 
-    def wait(self, before, *, video, timeout):
+    def wait(self, before, *, video, timeout, submitted=False):
+        """The one new generated result. submitted: Generate was clicked just now, in this run.
+        A video tile has no media id, only a signed thumbnail link that Flow can change (22 Dec: job 768 took
+        job 868's video, made 16 minutes earlier, as its own 20 s after Generate). So, right after Generate, a
+        video that is already finished before this generation shows its progress tile is an older one."""
         self.show_media()
         end = time.monotonic() + timeout
         previous = {self._asset_key(asset) for asset in before}
@@ -382,14 +391,17 @@ class Client:
                      if self._asset_key(item["id"]) not in previous and self._asset_key(item["src"]) not in previous
                      and item["kind"] == expected and item["generated"]]
             pending = self.page.locator("flow-pending-tile").count()
+            if video and submitted and not seen and not pending and fresh:
+                previous |= {self._asset_key(item[key]) for item in fresh for key in ("id", "src")}
+                fresh = []
             if len(fresh) == 1 and not pending:
                 return fresh[0]["id"]
             if len(fresh) > 1:
-                raise Unavailable("Flow produced multiple unexpected candidates")
+                raise Lost("Flow produced multiple unexpected candidates")
             if pending:
                 seen, last_seen = True, time.monotonic()
             elif not fresh and seen and time.monotonic() - last_seen > GONE_SECONDS:
-                raise Unavailable(f"Flow removed or refused the generation: {self._refusal()}")
+                raise Lost(f"Flow removed or refused the generation: {self._refusal()}")
             elif not fresh and not seen and time.monotonic() - started > START_SECONDS:
                 raise NotStarted(f"Flow shows no generation in progress and no result: {self._refusal()}")
             error = self.page.get_by_text(re.compile(

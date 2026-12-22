@@ -728,7 +728,11 @@ Each scene has an ID, title and shot list. Include every recurring character vis
 and its location in the shot’s `assets` list, even for characters described only by role in the prompt. Shots include `id`, `seconds`, `still`, `motion`,
 `assets`, `dialogue` and `voice`. Flow sees one shot at a time, so its video prompt adds the scene title and
 shot number, the shot this one continues, the picture's description and each character's look (the first
-sentence of their casting prompt).
+sentence of their casting prompt). Flow deletes videos that speak of the Party or the state, so a screenplay has two
+layers: the Vietnamese dialogue (voice and subtitles) keeps the story as it is, with every name, office and title, while
+everything Flow is given (scene titles, stills, motion, `dialogue_zh`, new cast and place prompts) is written without
+Party or state titles and places; names are fine. `film check` rejects a draft that breaks this, and the
+`film-new-episode` skill has the author rewrite only the Flow-facing field.
 
 `continues_from` says which earlier shot a shot carries straight on from (`"003/003"`), or `null` when it
 starts a new moment: a flashback, a memory insert, a jump in time. Left out, a shot continues the previous

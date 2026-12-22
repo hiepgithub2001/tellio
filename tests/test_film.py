@@ -737,6 +737,27 @@ class FilmTests(unittest.TestCase):
         self.assertNotIn("flow_before", front)    # so the retry clicks Generate again
         self.assertEqual(front["provider"], "flow")
 
+    def test_a_refused_generation_is_clicked_again_on_a_retry_by_hand(self):
+        # 22 Dec: jobs 768 and 780 kept the baseline of a refused video; their retries clicked nothing, waited on
+        # a project grid that had grown since, and failed in 4 s with "multiple unexpected candidates".
+        review.approve_plan(self.project, self.store, 0)
+        job = self.jobs("film_reference")[0]
+        cfg = {**generation.load_config("film.json"), "image_provider": "flow", "gpu_fallback": False}
+        target = self.project.asset_dir(self.project.plan()["assets"][0], "v001") / "front.png"
+        client = MagicMock()
+        client.open_project.return_value = "https://flow.google.com/project/test"
+        client.prepare.return_value = ["reference"]
+        client.wait.side_effect = generation.flow_browser.Lost("Flow removed or refused the generation: Đã xoá video")
+        with (patch.object(generation, "load_config", return_value=cfg),
+              patch.object(generation.flow_browser, "connection", return_value=nullcontext(client))):
+            with self.assertRaisesRegex(ValueError, "GPU fallback is off: Flow removed or refused"):
+                generation.render(self.project, job, Context(self.store, job), target, target.with_suffix(".json"),
+                                  "Portrait", phase="front")
+        self.assertTrue(client.wait.call_args.kwargs["submitted"])
+        front = self.store.get(job.id).checkpoint["front"]
+        self.assertNotIn("flow_before", front)
+        self.assertNotIn("stage", front)
+
     def test_speech_direction_names_the_speaker_and_line_length(self):
         names = {"vuong": "Vương Trạch Vinh"}
         said = generation.speech_direction({"dialogue": "Cảm ơn.", "speaker": "vuong"}, names, 1.73)
@@ -1157,6 +1178,35 @@ class FilmTests(unittest.TestCase):
         self.assertIn("starts a new moment", first)
         self.assertEqual(generation.character_look({"prompt": "A fictional 27-year-old clerk, blue shirt. Neutral."}),
                          "27-year-old clerk, blue shirt")
+
+    def test_a_new_screenplay_keeps_party_and_state_out_of_what_flow_sees(self):
+        # 22 Dec: Flow deleted 002/002's video four times while its prompt said "Secretary-General of the provincial Party
+        # committee" and its Mandarin line "我是省委的"; without them it was made at once. Names are fine.
+        plan = draft()
+        shot = plan["scenes"][0]["shots"][0]
+        shot.update(speaker="actor", delivery="speech", dialogue="Tôi ở Tỉnh ủy. Lý Đinh Sơn có đó không?",
+                    dialogue_zh="我是省委的。李丁山在吗？")
+        with self.assertRaisesRegex(ValueError, r'dialogue_zh mentions "省委".*Vietnamese dialogue keeps it'):
+            planning.flow_safe(plan)
+        shot["dialogue_zh"] = "宋主席打来的。李丁山在吗？"   # a name, and 主席, are fine
+        planning.flow_safe(plan)
+        shot["motion"] = "Secretary-General Tống lifts the phone."
+        with self.assertRaisesRegex(ValueError, r'motion mentions "Secretary-General"'):
+            planning.flow_safe(plan)
+        shot["motion"] = "Tống lifts the phone at the birthday party."
+        planning.flow_safe(plan)
+        plan["scenes"][0]["title"] = "The call from the provincial committee"
+        with self.assertRaisesRegex(ValueError, r'Scene 001: title mentions "provincial committee"'):
+            planning.flow_safe(plan)
+        plan["scenes"][0]["title"] = "The call"
+        official = {"id": "tong", "name": "Tống", "category": "characters",
+                    "prompt": "A 46-year-old man, Secretary-General of the provincial Party committee. Face: lean."}
+        plan["assets"].append(official)
+        with self.assertRaisesRegex(ValueError, "Asset tong: prompt mentions"):
+            planning.flow_safe(plan)
+        planning.flow_safe(plan, known={"tong"})   # a series asset is reused word for word, as Flow already drew it
+        # Editing a shot on the review page never runs this: shots Flow already accepted stay editable.
+        planning.validate_shot({**shot, "dialogue_zh": "我是省委的。"}, 1, {"actor", "tong", "room"}, {"actor"}, set())
 
     def test_still_rejection_adds_missing_reference_with_identified_prompt(self):
         p = self.project
