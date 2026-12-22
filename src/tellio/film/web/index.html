@@ -493,6 +493,7 @@
         max-width: 100%;
       }
       .shot.review-target { border-color: var(--accent); }
+      .plan-shot.review-target { outline: 1px solid var(--accent); outline-offset: 5px; }
       .scene .grid {
         grid-template-columns: minmax(0, 1fr);
       }
@@ -1005,7 +1006,7 @@
             ${deferredContent(open, () => (group.slice(0, limit).map((j) => `<div class="job">
               <b>#${j.id} ${esc(j.kind)}</b> · ${jobStatus(j, labels[status])}<br>
               <div class="job-location"><small>${esc(seriesNames[j.payload.story] || j.payload.story)} · Chapter ${esc(j.payload.episode)} · Priority ${j.priority}</small>
-              ${j.chapter_available ? btn("Open chapter", "job-chapter", `data-story="${esc(j.payload.story)}" data-episode="${esc(j.payload.episode)}"`) : ""}</div>
+              ${j.chapter_available ? btn(j.payload.scene && j.payload.shot ? "Open shot" : j.payload.asset ? "Open reference" : "Open chapter", "job-chapter", `data-job="${j.id}"`) : ""}</div>
               <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take,
                 j.payload.audio_revision ? "Audio " + j.payload.audio_revision : ""].filter(Boolean).join(" / "))}</small>
               ${jobMeta(j)}
@@ -1076,8 +1077,11 @@
         $("#main").innerHTML = "<p>Loading production jobs…</p>";
         await refreshStudioJobs(true);
       }
-      async function openJobChapter(story, episode) {
+      async function openJobChapter(jobId) {
         if (busy) return;
+        const target = studioJobs.find((job) => job.id === Number(jobId));
+        if (!target) return;
+        const { story, episode, asset } = target.payload;
         try {
           if (![...$("#series").options].some((option) => option.value === story)) {
             const series = await get("/api/series");
@@ -1087,8 +1091,9 @@
           }
           if (!seriesNames[story]) { notice("Chapter is no longer available"); return; }
           $("#series").value = story;
-          tab = "inbox";
-          await showSeries(episode);
+          tab = asset ? "references" : target.kind === "film_plan" ? "plan" :
+            ["film_merge", "youtube_upload"].includes(target.kind) ? "final" : "inbox";
+          await showSeries(episode, target);
         } catch (error) {
           notice(error.message);
         }
@@ -1249,7 +1254,7 @@
         const field = (name, value, compact = false) => `<section class="plan-field${compact ? " compact" : ""}"><div class="plan-field-head"><h4>${esc(screenplayFields[name])}</h4>${planEditIcon(name, ids)}</div><p>${esc(value || "—")}</p></section>`;
         const refs = shot.assets.map((id) => data.plan.assets.find((asset) => asset.id === id)?.name || id).join(", ");
         const voice = `${lineKind(shot, sel)} · ${speakerLabel(shot, shotJobs(scene, shot).a)}`;
-        return `<article class="plan-shot"><div class="plan-shot-head"><h3>Shot ${esc(shot.id)} · ${shot.seconds}s</h3>${planEditIcon("seconds", ids)}</div>
+        return `<article class="plan-shot" id="plan-shot-${id}"><div class="plan-shot-head"><h3>Shot ${esc(shot.id)} · ${shot.seconds}s</h3>${planEditIcon("seconds", ids)}</div>
           <div class="plan-fields">${field("still", shot.still)}${field("motion", shot.motion)}
           ${field("dialogue", shot.dialogue)}${shot.speaker ? field("dialogue_zh", shot.dialogue_zh) : ""}
           ${field("speaker", voice, true)}${field("continues_from", continuesFrom(scene.id, shot) || "New moment", true)}${field("assets", refs)}</div>
@@ -1434,7 +1439,7 @@
         const priorVideo = media(prior, ".mp4");
         const stage = shotStage(scene, shot), id = `${scene.id}-${shot.id}`;
         const tag = { approved: "Video approved", video: "Video review", still: "Storyboard review", generating: "In production" }[stage];
-        let body = `<article class="panel shot${reviewCursor?.scene === scene.id && reviewCursor?.shot === shot.id && readyForReview(scene, shot) ? " review-target" : ""}" id="shot-${id}">
+        let body = `<article class="panel shot${reviewCursor?.scene === scene.id && reviewCursor?.shot === shot.id ? " review-target" : ""}" id="shot-${id}">
           <h3>Shot ${shot.id} · ${shot.seconds}s</h3><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}${sel.audio_revision ? " · Audio " + esc(sel.audio_revision) : ""}</span>`;
         if (sel.still_approved) {
           body += `<div class="shot-media"><div><h4>Approved still</h4>${img || waiting(k)}${img ? jobMeta(k) : ""}</div>
@@ -1683,7 +1688,7 @@
           if (catalogRequest === controller) catalogRequest = null;
         }
       }
-      async function openChapter(episode, asset = "") {
+      async function openChapter(episode, asset = "", target = null) {
         if (busy || !episode) return;
         refreshRequest?.abort();
         stopClip();
@@ -1702,12 +1707,36 @@
         data = null;
         editing = false;
         loadView();
+        const scene = target?.payload.scene, shot = target?.payload.shot;
+        if (scene && shot) {
+          selectScene(scene);
+          shotFilter = "all";
+          writeLocal(viewKey("filter"), shotFilter);
+          reviewCursor = {scene, shot};
+        }
         $("#main").innerHTML = "<p>Loading chapter…</p>";
         await refresh(true);
-        if (asset && base === "/api/episodes/" + story + "/" + episode)
-          document.getElementById("reference-" + asset)?.scrollIntoView({block: "start"});
+        if (!data || jobsView || base !== "/api/episodes/" + story + "/" + episode) return;
+        if (scene && shot) {
+          const id = `${scene}-${shot}`;
+          if (document.getElementById(`shot-${id}`)) {
+            seekReview(`shot-${id}`);
+          } else if (data.shots[`${scene}/${shot}`]) {
+            tab = "plan";
+            history.replaceState(null, "", "#plan");
+            writeLocal(viewKey("plan-detail:" + scene), "open");
+            render();
+            seekReview(`plan-shot-${id}`);
+          } else {
+            notice("This shot is no longer in the current screenplay.");
+          }
+        } else if (asset) {
+          seekReview(`reference-${asset}`);
+        } else if (target) {
+          window.scrollTo({top: 0, behavior: "instant"});
+        }
       }
-      async function showSeries(preferred = "") {
+      async function showSeries(preferred = "", target = null) {
         if (busy) return;
         refreshRequest?.abort();
         stopClip();
@@ -1727,7 +1756,7 @@
         writeLocal("tellio-film-series-view", "catalog");
         await refreshCatalog(true);
         if (!jobsView && story === $("#series").value && seriesTab && preferred && catalog?.chapters.some((c) => c.episode === preferred))
-          await openChapter(preferred);
+          await openChapter(preferred, target?.payload.asset || "", target);
       }
       async function init() {
         try {
@@ -1873,7 +1902,7 @@
             writeLocal("tellio-film:studio:jobs:" + d.status, "open");
             renderStudioJobs();
           } else if (d.action === "job-chapter" && !busy) {
-            openJobChapter(d.story, d.episode);
+            openJobChapter(d.job);
           }
           return;
         }
