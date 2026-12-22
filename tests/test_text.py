@@ -29,6 +29,12 @@ def test_clean():
     assert out == "Quan Khí\nAnh ấy đến.\n— Chào anh.\n— Vâng.\n***\nSáng hôm sau, vân vân\n", out
 
 
+def test_site_watermark_removed():
+    raw = ("Chương 1\nTrời mưa to. Bạn đang đọc truyện tại\nTruyện FULL\n"
+           "- Uống đi! Bạn đang đọc truyện được copy tại\nT.r.u.y.e.n.y.y\nHết.\n")
+    assert clean_text(raw, {}) == "Chương 1\nTrời mưa to.\n— Uống đi!\nHết.\n"
+
+
 def test_title_never_dialogue():
     assert not clean_text("- Chương 1\nText.", {}).startswith("— ")
     assert clean_text("Chương 1\n- Hi.", {}) == "Chương 1\n— Hi.\n"

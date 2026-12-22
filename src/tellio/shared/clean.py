@@ -2,7 +2,7 @@
 """Cleaner: chapters/NNNN/raw.txt -> clean.txt
 
 Makes the text safe and tidy for the voice:
-  - removes invisible characters and links, fixes spacing and quotes
+  - removes invisible characters, links and the site's watermark, fixes spacing and quotes
   - marks dialogue lines with one sign: "— "
   - turns scene-break lines (***, ---, ...) into one "***" line
   - applies config/abbreviations.json (whole words only)
@@ -29,6 +29,9 @@ INVISIBLE = re.compile("[­​-‏  ⁠﻿]")
 DIALOGUE = re.compile(r"^[-–—]\s*")
 SCENE = re.compile(r"^[\s*\-_~=·•.]{3,}$")
 URL = re.compile(r"https?://\S+|www\.\S+")
+# The site's own watermark, inside a paragraph and on the next line: "… Bạn đang đọc truyện được copy tại" + "Truyện FULL".
+SITE_AD = re.compile(r"\s*Bạn đang đọc truyện(?: được (?:copy|lấy))? tại\s*$", re.I)
+SITE_NAME = re.compile(r"^(?:Truyện\s*FULL|T\.r\.u\.y\.e\.n\.y\.y)$", re.I)
 QUOTES = str.maketrans({"“": '"', "”": '"', "„": '"', "«": '"', "»": '"', "‘": "'", "’": "'"})
 FOOTNOTE_SECTION = "\n<!-- footnotes -->\n"
 FOOTNOTE_REFERENCE = re.compile(r"\[\^(\d+)\]")
@@ -49,7 +52,9 @@ def clean_text(raw, abbreviations):
     text = INVISIBLE.sub("", text).replace(" ", " ")
     out = []
     for line in text.splitlines():
-        line = URL.sub("", line)
+        line = SITE_AD.sub("", URL.sub("", line))
+        if SITE_NAME.match(line.strip()):
+            continue
         line = re.sub(r"[ \t]+", " ", line).strip()
         if not line:
             continue
