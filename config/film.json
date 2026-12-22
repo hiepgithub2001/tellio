@@ -20,6 +20,7 @@
   "comfy_timeout_seconds": 3600,
   "retention_days": 14,
   "max_extra_takes": 18,
+  "max_voice_speedup": 1.25,
   "review_port": 8100,
   "archive_root": "/mnt/hdd/tellio-ai-films",
   "archive_mount": "/mnt/hdd"

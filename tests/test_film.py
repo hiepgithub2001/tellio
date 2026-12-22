@@ -299,12 +299,13 @@ class FilmTests(unittest.TestCase):
 
     def test_a_voice_longer_than_its_shot_is_sped_up_to_fit(self):
         # 22 Dec: 004/003's narration was 6.4 s in a 6 s shot and blocked the still's approval.
-        for seconds, spoken in ((6, 6.4), (6, 13), (6, 5)):
+        for seconds, spoken in ((6, 6.4), (6, 7.3), (6, 7.6), (6, 5)):
             audio = self.root / f"line-{spoken}.wav"
             ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:sample_rate=24000", "-t", str(spoken), str(audio))
             length, speed = generation.fit_voice(audio, duration(audio), seconds)
-            if spoken < seconds:
-                self.assertEqual((speed, round(length, 1)), (1.0, spoken))     # a short line is left alone
+            if spoken < seconds or spoken > (seconds - 0.05) * 1.25:
+                # a short line is left alone; so is one that would need more than 1.25x: it is shortened in review
+                self.assertEqual((speed, round(length, 2)), (1.0, spoken))
             else:
                 self.assertLessEqual(length, seconds)
                 self.assertGreater(length, seconds - 0.2)
