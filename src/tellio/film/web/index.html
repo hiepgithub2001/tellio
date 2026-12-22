@@ -345,6 +345,14 @@
       .error {
         color: #ffb4a4;
       }
+      .job-status { font-weight: 600; }
+      .job-status::before { content: "● "; }
+      .job-status.running { color: #8ec5ff; }
+      .job-status.pending { color: var(--accent); }
+      .job-status.done { color: var(--green); }
+      .job-status.failed { color: #ffb4a4; }
+      .job-status.superseded { color: var(--muted); }
+      .job-status.superseded::before { content: "○ "; }
       .toast {
         position: fixed;
         bottom: 16px;
@@ -907,16 +915,21 @@
           ${blockedText && blockedText !== errorText ? `<p class="muted">${esc(blockedText)}</p>` : ""}
           ${details.length ? `<details><summary>Error details</summary><pre>${esc(details.join("\n\n"))}</pre></details>` : ""}</div>`;
       }
+      function jobStatus(j, text) {
+        // Coloured status: blue running, amber pending, green done, red failed, grey superseded.
+        const status = j.superseded ? "superseded" : j.status;
+        return `<span class="job-status ${esc(status)}">${esc(text || status)}</span>`;
+      }
       function waiting(j, reason = "") {
         // Show the job row as the jobs table has it; a step with no row yet says so.
-        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.superseded ? "superseded" : j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${jobIssues(j)}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
+        return `<div class="media-placeholder">${j ? `<span>${esc(`#${j.id} ${j.kind}`)} · ${jobStatus(j)}</span>` : "No job yet"}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${jobIssues(j)}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
       }
       function upscaleStatus(sel, scene, shot, ids) {
         // The take's GPU upscale: the button, its job while it runs, or the result.
         const u = job("film_upscale", { scene: scene.id, shot: shot.id, version: sel.version, keyframe: sel.keyframe, take: sel.take });
         if (sel.upscale === "gpu") return '<p class="good">Upscaled to 1080p on the local GPU · the video above is the upscaled one</p>';
         if (!u) return btn("Upscale on local GPU", "take-upscale", ids);
-        return `<div><small>GPU upscale #${u.id} · ${esc(u.status)}${u.status === "pending" ? " (waits for ComfyUI on the GPU PC)" : ""}</small>${jobMeta(u)}${jobIssues(u)}${u.status === "failed" ? btn("Retry", "retry", `data-job="${u.id}"`) : ""}</div>`;
+        return `<div><small>GPU upscale #${u.id} · ${jobStatus(u)}${u.status === "pending" ? " (waits for ComfyUI on the GPU PC)" : ""}</small>${jobMeta(u)}${jobIssues(u)}${u.status === "failed" ? btn("Retry", "retry", `data-job="${u.id}"`) : ""}</div>`;
       }
       let playlists = null;
       function loadPlaylists() {
@@ -931,7 +944,7 @@
         // "Upload to YouTube" approves the final episode and queues its upload.
         const u = exp.upload_job && data.jobs.find((j) => j.id === exp.upload_job);
         if (exp.youtube_id) return `<p class="good">On YouTube: <a href="https://youtu.be/${esc(exp.youtube_id)}" target="_blank" rel="noopener">youtu.be/${esc(exp.youtube_id)}</a></p>`;
-        if (u) return `<div><small>YouTube upload #${u.id} · ${esc(u.status)}</small>${jobMeta(u)}${jobIssues(u)}</div>`;
+        if (u) return `<div><small>YouTube upload #${u.id} · ${jobStatus(u)}</small>${jobMeta(u)}${jobIssues(u)}</div>`;
         const unapproved = Object.values(data.shots).filter((x) => !x.take_approved).length;
         if (unapproved) return `<p class="muted">Upload to YouTube appears when every video is approved: ${unapproved} of ${Object.keys(data.shots).length} still need approval. The episode is then exported again with them.</p>`;
         loadPlaylists();
@@ -978,9 +991,9 @@
             : saved === "open";
           const limit = jobLimits[status] || 50;
           return `<details class="job-group" data-job-group="${esc(key)}" ${open ? "open" : ""}>
-            <summary>${labels[status]} <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
+            <summary><span class="job-status ${status}">${labels[status]}</span> <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
             ${deferredContent(open, () => (group.slice(0, limit).map((j) => `<div class="job">
-              <b>#${j.id} ${esc(j.kind)} · ${esc(labels[status])}</b><br>
+              <b>#${j.id} ${esc(j.kind)}</b> · ${jobStatus(j, labels[status])}<br>
               <div class="job-location"><small>${esc(seriesNames[j.payload.story] || j.payload.story)} · Chapter ${esc(j.payload.episode)} · Priority ${j.priority}</small>
               ${j.chapter_available ? btn("Open chapter", "job-chapter", `data-story="${esc(j.payload.story)}" data-episode="${esc(j.payload.episode)}"`) : ""}</div>
               <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take,
