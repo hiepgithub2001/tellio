@@ -264,10 +264,10 @@ def reference(project, job, ctx):
     prompt = job.checkpoint.get("reference_prompt")
     if prompt is None:
         style = project.plan()["style"] if job.checkpoint.get("front", {}).get("input_hash") else film_style(project)
-        prompt = f"{style}. {asset['prompt']}. {p.get('feedback', '')}"
+        prompt = sentences(style, asset["prompt"], p.get("feedback", ""))
         if asset["category"] == "characters":
-            prompt = (f"Realistic live-action Chinese drama casting reference. {asset['prompt']}. {p.get('feedback', '')}. "
-                      "Give this exact person the individual facial features described, not a generic idealised face. "
+            prompt = (sentences("Realistic live-action Chinese drama casting reference", asset["prompt"], p.get("feedback", ""))
+                      + " Give this exact person the individual facial features described, not a generic idealised face. "
                       f"{REALISM} "
                       "Straight-on head and shoulders, clearly visible face, neutral studio background, "
                       "natural light, no supernatural effects.")
@@ -317,6 +317,11 @@ def context_block(context):
     if not context:
         return ""
     return "Context:\n" + "\n".join(f"{i}. {key}: {value}" for i, (key, value) in enumerate(context.items(), 1)) + "\n"
+
+
+def sentences(*parts):
+    """The non-empty parts as sentences, each ending in one full stop: no ". ." between them."""
+    return " ".join(part.strip().rstrip(".") + "." for part in parts if part and part.strip())
 
 
 # Photographic detail image models leave out unless asked; no "4K, masterpiece" filler.

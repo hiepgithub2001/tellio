@@ -217,6 +217,20 @@ class FlowPageTests(unittest.TestCase):
         self.client.download("https://flow.google.com/project/p/edit/m-1", target, "720p", upscaled=True)
         self.assertTrue(target.stat().st_size)
 
+    def test_the_baseline_lists_the_shared_projects_older_media_even_without_uploads(self):
+        # 22 Dec: a reference job (no uploads) read its baseline on the chat page, which shows no media, so in
+        # the shared project every older image looked new: "Flow produced multiple unexpected candidates".
+        chat = PAGE % '<a href="/project/p/media">All media</a>'
+        loading = ('<flow-tile-container style="display:block"><img class="image" data-media-id="old-2" '
+                   'src="https://flow.google.com/never-loads.png"></flow-tile-container>')
+        media = PAGE % (tile("old-1", "blue", generated=True) + loading)
+        self.page.context.route("https://flow.google.com/**", lambda route: route.fulfill(
+            content_type="text/html", body=media if "/media" in route.request.url else chat)
+            if not route.request.url.endswith(".png") else None)   # the .png never answers: still loading
+        self.page.goto("https://flow.google.com/project/p/chat/new")
+        self.assertEqual(self.client._baseline([]), ["old-1", "old-2"])
+        self.assertEqual(self.client._baseline(["up-1"]), ["up-1", "old-1", "old-2"])
+
     def test_download_refuses_an_uploaded_reference(self):
         self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
         with self.assertRaisesRegex(fb.Unavailable, "uploaded reference"):

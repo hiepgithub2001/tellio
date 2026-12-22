@@ -254,25 +254,33 @@ class Client:
         return [self._asset_key(src) for src in self.page.locator(PROMPT_BAR).locator('img[src]').evaluate_all(
             "images => images.map(img => img.src)")]
 
+    def media_ids(self):
+        """Every tile's media id in the media grid, loaded or not: a thumbnail still loading is not new later."""
+        return self.page.locator(TILE).evaluate_all("""tiles => tiles.flatMap(tile => {
+            const img = tile.querySelector('img');
+            const id = img && (img.dataset.mediaId || img.getAttribute('src'));
+            return id ? [id] : [];
+        })""")
+
     def _baseline(self, uploads):
-        if not uploads:
-            return [item["id"] for item in self.assets()]
-        # The chat composer must stay open while we record the uploaded media IDs.
-        # Its ingredient previews use different thumbnail URLs from the media grid.
+        """What the project's media grid holds before Generate: the uploads plus every tile already there.
+        The grid is read on its own page, since the chat composer shows none; in the shared project an empty
+        baseline would take an older result for this job's. Waits until the grid stops growing."""
         media_url = self.page.get_by_role("link", name="All media").get_attribute("href")
         page = self.page.context.new_page()
         try:
             page.goto(f"https://flow.google.com{media_url}?hl=en", wait_until="domcontentloaded")
             media = Client(self.browser, page)
-            end = time.monotonic() + 10
+            ids, end = None, time.monotonic() + 15
             while time.monotonic() < end:
-                assets = media.assets()
-                if len(assets) >= len(uploads):
-                    return uploads + [item["id"] for item in assets]
-                page.wait_for_timeout(1000)
+                page.wait_for_timeout(1500)
+                current = media.media_ids()
+                if current == ids and len(current) >= len(uploads):
+                    break
+                ids = current
             # An upload can appear in the media grid after the composer attaches it.
             # The verified attachment keys also exclude those late-arriving uploads.
-            return uploads + [item["id"] for item in media.assets()]
+            return uploads + media.media_ids()
         finally:
             page.close()
 
