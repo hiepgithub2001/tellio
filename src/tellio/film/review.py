@@ -770,7 +770,10 @@ def job_media(project, job, manifest=None):
     """Expose completed, durable candidate phases while a reference job is still working."""
     if job.status == "done" and job.checkpoint.get("manifest"):
         if manifest is None:
-            manifest = read(project.path(job.checkpoint["manifest"]))
+            saved = project.path(job.checkpoint["manifest"])
+            if not saved.exists():   # its output was deleted (a shot redone)
+                return []
+            manifest = read(saved)
         return [manifest["artifact"], *manifest.get("extras", [])]
     if job.kind == "film_reference":
         items = []

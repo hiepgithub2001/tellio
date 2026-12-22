@@ -451,7 +451,9 @@ def create_app(root=None, database=None, owner=None):
                 if not (job.kind.startswith("film_") or job.payload.get("film")) or any(
                         job.payload.get(k) != v for k, v in review.base(p).items()):
                     continue
-                manifest = read(p.path(job.checkpoint["manifest"])) if job.status == "done" and job.checkpoint.get("manifest") else None
+                # A done job's output may have been deleted since (a shot redone); its record still lists.
+                saved = p.path(job.checkpoint["manifest"]) if job.status == "done" and job.checkpoint.get("manifest") else None
+                manifest = read(saved) if saved and saved.exists() else None
                 item = job_summary(job, all_jobs,
                                    job.status in ("pending", "failed") and review.job_is_superseded(job, state, shots),
                                    config, manifest)

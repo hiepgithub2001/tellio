@@ -1,6 +1,7 @@
 """Film jobs and review gates with real SQLite, versioned media, and local FFmpeg."""
 
 import json
+import shutil
 from contextlib import nullcontext
 from functools import partial
 import subprocess
@@ -489,6 +490,23 @@ class FilmTests(unittest.TestCase):
         with Image.open(BytesIO(preview.content)) as image:
             self.assertEqual(image.size, (768, 432))
         self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
+
+    def test_episode_page_loads_after_a_done_jobs_output_is_deleted(self):
+        self.prepare()
+        client = TestClient(create_app(self.project.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test"}
+        review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0,
+                                                                "verdict": "reject", "feedback": "New image"}])
+        keyframe = self.jobs("film_keyframe")[-1]
+        path = self.project.keyframe(keyframe.payload)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1536, 864), "blue").save(path)
+        self.complete(keyframe, path)
+        shutil.rmtree(path.parent)   # a shot redone: its old pictures removed by hand
+        response = client.get("/api/episodes/story/0001", headers=headers)
+        self.assertEqual(response.status_code, 200)
+        job = next(j for j in response.json()["jobs"] if j["id"] == keyframe.id)
+        self.assertEqual(job["media"], [])
 
     def test_screenplay_feedback_and_direct_edit_before_approval(self):
         p = self.project
