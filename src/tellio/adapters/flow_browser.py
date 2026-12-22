@@ -2,6 +2,7 @@
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -216,22 +217,74 @@ class Client:
                 self.page.wait_for_timeout(1000)
 
     def _upload(self, path, *, video):
+        """Attach exactly this file and return its Flow media id. Its name is a hash of its content, so the
+        picker row with that name is this picture: an earlier upload of it is reused, otherwise it is uploaded.
+        22 Dec: the picker opens with the project's latest image selected, and clicking "Add to prompt" after an
+        upload attached that one: in the shared project 001/002's video started from 005/007's still."""
+        self._open_picker(path.name, video=video)
+        row = self._picker_row(path.name, timeout=8)
+        if row is None:
+            self._click_upload(self.page.get_by_role("button", name="Upload media"), path)
+            # The new row is listed at once but without its thumbnail, which carries the media id the attachment
+            # is checked against; a reopened picker shows it.
+            if self._picker_row(path.name, timeout=90, thumbnail=False) is None:
+                raise Unavailable(f"Flow did not list the uploaded reference {path.name}")
+            end = time.monotonic() + 90
+            while row is None and time.monotonic() < end:
+                self.page.keyboard.press("Escape")
+                self.page.get_by_placeholder("Search assets").first.wait_for(state="hidden", timeout=10000)
+                self._open_picker(path.name, video=video)
+                row = self._picker_row(path.name, timeout=10)
+            if row is None:
+                raise Unavailable(f"Flow did not show the uploaded reference {path.name}")
+        return self._attach(row, path.name)
+
+    def _open_picker(self, name, *, video):
+        """Open the start-frame or reference picker and search it for `name`: the list draws only the rows on
+        screen, so a row is found by its name, not by scrolling."""
         bar = self.page.locator(PROMPT_BAR)
-        before = set(self._attachments())
         if video:
             self._click(bar.get_by_role("button", name="Start", exact=True), "approved start frame")
         else:
             self._click(bar.get_by_role("button", name="Add ingredients to the prompt box"), "add reference")
-        upload = self.page.get_by_role("button", name="Upload media")
-        self._click_upload(upload, path)
-        self._click(self.page.get_by_role("button", name="Add to prompt", exact=True), "attach uploaded reference", timeout=90000)
+        search = self.page.get_by_placeholder("Search assets").first
+        try:
+            search.wait_for(state="visible", timeout=15000)
+        except BrowserTimeout as error:
+            raise Unavailable("Flow asset picker is unavailable") from error
+        search.fill(name)
+
+    def _picker_row(self, name, timeout, thumbnail=True):
+        """The picker row titled exactly `name` (with its thumbnail, unless thumbnail=False); None if it never shows."""
+        title = re.compile(rf"^\s*{re.escape(name)}\s*$")
+        rows = self.page.get_by_role("option").filter(has=self.page.locator(".asset-title").filter(has_text=title))
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            row = visible(rows)
+            if row is not None and (not thumbnail or row.locator("img[src]").count()):
+                return row
+            self.page.wait_for_timeout(500)
+        return None
+
+    def _attach(self, row, name):
+        """Click the row (Flow attaches it and closes the picker) and check that exactly this row's picture
+        was attached: the new attachment's media id must be the row's own."""
+        before = set(self._attachments())
+        key = self._asset_key(row.locator("img[src]").first.get_attribute("src"))
+        row.click()
         end = time.monotonic() + 30
         while time.monotonic() < end:
             fresh = set(self._attachments()) - before
-            if len(fresh) == 1:
-                return fresh.pop()
+            if fresh:
+                if fresh != {key}:
+                    raise Unavailable(f"Flow attached another picture than {name}")
+                return key
+            add = visible(self.page.get_by_role("button", name="Add to prompt", exact=True))
+            if add is not None and len(self.page.get_by_role("option", selected=True).filter(
+                    has=self.page.get_by_text(name, exact=True)).all()) == 1:
+                add.click()   # a picker that selects first and attaches on "Add to prompt"
             self.page.wait_for_timeout(500)
-        raise Unavailable("Flow did not confirm the uploaded reference")
+        raise Unavailable(f"Flow did not attach {name}")
 
     def _click_upload(self, upload, path):
         try:
@@ -290,8 +343,9 @@ class Client:
         self.configure(video=video, model=model, aspect=aspect, resolution=resolution, seconds=seconds)
         with TemporaryDirectory(dir=TRANSFER) as staging:
             uploads = []
-            for index, ref in enumerate(refs, 1):
-                dest = Path(staging) / f"reference-{index}{ref.suffix}"
+            for ref in refs:
+                # Named by content: the picker row with this name is exactly this picture, uploaded once.
+                dest = Path(staging) / f"tellio-{hashlib.sha256(ref.read_bytes()).hexdigest()[:20]}{ref.suffix}"
                 shutil.copyfile(ref, dest)
                 uploads.append(self._upload(dest, video=video))
             editor = self.page.locator(PROMPT_BAR).locator('[contenteditable="true"]')

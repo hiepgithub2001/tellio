@@ -231,6 +231,52 @@ class FlowPageTests(unittest.TestCase):
         self.assertEqual(self.client._baseline([]), ["old-1", "old-2"])
         self.assertEqual(self.client._baseline(["up-1"]), ["up-1", "old-1", "old-2"])
 
+    def picker(self, wrong=False):
+        """Flow's asset picker: the latest image is selected, our upload is listed late, a click attaches the
+        clicked row's picture to the prompt bar and closes the picker (wrong: it attaches the latest instead)."""
+        row = ('<button role="option" aria-selected="%s" data-src="https://flow.google.com/m/%s=s96">'
+               '<img src="data:image/png;base64,' + png("gray", (8, 8)) + '"><div class="asset-text">'
+               '<span class="asset-title">%s</span></div></button>')
+        late = row % ("false", "ours", "tellio-abc.png")
+        self.page.set_content(PAGE % ('<flow-base-prompt-box></flow-base-prompt-box><div role="listbox">'
+                                      + row % ("true", "latest", "005-007-still.png")
+                                      + row % ("false", "lookalike", "tellio-abc.png.png") + """</div><script>
+          document.addEventListener('click', e => {
+            const option = e.target.closest('[role=option]');
+            if (!option) return;
+            const chosen = %s;
+            document.querySelector('flow-base-prompt-box').insertAdjacentHTML('beforeend',
+              `<img src="${chosen.dataset.src}">`);
+            document.querySelector('[role=listbox]').remove();
+          });
+          setTimeout(() => document.querySelector('[role=listbox]').insertAdjacentHTML('afterbegin', `%s`), 1500);
+          </script>""" % ("document.querySelector('[aria-selected=true]')" if wrong else "option", late)))
+        # The row's thumbnail carries the media id, as the attachment does.
+        self.page.evaluate("""() => document.querySelectorAll('[role=option]').forEach(o =>
+            o.querySelector('img').src = o.dataset.src)""")
+        self.page.wait_for_timeout(1600)
+        self.page.evaluate("""() => document.querySelectorAll('[role=option]').forEach(o =>
+            o.querySelector('img').src = o.dataset.src)""")
+
+    def test_the_upload_itself_is_attached_not_the_pickers_latest_image(self):
+        # 22 Dec: the picker opens with the shared project's latest image selected; clicking "Add to prompt"
+        # after an upload started 001/002's video from 005/007's still. The row titled exactly with our upload's
+        # content-hash name is clicked, and the attachment must be that row's own picture.
+        self.page.route("https://flow.google.com/m/**", lambda route: route.fulfill(
+            content_type="image/png", body=base64.b64decode(png("gray", (8, 8)))))
+        self.picker()
+        row = self.client._picker_row("tellio-abc.png", timeout=5)
+        self.assertEqual(self.client._attach(row, "tellio-abc.png"), "ours")
+        self.assertIsNone(self.client._picker_row("tellio-missing.png", timeout=1))
+
+    def test_an_attachment_of_another_picture_is_refused(self):
+        self.page.route("https://flow.google.com/m/**", lambda route: route.fulfill(
+            content_type="image/png", body=base64.b64decode(png("gray", (8, 8)))))
+        self.picker(wrong=True)
+        row = self.client._picker_row("tellio-abc.png", timeout=5)
+        with self.assertRaisesRegex(fb.Unavailable, "attached another picture"):
+            self.client._attach(row, "tellio-abc.png")
+
     def test_download_refuses_an_uploaded_reference(self):
         self.show(tile("up-2", "gray", generated=False, name="reference-2.png"))
         with self.assertRaisesRegex(fb.Unavailable, "uploaded reference"):
