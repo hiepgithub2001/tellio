@@ -1087,6 +1087,9 @@
             $("#main").innerHTML = "<p>No planned episodes yet.</p>";
             return;
           }
+          // Reopen the episode last viewed, if it is still listed.
+          const last = readLocal("tellio-film-episode");
+          if (episodes.some((x) => x.story + "/" + x.episode === last)) $("#episode").value = last;
           base = "/api/episodes/" + $("#episode").value;
           loadView();
           await refresh(true);
@@ -1095,6 +1098,7 @@
         }
       }
       $("#episode").onchange = () => {
+        writeLocal("tellio-film-episode", $("#episode").value);
         base = "/api/episodes/" + $("#episode").value;
         etag = "";
         editing = false;
