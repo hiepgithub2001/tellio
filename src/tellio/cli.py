@@ -56,7 +56,7 @@ def _kinds():
     return probes, kinds
 
 
-def _dispatch(store, wait=0, only=None, dry_run=False, jobs=None):
+def _dispatch(store, wait=0, only=None, dry_run=False):
     from tellio.kernel import resources
     from tellio.kernel.dispatcher import tick
     probes, kinds = _kinds()
@@ -64,8 +64,7 @@ def _dispatch(store, wait=0, only=None, dry_run=False, jobs=None):
         only = {k.strip() for part in only for k in part.split(",") if k.strip()}
         if unknown := sorted(only - set(kinds)):
             raise ValueError(f"unknown kind {', '.join(unknown)}; configured: {', '.join(sorted(kinds))}")
-    tick(store, kinds, resources.from_config(probes), wait=wait, only=only or None, dry_run=dry_run,
-         jobs=set(jobs) if jobs else None)
+    tick(store, kinds, resources.from_config(probes), wait=wait, only=only or None, dry_run=dry_run)
 
 
 def _exec(store, args):
@@ -83,9 +82,8 @@ RETRY_TICK_MAX = 30 * 60
 def _tick_when_due(store, at, lock_fd, sleep=time.sleep):
     """After a Retry, tick when it is due, so the queue does not wait for the hourly cron. Retries due
     in more than 30 minutes are left to cron. The job lock is let go first: the tick must claim it."""
-    from tellio.kernel.config import auto_start
     delay = at - now()
-    if delay > RETRY_TICK_MAX or not auto_start():
+    if delay > RETRY_TICK_MAX:
         return
     if lock_fd is not None:
         os.close(lock_fd)
@@ -95,11 +93,7 @@ def _tick_when_due(store, at, lock_fd, sleep=time.sleep):
 
 def _tick_now(store, why="after a job ends:"):
     """A tick right after a job is done, logged with cron's ticks. It shares cron's lock and waits
-    up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for an hour.
-    None when jobs.json "auto_start" is false: the next jobs stay pending."""
-    from tellio.kernel.config import auto_start
-    if not auto_start():
-        return
+    up to 60 s for it, so a cron tick that listed jobs before this Done cannot leave them for an hour."""
     from contextlib import redirect_stdout
     paths.DISPATCH_LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(paths.DISPATCH_LOG, "a", encoding="utf-8") as log, redirect_stdout(log):
@@ -233,8 +227,6 @@ def main(argv=None):
     dispatch.add_argument("--wait", type=int, default=0, help="seconds to wait for a busy dispatcher lock")
     dispatch.add_argument("--kind", action="append", metavar="KIND[,KIND]",
                           help="start only jobs of these kinds; repeat or comma-separate")
-    dispatch.add_argument("--job", action="append", type=int, metavar="ID",
-                          help="start only this job (repeat for more), if it can start now")
     dispatch.add_argument("--dry-run", action="store_true",
                           help="print what a tick would start and why each job waits; change nothing")
     run = commands.add_parser("exec", help="run one job (started by dispatch)")
@@ -275,7 +267,7 @@ def main(argv=None):
     try:
         with JobStore(args.database) as store:
             if args.command == "dispatch":
-                _dispatch(store, wait=args.wait, only=args.kind, dry_run=args.dry_run, jobs=args.job)
+                _dispatch(store, wait=args.wait, only=args.kind, dry_run=args.dry_run)
             elif args.command == "exec":
                 _exec(store, args)
             else:

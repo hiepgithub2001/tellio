@@ -813,7 +813,7 @@
       function waiting(j, reason = "") {
         // Show the job row as the jobs table has it; a step with no row yet says so.
         const dependencies = dependencyMessage(j);
-        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.superseded ? "superseded" : j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}${startable(j) ? btn("Start", "start", `data-job="${j.id}"`) : ""}`;
+        return `<div class="media-placeholder">${esc(j ? `#${j.id} ${j.kind} · ${j.superseded ? "superseded" : j.status}` : "No job yet")}</div>${jobMeta(j)}${reason ? `<small>${esc(reason)}</small>` : ""}${j?.error ? `<small class="error">${esc(j.error)}</small>` : ""}${dependencies ? `<small>${esc(dependencies)}</small>` : ""}${j?.blocked ? `<small>${esc(j.blocked)}</small>` : ""}${j?.status === "failed" && !j.superseded ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}`;
       }
       function upscaleStatus(sel, scene, shot, ids) {
         // The take's GPU upscale: the button, its job while it runs, or the result.
@@ -885,16 +885,11 @@
               ${dependencyMessage(j) ? `<p class="muted">${esc(dependencyMessage(j))}</p>` : ""}
               ${j.blocked ? `<p class="muted">${esc(j.blocked)}</p>` : ""}
               ${!j.superseded && (j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error)) ? btn("Retry", "retry", `data-job="${j.id}"`) : ""}
-              ${startable(j) ? btn("Start", "start", `data-job="${j.id}"`) : ""}
             </div>`).join("") || '<p class="muted">No jobs with this status.</p>'}
           </details>`;
         }).join("");
       }
-      // New jobs wait as pending (jobs.json "auto_start": false): Start runs one whose inputs are ready.
-      function startable(j) {
-        return j && j.status === "pending" && !j.superseded && !j.error && !j.waiting_on?.length;
-      }
-            function reviewIds(scene, shot, sel) {
+      function reviewIds(scene, shot, sel) {
         return `data-scene="${scene}" data-shot="${shot}" data-revision="${sel.revision}"`;
       }
       function textInput(id, placeholder, version) {
@@ -1649,9 +1644,6 @@
             break;
           case "retry":
             post("/jobs/" + d.job + "/retry");
-            break;
-          case "start":
-            post("/jobs/" + d.job + "/start");
             break;
           case "sync":
             post("/sync");
