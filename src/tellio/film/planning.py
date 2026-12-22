@@ -88,14 +88,25 @@ def validate(plan, *, require_voice=True, known=()):
     return plan
 
 
-def series_ids(project):
-    """The ids of the assets earlier episodes added to the series."""
+def series_assets(project):
+    """The assets earlier episodes added to the series, by id."""
     versions = sorted((project.series / "series").glob("v[0-9][0-9][0-9]/series.json"))
-    return {asset["id"] for asset in read(versions[-1])["assets"]} if versions else set()
+    return {asset["id"]: asset for asset in read(versions[-1])["assets"]} if versions else {}
+
+
+def check(project, plan):
+    """Every rule a draft must pass before it is submitted. A series asset is reused word for word."""
+    series = series_assets(project)
+    validate(plan, known=set(series))
+    for asset in plan["assets"]:
+        if asset["id"] in series and asset != series[asset["id"]]:
+            raise ValueError(f"Series asset {asset['id']} changed: copy it exactly from the series, "
+                             "or give a new design a new id")
+    return plan
 
 
 def stage(project, plan, rev="v001"):
-    validate(plan, known=series_ids(project))
+    check(project, plan)
     with project.lock():
         state_path = project.folder / "episode.json"
         if state_path.exists():
@@ -110,7 +121,7 @@ def stage(project, plan, rev="v001"):
 
 
 def build(project, rev):
-    plan = validate(read(project.plan_dir(rev) / "draft.json"), known=series_ids(project))
+    plan = validate(read(project.plan_dir(rev) / "draft.json"), known=set(series_assets(project)))
     source = ROOT / "stories" / project.story / "chapters" / project.episode / "clean.txt"
     plan = {**plan, "story": project.story, "episode": project.episode, "version": version(rev), "source_sha256": digest(source)}
     with project.lock(), project.series_lock():

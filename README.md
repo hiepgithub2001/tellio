@@ -705,10 +705,16 @@ Browser automation depends on Flow's current interface; use the browser viewer t
 
 ```bash
 .venv/bin/pip install -r requirements.txt
+.venv/bin/tellio film check quan-khi 0001 ai-films/quan-khi/episodes/0001/codex-draft.json   # every rule, no submit
 .venv/bin/tellio film plan quan-khi 0001 ai-films/quan-khi/episodes/0001/codex-draft.json
 .venv/bin/tellio film status quan-khi 0001
 .venv/bin/tellio film sync quan-khi 0001
 ```
+
+To start a new chapter's film, ask Claude Code or Codex for it: the shared `film-new-episode` skill
+(`.agents/skills/`, linked from `.claude/skills/`) reads the rules, chapter, series cast and previous episode,
+writes the draft, checks it, submits it and builds it for review. A series character is reused by copying it
+exactly from the latest `series/vNNN/series.json`; `film check` rejects a changed copy.
 
 The draft is a Codex-authored JSON document (`title`, `style`, `summary`, `assets`, `scenes`).
 Give the authoring LLM the instructions in [screenplay-prompt.md](workflows/film/screenplay-prompt.md).

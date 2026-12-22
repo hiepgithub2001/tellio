@@ -680,6 +680,12 @@ class FilmTests(unittest.TestCase):
             planning.validate(plan)
         legacy_validate(plan)   # older plans keep their descriptions
         planning.validate(plan, known={"actor"})   # a series character from an earlier episode is reused as is
+        series = {"actor": {**plan["assets"][0]}}
+        with patch.object(planning, "series_assets", lambda project: series):
+            planning.check(self.project, plan)
+            plan["assets"][0]["prompt"] += " Now older."
+            with self.assertRaisesRegex(ValueError, "Series asset actor changed"):
+                planning.check(self.project, plan)
 
     def test_new_screenplay_requires_voice_in_every_shot(self):
         plan = draft()

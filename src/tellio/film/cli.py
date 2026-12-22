@@ -20,6 +20,10 @@ def main(argv=None):
     plan.add_argument("episode")
     plan.add_argument("draft", type=Path)
     plan.add_argument("--revision", default="v001", help="next plan revision before screenplay approval")
+    check = commands.add_parser("check", help="test an episode JSON draft against every plan rule, without submitting")
+    check.add_argument("story")
+    check.add_argument("episode")
+    check.add_argument("draft", type=Path)
     for action in ("sync", "cleanup", "status"):
         command = commands.add_parser(action)
         command.add_argument("story")
@@ -46,6 +50,15 @@ def main(argv=None):
                 archived = archive.archive(project)
                 if archived:
                     print(f"Archived {archived}; removed {len(review.cleanup(project, store))} unreferenced media files")
+            return
+        if args.action == "check":
+            try:
+                plan = planning.check(Project(args.story, args.episode), json.loads(args.draft.read_text(encoding="utf-8")))
+            except (ValueError, KeyError, TypeError) as error:
+                raise SystemExit(f"Not valid: {error}" if isinstance(error, ValueError) else f"Not valid: missing or wrong field {error!r}")
+            shots = sum(len(scene["shots"]) for scene in plan["scenes"])
+            print(f"Valid: {len(plan['scenes'])} scenes, {shots} shots, "
+                  f"{sum(shot['seconds'] for scene in plan['scenes'] for shot in scene['shots'])} s")
             return
         if args.action == "plan":
             job_id = planning.submit(store, args.story, args.episode, json.loads(args.draft.read_text(encoding="utf-8")),
