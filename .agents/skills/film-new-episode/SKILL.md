@@ -31,6 +31,9 @@ Read all of these, in full:
    `style` line in the same form, e.g. "Realistic live-action … drama, cinematic natural light, …, 16:9, no text or watermark"): in
    `ai-films/STORY/episodes/<previous>/episode.json` take `version`, then read
    `ai-films/STORY/episodes/<previous>/plans/<version>/episode.json`. Use the same `style` text.
+   Read the previous episode's `episode.json` review entries (`screenplay-feedback:<scene>/<shot>` and
+   `screenplay-edit:<scene>/<shot>`) and its current shot selections and specs. Carry forward relevant reviewer feedback
+   and direct edits for character continuity, storytelling and voice.
 
 ## 3. Write the draft
 
@@ -61,7 +64,8 @@ continuity-editor pass from screenplay-prompt.md over the whole draft and fix wh
 ```
 
 `film plan` queues the plan job; `dispatch --kind film_plan` runs it. It builds the screenplay and queues a
-picture job (Flow) for each new character and place and a voice sample (GPU). When the plan job ends, the
+picture job (Flow) for each new character and place, and the narrator's voice sample (GPU). Character voices
+are picked on the review page from each voice's saved six-second sample and used at once. When the plan job ends, the
 dispatcher starts the waiting jobs that fit, so these candidates start at once, one Flow job at a time. Shot
 pictures and videos wait for the user's approvals. If status shows the plan
 job failed, read its error, fix the draft, and submit again with `--revision v002` (then v003…).

@@ -4,7 +4,8 @@ import time
 from pathlib import Path
 
 from tellio.adapters.config import ROOT, load_config
-from tellio.film.project import DELIVERY, immutable, is_narration, next_id, object_hash, read, review_assets, save, with_audio_line
+from tellio.film.project import (DELIVERY, immutable, is_narration, next_id, object_hash, read, review_assets, save,
+                                 with_audio_line, with_chinese)
 
 
 def key(kind, payload):
@@ -37,7 +38,9 @@ def asset_payload(project, asset, selected):
     if asset["category"] in ("characters", "narration"):
         if selected.get("visual_source"):
             payload["visual_source"] = selected["visual_source"]
-        payload["voice"] = selected.get("voice") or asset.get("voice") or load_config("film.json")["voice"]
+        # candidate_voice: the voice this candidate was made with, when a different one was approved from its sample.
+        payload["voice"] = (selected.get("candidate_voice") or selected.get("voice") or asset.get("voice")
+                            or load_config("film.json")["voice"])
         payload["voice_sample"] = selected.get("voice_sample") or asset.get("voice_sample") or (
             "Tôi muốn biết chuyện gì đã xảy ra. Chúng ta sẽ từ từ tìm cách giải quyết."
         )
@@ -96,9 +99,9 @@ def asset_media(project, asset, manifest):
     for item in items:
         project.verify(item)
     if asset["category"] == "characters":
-        required = {"front.png", "profile.png", "body.png", "voice.wav"}
-        if not required <= {Path(item["path"]).name for item in items} or not manifest.get("voice"):
-            raise ValueError("Character review requires a face, profile, full-body image and voice sample")
+        required = {"front.png", "profile.png", "body.png"}
+        if not required <= {Path(item["path"]).name for item in items}:
+            raise ValueError("Character review requires a face, profile and full-body image")
     if asset["category"] == "narration" and (Path(manifest["artifact"]["path"]).name != "voice.wav" or not manifest.get("voice")):
         raise ValueError("Narrator review requires a voice sample")
     return items
@@ -211,7 +214,7 @@ def sync(project, store):
     """Run with the episode lock. Replaying a saved review repairs interrupted submissions."""
     state = project.state()
     materialize_reviews(project.folder / "episode.json", state)
-    plan = project.plan()
+    plan = project.current_plan()
     assets = state["assets"]
     asset_jobs = {}
     for asset in review_assets(plan):
@@ -348,10 +351,87 @@ def approve_plan(project, store, expected):
         sync(project, store)
 
 
+def screenplay_feedback(project, store, scene, shot, expected, shot_revision, feedback):
+    feedback = feedback.strip()
+    if not feedback:
+        raise ValueError("Enter screenplay feedback")
+    with project.lock():
+        state = project.state()
+        action = f"screenplay-feedback:{scene}/{shot}"
+        if not replay(state, expected, action, feedback):
+            if not any(s == scene and item["id"] == shot for s, item in project.shots()):
+                raise ValueError("Shot is not in this screenplay")
+            sel = project.selection(scene, shot)
+            if sel["revision"] != shot_revision:
+                raise ValueError("Shot changed. Refresh before leaving feedback.")
+            target = {**shot_payload(project, scene, shot, sel), "shot_revision": shot_revision}
+            record(project.folder / "episode.json", state, action, feedback, target)
+
+
+def edit_screenplay_shot(project, store, scene, shot, expected, changes):
+    from tellio.film.planning import validate_shot
+
+    fields = {"still", "motion", "seconds", "dialogue", "dialogue_zh", "speaker", "delivery", "continues_from", "assets"}
+    if not changes or set(changes) - fields:
+        raise ValueError("Unsupported screenplay edit")
+    feedback = "\n".join(f"{field}: {value}" for field, value in sorted(changes.items()))
+    with project.lock():
+        sel, state = project.selection(scene, shot), project.state()
+        if not replay(sel, expected, "edit-screenplay", feedback):
+            if (project.folder / "pending_plan.json").exists():
+                raise ValueError("A new screenplay revision is being prepared. Refresh after planning finishes.")
+            plan = project.plan()
+            order = [f"{s}/{item['id']}" for s, item in project.shots()]
+            index = order.index(f"{scene}/{shot}")
+            spec = with_audio_line(with_chinese(project.spec(scene, shot, sel["version"]), sel), sel)
+            spec.setdefault("speaker", "")
+            spec.setdefault("dialogue_zh", "")
+            if "continues_from" not in spec:
+                spec["continues_from"] = order[index - 1] if index and order[index - 1].startswith(scene + "/") else None
+            if spec["speaker"]:
+                spec["delivery"] = sel.get("delivery") or spec.get("delivery", "speech")
+            updated = {**spec, **changes}
+            updated["continues_from"] = updated.get("continues_from") or None
+            if not spec["speaker"]:
+                spec.pop("delivery", None)
+            if not updated.get("speaker"):
+                updated.update(speaker="", dialogue_zh="")
+                updated.pop("delivery", None)
+            ids = {a["id"] for a in plan["assets"]}
+            characters = {a["id"] for a in plan["assets"] if a["category"] == "characters"}
+            validate_shot(updated, scene, ids, characters, set(order[:index]))
+            changed = {field for field in fields if spec.get(field) != updated.get(field)}
+            if not changed:
+                return
+            audio_only = (changed <= {"dialogue", "dialogue_zh"} and (not spec["speaker"] or spec.get("delivery") == "thought")
+                          and sel["still_approved"] and completed(store, "film_voice", shot_payload(project, scene, shot, sel)))
+            if audio_only:
+                thought_zh = updated["dialogue_zh"] if spec["speaker"] else None
+                save_audio_revision(project, store, scene, shot, sel, state, updated["dialogue"], thought_zh,
+                                    "edit-screenplay", feedback)
+            else:
+                target = take_payload(project, scene, shot, sel)
+                rev = next_id(sel["version"])
+                updated["version"] = rev
+                immutable(project.shot_dir(scene, shot) / "specs" / f"{rev}.json", updated)
+                sel.update(version=rev, keyframe="k001", take="t001", still_approved=None, take_approved=None,
+                           feedback="", still_feedback="")
+                for field in ("delivery", "audio_revision", "narration", "thought", "thought_zh", "dialogue_zh", "upscale"):
+                    sel.pop(field, None)
+                if "assets" in changed:
+                    sel.pop("reference_assets", None)
+                record(project.selection_path(scene, shot), sel, "edit-screenplay", feedback, target)
+            if state.get("export"):
+                state["export"]["approved"] = False
+            record(project.folder / "episode.json", state, f"screenplay-edit:{scene}/{shot}", feedback,
+                   {**shot_payload(project, scene, shot, sel), "shot_revision": expected + 1})
+        sync(project, store)
+
+
 def review_asset(project, store, asset_id, expected, verdict, feedback="", voice=None):
     with project.lock():
         state = project.state()
-        asset = next(a for a in review_assets(project.plan()) if a["id"] == asset_id)
+        asset = next(a for a in review_assets(project.current_plan()) if a["id"] == asset_id)
         action = f"asset:{asset_id}:{verdict}" + (f":{voice}" if voice else "")
         if not replay(state, expected, action, feedback):
             selected = state["assets"][asset_id]
@@ -359,12 +439,10 @@ def review_asset(project, store, asset_id, expected, verdict, feedback="", voice
                 raise ValueError("Asset already approved for this episode")
             item, _ = result(store, asset_kind(asset), asset_payload(project, asset, selected), project)
             if verdict == "approve":
-                if voice and voice != item.get("voice"):
-                    raise ValueError("Listen to a generated sample of the chosen voice before approving")
                 selected["approved_media"] = asset_media(project, asset, item)
                 selected["approved"] = item["artifact"]
                 if asset["category"] in ("characters", "narration"):
-                    selected["voice"] = item["voice"]
+                    approve_voice(selected, voice, item)
                 with project.series_lock():
                     save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
                          {"asset_hash": object_hash(asset), "selection": selected})
@@ -380,6 +458,7 @@ def review_asset(project, store, asset_id, expected, verdict, feedback="", voice
                     if asset["category"] not in ("characters", "narration") or voice not in voice_options():
                         raise ValueError("Invalid character voice")
                     selected["voice"] = voice
+                selected.pop("candidate_voice", None)
                 with project.series_lock():
                     if feedback.strip():
                         selected.pop("visual_source", None)
@@ -392,7 +471,43 @@ def review_asset(project, store, asset_id, expected, verdict, feedback="", voice
         sync(project, store)
 
 
-def approve_assets(project, store, expected, asset_ids):
+def approve_voice(selected, voice, manifest):
+    """Approve a reference with the voice picked on the page (heard as its saved sample), else the one already
+    chosen, else the candidate's. The shots are voiced by this name."""
+    voice = voice or selected.get("voice")
+    made_with = manifest.get("voice") or selected.get("candidate_voice") or voice
+    selected["voice"] = made_with
+    selected.pop("candidate_voice", None)
+    if voice and voice != made_with:
+        if voice not in voice_options():
+            raise ValueError("Invalid character voice")
+        selected.update(voice=voice, candidate_voice=made_with)
+
+
+def set_voice(project, store, asset_id, voice):
+    """Use a voice for a character or the narrator at once, heard on the page as its saved sample: no new
+    candidate and no approval. An approved reference keeps its approval; sync re-voices its shots."""
+    with project.lock():
+        state = project.state()
+        asset = next(a for a in review_assets(project.current_plan()) if a["id"] == asset_id)
+        if asset["category"] not in ("characters", "narration") or voice not in voice_options():
+            raise ValueError("Invalid character voice")
+        selected = state["assets"][asset_id]
+        made_with = asset_payload(project, asset, selected)["voice"]   # the job's input stays as it was
+        if voice != selected.get("voice", made_with):
+            selected["voice"] = voice
+            selected.pop("candidate_voice", None)
+            if voice != made_with:
+                selected["candidate_voice"] = made_with
+            if selected["approved"]:
+                with project.series_lock():
+                    save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
+                         {"asset_hash": object_hash(asset), "selection": selected})
+            record(project.folder / "episode.json", state, f"voice:{asset_id}:{voice}", "", {"asset": asset_id})
+        sync(project, store)
+
+
+def approve_assets(project, store, expected, asset_ids, voices=None):
     asset_ids = sorted(set(asset_ids))
     if not asset_ids:
         raise ValueError("Select references for approval")
@@ -401,7 +516,7 @@ def approve_assets(project, store, expected, asset_ids):
         with project.series_lock():
             state = project.state()
             if not replay(state, expected, action, ""):
-                assets = {a["id"]: a for a in review_assets(project.plan())}
+                assets = {a["id"]: a for a in review_assets(project.current_plan())}
                 targets = []
                 for asset_id in asset_ids:
                     asset = assets[asset_id]
@@ -415,7 +530,7 @@ def approve_assets(project, store, expected, asset_ids):
                     selected["approved"] = manifest["artifact"]
                     selected["approved_media"] = items
                     if asset["category"] in ("characters", "narration"):
-                        selected["voice"] = manifest["voice"]
+                        approve_voice(selected, (voices or {}).get(asset["id"]), manifest)
                     save(project.asset_dir(asset, selected["version"]).parent / "approved.json",
                          {"asset_hash": object_hash(asset), "selection": selected})
                 record(project.folder / "episode.json", state, action, "", {"assets": asset_ids})
@@ -529,30 +644,34 @@ def revise_audio_line(project, store, scene, shot, expected, dialogue, thought_z
     with project.lock():
         sel = project.selection(scene, shot)
         if not replay(sel, expected, action, feedback):
-            spec = project.spec(scene, shot, sel["version"])
             state = project.state()
-            if thought_zh is not None:
-                speaker = spec.get("speaker")
-                if not speaker or (sel.get("delivery") or spec.get("delivery")) != "thought":
-                    raise ValueError("Thought-only editing requires an existing inner monologue")
-                if not state["assets"].get(speaker, {}).get("approved"):
-                    raise ValueError("Approve the character voice first")
-                new_line = {"thought": dialogue, "thought_zh": thought_zh}
-            else:
-                if spec.get("speaker") and spec.get("dialogue", "").strip():
-                    raise ValueError("Narration-only editing is for narration or silent shots")
-                if not state["assets"].get("narrator", {}).get("approved"):
-                    raise ValueError("Approve the narrator voice first")
-                new_line = {"narration": dialogue}
-            result(store, "film_voice", shot_payload(project, scene, shot, sel), project)
-            target = audio_payload(take_payload(project, scene, shot, sel), sel)
-            sel.update(**new_line, audio_revision=next_id(sel["audio_revision"]) if sel.get("audio_revision") else "v001",
-                       take_approved=None)
-            record(project.selection_path(scene, shot), sel, action, feedback, target)
-            if state.get("export"):
-                state["export"]["approved"] = False
-                save(project.folder / "episode.json", state)
+            save_audio_revision(project, store, scene, shot, sel, state, dialogue, thought_zh, action, feedback)
         sync(project, store)
+
+
+def save_audio_revision(project, store, scene, shot, sel, state, dialogue, thought_zh, action, feedback):
+    spec = project.spec(scene, shot, sel["version"])
+    if thought_zh is not None:
+        speaker = spec.get("speaker")
+        if not speaker or (sel.get("delivery") or spec.get("delivery")) != "thought":
+            raise ValueError("Thought-only editing requires an existing inner monologue")
+        if not state["assets"].get(speaker, {}).get("approved"):
+            raise ValueError("Approve the character voice first")
+        new_line = {"thought": dialogue, "thought_zh": thought_zh}
+    else:
+        if spec.get("speaker") and spec.get("dialogue", "").strip():
+            raise ValueError("Narration-only editing is for narration or silent shots")
+        if not state["assets"].get("narrator", {}).get("approved"):
+            raise ValueError("Approve the narrator voice first")
+        new_line = {"narration": dialogue}
+    result(store, "film_voice", shot_payload(project, scene, shot, sel), project)
+    target = audio_payload(take_payload(project, scene, shot, sel), sel)
+    sel.update(**new_line, audio_revision=next_id(sel["audio_revision"]) if sel.get("audio_revision") else "v001",
+               take_approved=None)
+    record(project.selection_path(scene, shot), sel, action, feedback, target)
+    if state.get("export"):
+        state["export"]["approved"] = False
+        save(project.folder / "episode.json", state)
 
 
 def revise_still(project, store, scene, shot, expected, feedback, changes=None):
@@ -699,7 +818,7 @@ def cleanup(project, store, now=None):
                 if asset["approved"]:
                     keep.add(project.path(asset["approved"]["path"]).parent)
         selections = project.state()["assets"]
-        for asset in review_assets(project.plan()):
+        for asset in review_assets(project.current_plan()):
             if asset["id"] in selections:
                 keep.add(project.asset_dir(asset, selections[asset["id"]]["version"]))
         removed = []

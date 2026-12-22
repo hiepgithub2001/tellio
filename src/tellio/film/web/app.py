@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import ffmpeg
 from tellio.film import generation, review
-from tellio.film.project import Project, object_hash, read, review_assets, with_audio_line
+from tellio.film.project import Project, object_hash, read, review_assets
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
 
@@ -123,14 +123,35 @@ class Decision(BaseModel):
     continues_from: str | None = None
 
 
+class VoiceChoice(BaseModel):
+    asset: str
+    voice: str
+
+
 class AssetBatch(BaseModel):
     expected_revision: int = Field(ge=0)
     assets: list[str]
+    voices: dict[str, str] = {}
 
 
 class StillDecision(Decision):
     shot: str
     reference_assets: list[str] | None = None
+
+
+class ScreenplayFeedback(BaseModel):
+    expected_revision: int = Field(ge=0)
+    shot_revision: int = Field(ge=0)
+    scene: str
+    shot: str
+    feedback: str = Field(min_length=1, max_length=2000)
+
+
+class ScreenplayEdit(Decision):
+    scene: str
+    shot: str
+    still: str | None = None
+    assets: list[str] | None = None
 
 
 class Batch(BaseModel):
@@ -192,7 +213,7 @@ def create_app(root=None, database=None, owner=None):
         path = review.voice_sample(name)
         if path is None:
             raise HTTPException(404, "No sample for this voice")
-        return FileResponse(path, media_type="audio/wav")
+        return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "private, no-cache"})
 
     @app.get("/", dependencies=auth)
     def home():
@@ -207,17 +228,11 @@ def create_app(root=None, database=None, owner=None):
         p = project(story, episode)
         with JobStore(database) as store, p.lock():
             state = p.state()
-            plan = p.plan()
+            plan = p.current_plan()
             plan["assets"] = review_assets(plan)
             shots = {f"{scene['id']}/{shot['id']}": p.selection(scene["id"], shot["id"])
                      for scene in plan["scenes"] for shot in scene["shots"]}
             definitions = {asset["id"]: asset for asset in plan["assets"]}
-            for scene in plan["scenes"]:
-                scene["shots"] = [
-                    with_audio_line(p.spec(scene["id"], shot["id"], shots[f"{scene['id']}/{shot['id']}"]["version"]),
-                                    shots[f"{scene['id']}/{shot['id']}"])
-                    for shot in scene["shots"]
-                ]
             jobs = []
             all_jobs = store.all()
             config = load_config("film.json")
@@ -290,6 +305,23 @@ def create_app(root=None, database=None, owner=None):
     def approve_plan(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
         return execute(review.approve_plan, project(story, episode), action.expected_revision, background_tasks=background_tasks)
 
+    @app.post("/api/episodes/{story}/{episode}/plan/feedback", dependencies=auth)
+    def plan_feedback(story: str, episode: str, action: ScreenplayFeedback):
+        return execute(review.screenplay_feedback, project(story, episode), action.scene, action.shot, action.expected_revision,
+                       action.shot_revision, action.feedback)
+
+    @app.post("/api/episodes/{story}/{episode}/plan/shot", dependencies=auth)
+    def plan_shot(story: str, episode: str, action: ScreenplayEdit, background_tasks: BackgroundTasks):
+        changes = action.model_dump(include={"still", "motion", "seconds", "dialogue", "dialogue_zh", "speaker", "delivery",
+                                             "continues_from", "assets"}, exclude_none=True)
+        return execute(review.edit_screenplay_shot, project(story, episode), action.scene, action.shot, action.expected_revision,
+                       changes, background_tasks=background_tasks)
+
+    @app.post("/api/episodes/{story}/{episode}/assets/voice", dependencies=auth)
+    def asset_voice(story: str, episode: str, choice: VoiceChoice, background_tasks: BackgroundTasks):
+        return execute(review.set_voice, project(story, episode), choice.asset, choice.voice,
+                       background_tasks=background_tasks)
+
     @app.post("/api/episodes/{story}/{episode}/assets", dependencies=auth)
     def asset_review(story: str, episode: str, action: Decision, background_tasks: BackgroundTasks):
         return execute(review.review_asset, project(story, episode), action.asset, action.expected_revision,
@@ -297,7 +329,7 @@ def create_app(root=None, database=None, owner=None):
 
     @app.post("/api/episodes/{story}/{episode}/assets/approve", dependencies=auth)
     def asset_batch(story: str, episode: str, action: AssetBatch, background_tasks: BackgroundTasks):
-        return execute(review.approve_assets, project(story, episode), action.expected_revision, action.assets,
+        return execute(review.approve_assets, project(story, episode), action.expected_revision, action.assets, action.voices,
                        background_tasks=background_tasks)
 
     @app.post("/api/episodes/{story}/{episode}/scenes/{scene}/approve-stills", dependencies=auth)

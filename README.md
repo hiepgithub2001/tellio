@@ -758,7 +758,7 @@ register with the existing kernel.
 | Job | Output and gate |
 | --- | --- |
 | `film_plan` | Versioned episode screenplay, series settings and shot specifications |
-| `film_reference` | Flow Nano Banana 3 or FLUX cast and location references, plus Vietnamese voice samples |
+| `film_reference` | Flow Nano Banana 3 or FLUX cast and location references (pictures only: a character's voice is picked on the review page from its saved six-second sample and used at once) |
 | `film_voice` | Vietnamese VieNeu-TTS narrator voice reference, or shot audio with the approved cast/narrator voice |
 | `film_keyframe` | Reference-conditioned Flow Nano Banana 3 or FLUX storyboard stills, with measured voice timing |
 | `film_clip` | Flow Omni Flash or Wan generated take, after approval of its exact still |

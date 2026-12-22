@@ -143,6 +143,19 @@
       .shot p {
         margin: 0;
       }
+      .plan-shot {
+        padding: 14px 0;
+        border-top: 1px solid var(--line);
+      }
+      .plan-shot h3 {
+        margin: 0 0 8px;
+      }
+      .plan-shot details {
+        margin: 8px 0;
+      }
+      .plan-shot textarea {
+        margin: 5px 0 10px;
+      }
       .media {
         display: block;
         width: 100%;
@@ -511,6 +524,12 @@
             body: JSON.stringify(body),
           });
           drafts.forEach((key) => writeLocal(key, null));
+          if (opts.quiet) {
+            // Keep the page as it is while the sample plays; the next refresh shows the saved state.
+            notice("Voice saved");
+            setTimeout(() => { editing = false; }, 8000);
+            return;
+          }
           editing = false;
           notice("Review saved");
           if (base === origin) await refresh(true, opts.advance);
@@ -699,14 +718,10 @@
         return `<textarea ${draftAttrs(id, version)} placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}">${esc(draftValue(id, version))}</textarea>`;
       }
       function voiceSample(voice) {
-        return `/api/voices/${encodeURIComponent(voice)}/sample`;
+        return `/api/voices/${encodeURIComponent(voice)}/sample?seconds=6`;
       }
-      function voiceHead(id, voice) {
-        return `<span id="voice-name-${id}">${esc(voice)}</span>`;
-      }
-      function voiceAudio(id, voice, player, text) {
-        // One player: the candidate's own line, or the chosen voice's six-second sample after a switch.
-        return `<div id="voice-audio-${id}" data-voice="${esc(voice)}">${player}<p class="muted">${esc(text)}</p></div>`;
+      function sampleAudio(id, voice) {
+        return `<div id="voice-audio-${id}"><audio controls src="${voiceSample(voice)}"></audio><p class="muted">Six-second sample of ${esc(voice)}.</p></div>`;
       }
       function refCard(asset) {
         const selected = data.state.assets[asset.id] || {
@@ -723,29 +738,28 @@
         const profile = media(current, "profile.png");
         const body = media(current, "body.png");
         const sound = media(current, "voice.wav");
-        const voice = current?.payload?.voice || selected.voice || "cdwhy";
+        // The voice is picked from each voice's saved sample and used at once; the candidate is pictures only.
+        const voice = selected.voice || current?.payload?.voice || "cdwhy";
         const ready =
           current?.status === "done" &&
-          (narrator
-            ? sound
-            : front && (!character || (profile && body && sound)));
+          (narrator ? sound : front && (!character || (profile && body)));
         let content = `<article class="panel shot"><h3>${esc(asset.name || asset.id)}</h3><span class="status ${selected.approved ? "good" : ""}">${selected.approved ? "Approved" : selected.version}</span>`;
         if (narrator) {
-          content += `<h3>Vietnamese narration · ${voiceHead(asset.id, voice)}</h3>${voiceAudio(asset.id, voice, sound || waiting(current), current?.payload?.voice_sample || asset.voice_sample)}`;
+          content += `<h3>Vietnamese narration · <span id="voice-name-${asset.id}">${esc(voice)}</span></h3>${voice === current?.payload?.voice && sound ? `<div id="voice-audio-${asset.id}">${sound}<p class="muted">${esc(current.payload.voice_sample || asset.voice_sample)}</p></div>` : sampleAudio(asset.id, voice)}`;
         } else if (character) {
-          content += `<div class="comparison"><div><h3>Front portrait</h3>${front || waiting(current)}</div><div><h3>Side profile</h3>${profile || waiting(current)}</div></div><h3>Full body</h3><div class="body-reference">${body || waiting(current)}</div><h3>Vietnamese voice · ${voiceHead(asset.id, voice)}</h3>${voiceAudio(asset.id, voice, sound || waiting(current), current?.payload?.voice_sample || selected.voice_sample || "")}`;
+          content += `<div class="comparison"><div><h3>Front portrait</h3>${front || waiting(current)}</div><div><h3>Side profile</h3>${profile || waiting(current)}</div></div><h3>Full body</h3><div class="body-reference">${body || waiting(current)}</div><h3>Vietnamese voice · <span id="voice-name-${asset.id}">${esc(voice)}</span></h3>${sampleAudio(asset.id, voice)}`;
         } else {
           content += `<h3>Location reference</h3>${front || waiting(current)}`;
         }
         content += `${jobMeta(current)}<details><summary>Reference prompt</summary><p class="muted">${esc(asset.prompt)}</p></details>`;
+        if ((character || narrator) && selected.version)
+          content += `<label>Voice (used at once)<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
         if (ready) {
           if (!selected.approved)
             content += `<label><input type="checkbox" class="asset-check" data-asset="${asset.id}"> Select for approval</label>`;
-          if (character || narrator)
-            content += `<label>Voice for a new candidate<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
           if (narrator)
             content += `<p class="muted">Changing the narration voice after production starts will regenerate affected narration shots.</p>`;
-          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback (optional when changing voice)" : "Describe a visual correction in English (optional for voice changes)", selected.version)}${selected.approved ? "" : btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
+          content += `${textInput("asset-" + asset.id, narrator ? "Voice feedback" : "Describe a visual correction in English", selected.version)}${selected.approved ? "" : btn("Approve reference", "asset-approve", `data-asset="${asset.id}"`, true)}${btn(narrator ? "Regenerate voice" : "Regenerate", "asset-reject", `data-asset="${asset.id}"`)}`;
         }
         return content + "</article>";
       }
@@ -826,6 +840,37 @@
         const who = (data.plan.assets || []).find((x) => x.id === shot.speaker)?.name;
         const voice = voiceJob?.payload.voice || shot.voice || "cdwhy";
         return `${who || "Narrator"} (voice ${voice})`;
+      }
+      function planDetails(key) {
+        const saved = viewKey("plan-detail:" + key);
+        return `data-plan-detail="${esc(saved)}" ${readLocal(saved) === "open" ? "open" : ""}`;
+      }
+      function planShotCard(scene, shot) {
+        const sel = data.shots[scene.id + "/" + shot.id];
+        const id = `${scene.id}-${shot.id}`, ids = reviewIds(scene.id, shot.id, sel), prefix = `plan-${id}-`;
+        const notes = data.state.reviews.filter((event) => event.verdict === `screenplay-feedback:${scene.id}/${shot.id}`);
+        const field = (name, label, initial) => `<label>${label}<textarea ${draftAttrs(prefix + name, sel.revision)}>${esc(draftValue(prefix + name, sel.revision, initial || ""))}</textarea></label>`;
+        const refs = data.plan.assets.filter((asset) => asset.category !== "narration");
+        return `<article class="plan-shot"><h3>Shot ${esc(shot.id)} · ${shot.seconds}s</h3>
+          <p>${esc(shot.still)} — ${esc(shot.motion)}</p>
+          <p class="muted">${lineKind(shot, sel)} · ${esc(speakerLabel(shot, shotJobs(scene, shot).a))}: ${esc(shot.dialogue || "")}
+          ${shot.dialogue_zh ? `<br>Mandarin screenplay: ${esc(shot.dialogue_zh)}` : ""}</p>
+          <details ${planDetails(id + "-feedback")}><summary>Screenplay feedback${notes.length ? ` (${notes.length})` : ""}</summary>
+            ${notes.map((note) => `<p>${esc(note.feedback)}<br><small>${new Date(note.at * 1000).toLocaleString()}</small></p>`).join("")}
+            ${textInput(prefix + "feedback", "Feedback for the screenplay author", sel.revision)}
+            ${btn("Save feedback", "plan-feedback", ids)}</details>
+          <details ${planDetails(id + "-edit")}><summary>Edit screenplay</summary>
+            <label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" ${draftAttrs(prefix + "seconds", sel.revision)} value="${esc(draftValue(prefix + "seconds", sel.revision, shot.seconds))}"></label>
+            ${field("still", "Visual description (English)", shot.still)}
+            ${field("motion", "Motion and camera (English)", shot.motion)}
+            ${field("dialogue", "Vietnamese line", shot.dialogue)}
+            ${field("dialogue-zh", "Mandarin line (character speech or thought)", shot.dialogue_zh)}
+            <label>Spoken by<select ${draftAttrs(prefix + "speaker", sel.revision)}>${speakerOptions(draftValue(prefix + "speaker", sel.revision, shot.speaker || ""))}</select></label>
+            <label>Delivery<select ${draftAttrs(prefix + "delivery", sel.revision)}>${deliveryOptions(draftValue(prefix + "delivery", sel.revision, delivery(shot, sel)))}</select></label>
+            <label>Continues from<select ${draftAttrs(prefix + "continues", sel.revision)}>${continuityOptions(scene.id, {...shot, continues_from: draftValue(prefix + "continues", sel.revision, continuesFrom(scene.id, shot))})}</select></label>
+            <p>Characters and locations in this shot</p><div class="actions">${refs.map((asset) => `<label><input type="checkbox" data-plan-asset="${id}" value="${esc(asset.id)}" ${shot.assets.includes(asset.id) ? "checked" : ""}> ${esc(asset.name || asset.id)}</label>`).join("")}</div>
+            ${data.state.approved ? '<p class="muted">Visual or spoken-dialogue changes require new shot approval. Narration and inner-thought edits can reuse approved visuals.</p>' : ""}
+            ${btn("Save screenplay changes", "plan-shot", ids, true)}</details></article>`;
       }
       function shotJobs(scene, shot) {
         const sel = data.shots[scene.id + "/" + shot.id];
@@ -1023,7 +1068,7 @@
         let body = `<div class="status">${esc(plan.story)} / Episode ${esc(plan.episode)}</div><h1>${esc(plan.title)}</h1><p class="muted">${esc(plan.style)}</p><div class="stats"><div class="metric"><span class="muted">References approved</span><strong>${count(refs, "approved")}/${refs.length}</strong></div><div class="metric"><span class="muted">Stills approved</span><strong>${count(values, "still_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Video approved</span><strong>${count(values, "take_approved")}/${values.length}</strong></div><div class="metric"><span class="muted">Active jobs</span><strong>${waitingJobs}</strong></div></div><div class="section tabs">${["inbox", "plan", "references", "jobs", "final"].map((t) => `<button class="${tab === t ? "active" : ""}" data-action="tab" data-tab="${t}">${labels[t]}</button>`).join("")}</div>`;
         if (tab === "inbox" || tab === "final") body += qualityPicker();
         if (tab === "plan" || (!state.approved && tab === "inbox")) {
-          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((sh) => `<p><b>${sh.id}</b> ${esc(sh.still)} — ${esc(sh.motion)}${sh.dialogue ? `<br><span class="muted">${lineKind(sh)} · ${esc(speakerLabel(sh, job("film_voice", { scene: s.id, shot: sh.id })))}: ${esc(sh.dialogue)}${sh.dialogue_zh ? `<br>${data.shots[s.id + "/" + sh.id]?.thought ? "Mandarin screenplay" : "Flow says (Mandarin)"}: ${esc(sh.dialogue_zh)}` : ""}</span>` : ""}</p>`).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
+          body += `<section class="panel"><h2>Screenplay and shot plan</h2><p>${esc(plan.summary || "")}</p>${plan.scenes.map((s) => `<details ${planDetails(s.id)}><summary>${esc(s.title)} · ${s.shots.reduce((n, x) => n + x.seconds, 0)} s · ${s.shots.length} shots</summary>${s.shots.map((shot) => planShotCard(s, shot)).join("")}</details>`).join("")}${state.approved ? '<p class="good">Plan approved</p>' : btn("Approve screenplay", "plan", "", true)}</section>`;
         }
         if (
           tab === "references" ||
@@ -1122,6 +1167,9 @@
         if (group.dataset.jobGroup && group.isConnected) {
           writeLocal(group.dataset.jobGroup, group.open ? "open" : "closed");
         }
+        if (group.dataset.planDetail && group.isConnected) {
+          writeLocal(group.dataset.planDetail, group.open ? "open" : "closed");
+        }
       }, true);
       document.addEventListener("input", (e) => {
         const control = e.target;
@@ -1131,17 +1179,14 @@
       $("#main").onchange = (e) => {
         const control = e.target;
         if (control.id?.startsWith("voice-") && control.tagName === "SELECT") {
-          // Hear the chosen voice at once: its saved sample, before any new candidate is generated.
+          // The picked voice is used at once: save it and play its six-second sample.
           const id = control.id.slice("voice-".length);
-          const box = $("#voice-audio-" + id);
-          if (!box) return;
-          box.dataset.candidate ??= box.innerHTML;
-          const own = control.value === box.dataset.voice;
-          $("#voice-name-" + id).textContent = own ? control.value : control.value + " (sample)";
-          box.innerHTML = own
-            ? box.dataset.candidate
-            : `<audio controls src="${voiceSample(control.value)}"></audio><p class="muted">Six-second sample of ${esc(control.value)}. Regenerate to hear it read this line.</p>`;
-          box.querySelector("audio")?.play().catch(() => {});
+          $("#voice-audio-" + id)?.replaceWith(document.createRange().createContextualFragment(sampleAudio(id, control.value)));
+          const name = $("#voice-name-" + id);
+          if (name) name.textContent = control.value;
+          $("#voice-audio-" + id)?.querySelector("audio")?.play().catch(() => {});
+          post("/assets/voice", { asset: id, voice: control.value }, { quiet: true });
+          return;
         }
         if (control.id === "scene-select") {
           selectScene(control.value);
@@ -1228,32 +1273,28 @@
           case "plan":
             post("/plan", { expected_revision: data.state.revision });
             break;
+          case "plan-feedback":
+            post("/plan/feedback", {...detail, expected_revision: data.state.revision, shot_revision: Number(d.revision),
+              feedback: $("#plan-" + id + "-feedback").value}, {clear: ["plan-" + id + "-feedback"]});
+            break;
+          case "plan-shot": {
+            const prefix = "plan-" + id + "-";
+            const input = (field) => document.getElementById(prefix + field).value;
+            const originalAssets = sceneList().find((scene) => scene.id === d.scene).shots.find((shot) => shot.id === d.shot).assets;
+            const selectedAssets = [...document.querySelectorAll(`[data-plan-asset="${id}"]:checked`)].map((item) => item.value);
+            const assets = [...originalAssets.filter((asset) => selectedAssets.includes(asset)), ...selectedAssets.filter((asset) => !originalAssets.includes(asset))];
+            post("/plan/shot", {...detail, still: input("still"), motion: input("motion"), seconds: Number(input("seconds")),
+              dialogue: input("dialogue"), dialogue_zh: input("dialogue-zh"), speaker: input("speaker"), delivery: input("delivery"),
+              continues_from: input("continues"), assets},
+              {clear: ["still", "motion", "seconds", "dialogue", "dialogue-zh", "speaker", "delivery", "continues"].map((field) => prefix + field)});
+            break;
+          }
           case "assets-batch": {
             const assets = [
               ...document.querySelectorAll(".asset-check:checked"),
             ].map((x) => x.dataset.asset);
             if (!assets.length) {
               notice("Select references for approval");
-              break;
-            }
-            if (
-              assets.some((id) => {
-                const picker = $("#voice-" + id);
-                const kind =
-                  id === "narrator" ? "film_voice" : "film_reference";
-                return (
-                  picker &&
-                  picker.value !==
-                    (job(kind, {
-                      asset: id,
-                      version: data.state.assets[id].version,
-                    })?.payload?.voice || "cdwhy")
-                );
-              })
-            ) {
-              notice(
-                "Generate and listen to the selected voice before approval.",
-              );
               break;
             }
             post("/assets/approve", {
@@ -1269,7 +1310,6 @@
               expected_revision: data.state.revision,
               verdict: d.action.split("-")[1],
               feedback: $("#asset-" + d.asset).value,
-              voice: $("#voice-" + d.asset)?.value || null,
             }, { clear: ["asset-" + d.asset] });
             break;
           case "batch": {

@@ -282,14 +282,8 @@ def reference(project, job, ctx):
                        "Full-length standing casting reference, head to shoes fully visible, "
                        "neutral studio background, natural body proportions, no supernatural effects.")
         body = reference_image(project, job, ctx, asset, directory, "body", body_prompt, [front])
-        audio = directory / "voice.wav"
-        if not audio.exists():
-            gpu.run_module("tellio.film.voice_worker", ["--reference", project.story, project.episode, p["asset"], p["version"],
-                                                        p["voice"], p["voice_sample"]], gpu.RENDER_LOCK)
-        from tellio.adapters.ffmpeg import duration
-        if not duration(audio):
-            raise ValueError("Character voice sample is invalid")
-        manifest["extras"] = [profile["artifact"], body["artifact"], project.manifest(audio)]
+        # Pictures only: the voice is picked on the review page from each voice's saved sample.
+        manifest["extras"] = [profile["artifact"], body["artifact"]]
         manifest.update(profile=profile, body=body, voice=p["voice"], voice_sample=p["voice_sample"])
     path = directory / "manifest.json"
     save(path, manifest)
@@ -516,7 +510,7 @@ def clip(project, job, ctx):
 
 def narrator_reference(project, job, ctx):
     payload = job.payload
-    asset = next(a for a in review_assets(project.plan()) if a["id"] == payload["asset"])
+    asset = next(a for a in review_assets(project.current_plan()) if a["id"] == payload["asset"])
     if project.state()["assets"][asset["id"]]["version"] != payload["version"]:
         raise ValueError("Narration candidate is superseded")
     directory = project.asset_dir(asset, payload["version"])

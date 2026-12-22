@@ -391,6 +391,45 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(image.size, (768, 432))
         self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
 
+    def test_screenplay_feedback_and_direct_edit_before_approval(self):
+        p = self.project
+        client = TestClient(create_app(p.root, self.store.path, "owner@example.test"))
+        headers = {"Tailscale-User-Login": "owner@example.test", "X-Tellio-Review": "1"}
+        url = "/api/episodes/story/0001"
+        target = {"scene": "001", "shot": "001", "expected_revision": 0}
+        note = {**target, "shot_revision": 0, "feedback": "Show his hesitation."}
+        with patch("tellio.film.web.app.request_dispatch") as dispatch:
+            for _ in range(2):
+                response = client.post(url + "/plan/feedback", headers=headers, json=note)
+                self.assertEqual(response.status_code, 200, response.text)
+            dispatch.assert_not_called()
+            edit = {**target, "still": "He watches the doorway", "dialogue": "Mình phải đợi thôi.",
+                    "speaker": "actor", "dialogue_zh": "我只能等。", "delivery": "thought"}
+            response = client.post(url + "/plan/shot", headers=headers, json=edit)
+            self.assertEqual(response.status_code, 200, response.text)
+            response = client.post(url + "/plan/shot", headers=headers, json=edit)
+            self.assertEqual(response.status_code, 200, response.text)
+            invalid = {**target, "expected_revision": 1, "seconds": 0}
+            self.assertEqual(client.post(url + "/plan/shot", headers=headers, json=invalid).status_code, 422)
+        overview = client.get(url, headers=headers).json()
+        self.assertEqual(overview["plan"]["scenes"][0]["shots"][0]["still"], "He watches the doorway")
+        self.assertEqual(overview["plan"]["scenes"][0]["shots"][0]["dialogue"], edit["dialogue"])
+        self.assertEqual(p.selection("001", "001")["version"], "v002")
+        self.assertEqual(len(p.state()["reviews"]), 2)
+        self.assertFalse(p.state()["approved"])
+        self.assertFalse(self.jobs("film_keyframe"))
+        self.assertFalse(self.jobs("film_voice"))
+        with self.assertRaises(ValueError):
+            review.approve_plan(p, self.store, 0)
+        changed = draft()
+        changed["scenes"][0]["shots"][0]["still"] = "A new draft"
+        with patch.object(planning, "validate", legacy_validate):
+            planning.submit(self.store, "story", "0001", changed, p.root, revision="v002")
+            with patch.object(planning, "ROOT", self.root):
+                planning.build(p, "v002")
+        self.assertEqual(p.selection("001", "001")["version"], "v003")
+        self.assertEqual(p.state()["reviews"][0]["feedback"], note["feedback"])
+
     def test_review_480p_playback_and_progress(self):
         from tellio.adapters.ffmpeg import info
         self.prepare()
@@ -839,6 +878,13 @@ class FilmTests(unittest.TestCase):
                          ("actor", "Một ý nghĩ mới.", "一个新的想法。"))
         with self.assertRaisesRegex(ValueError, "Narration-only"):
             review.revise_narration_audio(p, self.store, "001", "001", after["revision"], "Lời kể.")
+        review.edit_screenplay_shot(p, self.store, "001", "001", after["revision"],
+                                    {"dialogue": "Mình phải nghĩ kỹ.", "dialogue_zh": "我得仔细想想。"})
+        edited = p.selection("001", "001")
+        for field in ("version", "keyframe", "take", "still_approved"):
+            self.assertEqual(after[field], edited[field])
+        self.assertEqual(edited["audio_revision"], "v002")
+        self.assertEqual(len(self.jobs("film_clip")), 1)
 
     def test_a_continuing_shot_waits_for_and_attaches_the_previous_picture(self):
         # 21 Dec: Vương's bandage vanished between shots: each picture was drawn knowing nothing of the one before.
@@ -926,7 +972,8 @@ class FilmTests(unittest.TestCase):
         for job in self.jobs("film_reference"):
             asset = next(a for a in p.plan()["assets"] if a["id"] == job.payload["asset"])
             self.complete_reference(job, asset)
-        review.approve_assets(p, self.store, 2, ["actor", "boss"])
+        review.approve_assets(p, self.store, 2, ["actor", "boss"], {"actor": "Mai Anh"})
+        self.assertEqual(p.state()["assets"]["actor"]["voice"], "Mai Anh")
         original = self.jobs("film_keyframe")[0]
         self.complete(original, p.keyframe(original.payload))
         correction = {"shot": "001", "expected_revision": 0, "verdict": "reject", "feedback": "Keep the director in gray.",
@@ -1010,26 +1057,26 @@ class FilmTests(unittest.TestCase):
             generation.reference(self.project, resumed, Context(self.store, resumed))
         self.assertEqual(client.prompts, 3)
         manifest = read(self.project.path(self.store.get(job.id).checkpoint["manifest"]))
-        self.assertEqual({Path(item["path"]).name for item in manifest["extras"]}, {"profile.png", "body.png", "voice.wav"})
-        self.assertEqual(manifest["voice"], job.payload["voice"])
-        self.assertEqual(sample.call_count, 1)
+        # 22 Dec: pictures only; the voice is picked on the page from its saved sample.
+        self.assertEqual({Path(item["path"]).name for item in manifest["extras"]}, {"profile.png", "body.png"})
+        self.assertEqual(sample.call_count, 0)
         self.store.claim(job.id)
         self.store.finish(job.id, Done())
-        review.review_asset(self.project, self.store, "actor", 1, "reject", voice="Thiện Minh")
-        newer = self.jobs("film_reference")[-1]
-        self.assertEqual(newer.payload["visual_source"], "v001")
-        with (patch.object(generation, "load_config", return_value=cfg),
-              patch.object(generation.comfyui, "connection", return_value=nullcontext(client)),
-              patch.object(generation.gpu, "run_module", side_effect=generate_sample)):
-            generation.reference(self.project, newer, Context(self.store, newer))
-        self.assertEqual(client.prompts, 3)
-        updated = read(self.project.path(self.store.get(newer.id).checkpoint["manifest"]))
-        self.assertEqual(updated["voice"], "Thiện Minh")
-        self.assertEqual(updated["artifact"]["sha256"], manifest["artifact"]["sha256"])
-        # The same picture files, not copies: shots that already use them keep their image job's input.
-        self.assertEqual(updated["artifact"], manifest["artifact"])
-        self.assertEqual(updated["extras"][:2], manifest["extras"][:2])
-        self.assertNotEqual(updated["extras"][2], manifest["extras"][2])   # the voice is new
+        jobs = len(self.jobs("film_reference"))
+        review.set_voice(self.project, self.store, "actor", "Thiện Minh")
+        selected = self.project.state()["assets"]["actor"]
+        self.assertEqual((selected["voice"], selected["candidate_voice"]), ("Thiện Minh", job.payload["voice"]))
+        self.assertEqual(len(self.jobs("film_reference")), jobs)          # no new candidate
+        review.review_asset(self.project, self.store, "actor", self.project.state()["revision"], "approve")
+        selected = self.project.state()["assets"]["actor"]
+        self.assertTrue(selected["approved"])
+        self.assertEqual(selected["voice"], "Thiện Minh")
+        review.set_voice(self.project, self.store, "actor", job.payload["voice"])   # back: still approved
+        selected = self.project.state()["assets"]["actor"]
+        self.assertTrue(selected["approved"])
+        self.assertNotIn("candidate_voice", selected)
+        with self.assertRaisesRegex(ValueError, "Invalid character voice"):
+            review.set_voice(self.project, self.store, "actor", "another voice")
 
     def test_character_review_precedes_screenplay_approval(self):
         p = self.project
@@ -1040,10 +1087,12 @@ class FilmTests(unittest.TestCase):
         self.assertFalse(p.state()["approved"])
         self.assertFalse(self.jobs("film_keyframe"))
         self.complete_reference(job, asset)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "Invalid character voice"):
             review.review_asset(p, self.store, "actor", 0, "approve", voice="another voice")
-        review.review_asset(p, self.store, "actor", 0, "approve")
+        # 22 Dec: a voice picked from its saved sample is approved as it is; no new candidate is needed.
+        review.review_asset(p, self.store, "actor", 0, "approve", voice="Thanh Bình")
         assets = p.state()["assets"]
+        self.assertEqual(assets["actor"]["voice"], "Thanh Bình")
         self.assertEqual(len(assets["actor"]["approved_media"]), 4)
         self.assertEqual(len(review.reference_images({"still": "Wide shot", "assets": ["actor"]}, assets)), 2)
         self.assertFalse(self.jobs("film_voice"))
