@@ -10,7 +10,7 @@
   "audiobook_render":  { "max_concurrent": 3, "shared_groups": ["voice_render"], "retry_after_min": 30,
                          "peak": { "vram_gb": 4, "gpu_ram_gb": 3, "disk_gb": 5 } },
   "ytb_clip_upload":   { "max_concurrent": 1, "retry_after_min": 120, "cooldown_after_quota_h": 2 },
-  "ytb_metadata_upload": { "max_concurrent": 1, "retry_after_min": 30 },
+  "ytb_metadata_upload": { "max_concurrent": 1, "retry_after_min": 30, "processing_wait_min": 10 },
   "film_dubbing":      { "max_concurrent": 1, "shared_groups": ["voice_render"], "retry_after_min": 30,
                          "peak": { "vram_gb": 6, "disk_gb": 10 } },
   "film_plan": {"timeout_min": 10, "max_concurrent": 1, "retry_after_min": 10, "peak": {}},

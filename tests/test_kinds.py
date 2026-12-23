@@ -453,6 +453,17 @@ class MetadataUploadTests(Base):
         self.assertTrue(self.book("s")[1]["youtube_thumbnail"])
         self.assertNotIn("youtube_captions", self.book("s")[1])
 
+    def test_waits_while_youtube_processes_a_new_video(self):
+        clip, _ = self.store.add("ytb_clip_upload", {"story": "s", "chapters": [1]}, status="done",
+                                 checkpoint={"youtube_id": "v"})
+        job, ctx = self.job("ytb_metadata_upload", {"story": "s", "chapters": [1]}, depends_on=[clip])
+        studio = FakeStudio()
+        with patch.object(studio_module.studio_browser, "connection", studio):
+            outcome = self.handler("ytb_metadata_upload", processing_wait_min=10).run(job, ctx)
+        self.assertIsInstance(outcome, Retry)
+        self.assertAlmostEqual(outcome.after, self.store.get(clip).updated_at + 600, delta=1)
+        self.assertEqual(studio.calls, [], "Studio is not opened before the wait is over")
+
     def test_needs_its_clip_job(self):
         job, ctx = self.job("ytb_metadata_upload", {"story": "s", "chapters": [1]})
         self.assertIsInstance(self.handler("ytb_metadata_upload").run(job, ctx), Fatal)

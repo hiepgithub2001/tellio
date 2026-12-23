@@ -1,6 +1,8 @@
 """ytb_metadata_upload: after its ytb_clip_upload job (in depends_on) put the video on YouTube, set the
 playlist, thumbnail and Vietnamese subtitles through YouTube Studio in the Chrome of
 workflows/youtube/start-studio-browser.sh. Studio spends no API quota, so these jobs never wait for it.
+A job waits processing_wait_min (config) after its clip job finished: Studio keeps the subtitles editor shut
+while YouTube is still processing a new video.
 Payload: the clip job's. Checkpoint (a film): youtube_thumbnail, youtube_playlist, youtube_captions;
 an audiobook's progress is on its chapters in book.json. Every step is safe to repeat."""
 
@@ -23,6 +25,9 @@ class MetadataUpload(Handler):
         clips = [d for d in (ctx.store.get(i) for i in job.depends_on) if d and d.kind == CLIP]
         if len(clips) != 1:
             return Fatal(f"needs exactly one {CLIP} job in depends_on")
+        ready = clips[0].updated_at + self.config.get("processing_wait_min", 0) * 60
+        if now() < ready:
+            return Retry(ready, "YouTube is still processing the new video")
         try:
             if job.payload.get("film"):
                 return studio.film(job, ctx, clips[0])
