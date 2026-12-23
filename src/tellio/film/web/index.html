@@ -361,10 +361,6 @@
       .job-status.failed { color: #ffb4a4; }
       .job-status.superseded { color: var(--muted); }
       .job-status.superseded::before { content: "○ "; }
-      .job-status.stopped { color: var(--muted); }
-      .system-log { margin: 6px 0 0; padding: 8px; max-height: 9em; overflow: auto; white-space: pre-wrap;
-        word-break: break-all; font-size: 12px; background: rgba(0, 0, 0, .25); border-radius: 6px; }
-      .system-command { word-break: break-all; }
       .toast {
         position: fixed;
         bottom: 16px;
@@ -648,8 +644,7 @@
         studioJobs = [],
         jobsEtag = "",
         jobsFilters = {story: "", episode: "", kind: ""},
-        jobsTab = readLocal("tellio-film:studio:jobs-tab") === "system" ? "system" : "queue",
-        systemInfo = null,
+        jobsTab = readLocal("tellio-film:studio:jobs-tab") === "other" ? "other" : "queue",
         jobLimits = {},
         seriesNames = {},
         catalog = null,
@@ -1002,7 +997,7 @@
         return ["running", "failed", "pending", "done", "superseded"].map((status) => {
           const group = jobs.filter((j) => (j.superseded ? "superseded" : j.status) === status);
           group.sort((a, b) => status === "pending" ? b.priority - a.priority || a.id - b.id : b.id - a.id);
-          const key = "tellio-film:studio:jobs:" + status;
+          const key = "tellio-film:studio:" + (jobsTab === "other" ? "other-jobs:" : "jobs:") + status;
           const saved = readLocal(key);
           const open = saved === null
             ? group.length > 0 && ["running", "failed"].includes(status)
@@ -1012,7 +1007,8 @@
             <summary><span class="job-status ${status}">${labels[status]}</span> <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
             ${deferredContent(open, () => (group.slice(0, limit).map((j) => `<div class="job">
               <b>#${j.id} ${esc(j.kind)}</b> · ${jobStatus(j, labels[status])}<br>
-              <div class="job-location"><small>${esc(seriesNames[j.payload.story] || j.payload.story)} · Chapter ${esc(j.payload.episode)} · Priority ${j.priority}</small>
+              <div class="job-location"><small>${esc([seriesNames[j.payload.story] || j.payload.story,
+                j.other ? j.payload.chapters : "Chapter " + j.payload.episode, "Priority " + j.priority].filter(Boolean).join(" · "))}</small>
               ${j.chapter_available ? btn(j.payload.scene && j.payload.shot ? "Open shot" : j.payload.asset ? "Open reference" : "Open chapter", "job-chapter", `data-job="${j.id}"`) : ""}</div>
               <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take,
                 j.payload.audio_revision ? "Audio " + j.payload.audio_revision : ""].filter(Boolean).join(" / "))}</small>
@@ -1026,88 +1022,13 @@
         }).join("");
       }
       function jobsTabs() {
-        return `<div class="section tabs">${[["queue", "Queue"], ["system", "System"]].map(([key, label]) =>
+        // Queue: jobs the film Studio made. Other: the rest of the job queue (audiobook uploads, story fetches, …).
+        return `<div class="section tabs">${[["queue", "Film jobs"], ["other", "Other jobs"]].map(([key, label]) =>
           `<button class="${jobsTab === key ? "active" : ""}" data-action="jobs-tab" data-tab="${key}">${label}</button>`).join("")}</div>`;
       }
-      function ago(when) {
-        if (!when) return "never";
-        const seconds = Math.round((Date.now() - new Date(when).getTime()) / 1000);
-        const span = Math.abs(seconds);
-        const text = span < 90 ? span + " s" : span < 5400 ? Math.round(span / 60) + " min" :
-          span < 129600 ? Math.round(span / 3600) + " h" : Math.round(span / 86400) + " d";
-        return seconds >= 0 ? text + " ago" : "in " + text;
-      }
-      function duration(seconds) {
-        return seconds < 3600 ? Math.round(seconds / 60) + " min" : seconds < 172800 ? Math.round(seconds / 3600) + " h" : Math.round(seconds / 86400) + " d";
-      }
-      function systemItems(info) {
-        // Every outside item becomes a card like a queue job: a kind, a status, meta lines and an optional log.
-        const items = [];
-        for (const c of info.cron) {
-          const status = c.status === "running" ? "running" : c.status === "error" ? "failed" : "pending";
-          items.push({name: c.name || c.program || "cron entry", kind: "cron", status,
-            text: {running: "Running now", failed: "Last run logged an error"}[status] || "Scheduled",
-            meta: [`Every ${c.schedule}`, c.next_run ? `next run ${ago(c.next_run)}` : "",
-              c.log_written ? `last output ${ago(c.log_written)}` : ""],
-            detail: c.command, log: status === "failed" ? c.log_lines : []});
-        }
-        for (const u of info.services || []) {
-          const status = u.active === "active" ? "running" : u.active === "failed" ? "failed" : "stopped";
-          items.push({name: u.name.replace(/\.service$/, ""), kind: "service", status, text: `${u.active} (${u.sub})`,
-            meta: [u.description]});
-        }
-        for (const c of info.containers || []) {
-          const status = c.state === "running" ? "running" : /Exited \((?!0\))/.test(c.status) ? "failed" : "stopped";
-          items.push({name: c.name, kind: "container", status, text: c.status, meta: [c.image]});
-        }
-        for (const p of (info.processes || []).filter((p) => p.job === null && !p.service)) {
-          // A process inside a service is already shown by that service's card.
-          items.push({name: `PID ${p.pid}`, kind: "process", status: "running", text: "Running",
-            meta: [`for ${duration(p.seconds)}`], detail: p.command});
-        }
-        return items;
-      }
-      function renderSystem() {
-        // Jobs > System: what runs outside the job queue, in the Queue's card layout. Read-only.
-        const info = systemInfo;
-        let body = `<div class="scene-head"><h1>Production jobs</h1></div>${jobsTabs()}`;
-        if (!info) { $("#main").innerHTML = body + "<p>Loading…</p>"; return; }
-        const missing = ["services", "containers", "processes"].filter((k) => info[k] === null);
-        const items = systemItems(info);
-        const groups = [["running", "Running"], ["failed", "Failed"], ["pending", "Scheduled"], ["stopped", "Stopped"]];
-        body += `<p class="muted">${items.length} jobs outside the queue: cron entries, services, containers and processes. Checked ${ago(new Date(info.checked_at * 1000))}.
-          ${missing.length ? `Could not read ${missing.join(", ")} on the NAS.` : ""}</p><section class="panel">` +
-          groups.map(([status, label]) => {
-            const group = items.filter((i) => i.status === status);
-            const key = "tellio-film:studio:system:" + status;
-            const saved = readLocal(key);
-            const open = saved === null ? group.length > 0 && status !== "stopped" : saved === "open";
-            return `<details class="job-group" data-job-group="${esc(key)}" ${open ? "open" : ""}>
-              <summary><span class="job-status ${status}">${label}</span> <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
-              ${group.map((i) => `<div class="job">
-                <b>${esc(i.name)}</b> <small class="muted">${i.kind}</small> · <span class="job-status ${status}">${esc(i.text)}</span><br>
-                <small>${i.meta.filter(Boolean).map(esc).join(" · ")}</small>
-                ${i.detail ? `<br><small class="muted system-command">${esc(i.detail)}</small>` : ""}
-                ${i.log?.length ? `<pre class="system-log">${esc(i.log.join("\n"))}</pre>` : ""}
-              </div>`).join("") || '<p class="muted">None.</p>'}
-            </details>`;
-          }).join("") + "</section>";
-        $("#main").innerHTML = body;
-      }
-      async function refreshSystem() {
-        try {
-          const response = await request("/api/jobs/system");
-          const result = await response.json();
-          if (!jobsView || jobsTab !== "system") return;
-          systemInfo = result;
-          renderSystem();
-        } catch (error) {
-          notice(error.message);
-        }
-      }
       function renderStudioJobs() {
-        if (jobsTab === "system") { renderSystem(); return; }
         deferred = new Map();
+        const other = jobsTab === "other";
         const stories = [...new Set(studioJobs.map((j) => j.payload.story))].sort();
         const episodes = [...new Set(studioJobs.filter((j) => !jobsFilters.story || j.payload.story === jobsFilters.story)
           .map((j) => j.payload.episode))].sort();
@@ -1124,23 +1045,23 @@
           ${jobsTabs()}
           <div class="job-filters">
           ${select("story", "Series", stories.map((s) => [s, seriesNames[s] || s]))}
-          ${select("episode", "Chapters", episodes.map((e) => [e, e]))}
+          ${other ? "" : select("episode", "Chapters", episodes.map((e) => [e, e]))}
           ${select("kind", "Job types", kinds.map((k) => [k, k]))}
-          </div><p class="muted">${filtered.length} of ${studioJobs.length} production jobs</p>
+          </div><p class="muted">${filtered.length} of ${studioJobs.length} ${other ? "jobs the film Studio did not create" : "film jobs"}</p>
           <section class="panel">${jobGroups(filtered)}</section>`;
       }
       async function refreshStudioJobs(force = false) {
-        if (jobsTab === "system") { if (force || !document.hidden) await refreshSystem(); return; }
         if (!force && (refreshRequest || busy || document.hidden)) return;
         refreshRequest?.abort();
         const controller = new AbortController();
         refreshRequest = controller;
         try {
           const headers = !force && jobsEtag ? {"If-None-Match": jobsEtag} : {};
-          const response = await request("/api/jobs", {headers, signal: controller.signal});
+          const tab = jobsTab;
+          const response = await request(tab === "other" ? "/api/jobs/other" : "/api/jobs", {headers, signal: controller.signal});
           if (response.status === 304) return;
           const result = await response.json();
-          if (!jobsView || controller.signal.aborted) return;
+          if (!jobsView || controller.signal.aborted || tab !== jobsTab) return;
           studioJobs = result.jobs;
           jobsEtag = response.headers.get("ETag") || "";
           renderStudioJobs();
@@ -2043,7 +1964,9 @@
           else if (d.action === "jobs-tab") {
             jobsTab = d.tab;
             writeLocal("tellio-film:studio:jobs-tab", jobsTab);
-            renderStudioJobs();
+            studioJobs = []; jobsEtag = ""; jobLimits = {};
+            jobsFilters = {story: "", episode: "", kind: ""};
+            $("#main").innerHTML = "<p>Loading jobs…</p>";
             refreshStudioJobs(true);
           }
           else if (d.action === "more-jobs") {

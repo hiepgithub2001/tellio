@@ -489,10 +489,30 @@ class FilmTests(unittest.TestCase):
             post_headers = {**headers, "X-Tellio-Review": "1"}
             self.assertEqual(client.post("/api/jobs/dispatch", headers=headers).status_code, 403)
             self.assertEqual(client.post("/api/jobs/dispatch", headers=post_headers).status_code, 200)
-            self.assertEqual(client.post(f"/api/jobs/{manual}/retry", headers=post_headers).status_code, 404)
+            # Jobs > Other: a job the Studio did not make is retried only once it has failed.
+            self.assertEqual(client.post(f"/api/jobs/{manual}/retry", headers=post_headers).status_code, 409)
             clip = self.jobs("film_clip")[0]
             self.assertEqual(client.post(f"/api/jobs/{clip.id}/retry", headers=post_headers).status_code, 200)
             self.assertEqual(dispatch.call_count, 2)
+            self.store.claim(manual)
+            self.store.finish(manual, Fatal("quotaExceeded"))
+            self.assertEqual(client.post(f"/api/jobs/{manual}/retry", headers=post_headers).status_code, 200)
+            self.assertEqual(self.store.get(manual).status, "pending")
+            self.assertEqual(client.post("/api/jobs/99999/retry", headers=post_headers).status_code, 404)
+        other = client.get("/api/jobs/other", headers=headers)
+        self.assertEqual(client.get("/api/jobs/other").status_code, 403)
+        others = {j["id"]: j for j in other.json()["jobs"]}
+        self.assertIn(manual, others)
+        self.assertNotIn(film_upload, others)
+        self.assertTrue(others[manual]["other"])
+        self.assertEqual(others[manual]["payload"], {"story": "story", "chapters": "Chapter 1"})
+        self.assertEqual(client.get("/api/jobs/other", headers={**headers, "If-None-Match": other.headers["etag"]}).status_code, 304)
+
+    def test_chapter_labels(self):
+        from tellio.film.web.app import chapter_label
+        self.assertEqual(chapter_label(list(range(402, 452))), "Chapters 402–451")
+        self.assertEqual(chapter_label([7, 1, 2, 3]), "Chapters 1–3, 7")
+        self.assertEqual(chapter_label([]), "")
 
     def test_studio_pwa_assets(self):
         from io import BytesIO

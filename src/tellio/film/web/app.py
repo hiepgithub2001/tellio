@@ -22,7 +22,6 @@ from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import ffmpeg
 from tellio.film import generation, review
 from tellio.film.project import Project, identifier, object_hash, read, review_assets
-from tellio.film.web import system
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
 
@@ -141,6 +140,39 @@ def jobs_for_studio(root, store):
             item["retryable"] = job.kind.startswith("film_") and not superseded and job.status in ("pending", "failed")
             item["chapter_available"] = chapter_available
             result.append(item)
+    return sorted(result, key=lambda item: item["id"])
+
+
+def chapter_label(chapters):
+    """[402, 403, …, 451] -> "Chapters 402–451"; gaps are listed ("Chapters 1–3, 7")."""
+    numbers = sorted({n for n in chapters if isinstance(n, int)})
+    runs = []
+    for n in numbers:
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    text = ", ".join(str(a) if a == b else f"{a}–{b}" for a, b in runs)
+    return ("Chapter " if len(numbers) == 1 else "Chapters ") + text if numbers else ""
+
+
+def other_jobs(store):
+    """Queue jobs the film Studio did not create (audiobook uploads, story fetches, …), for Jobs > Other."""
+    all_jobs = store.all()
+    result = []
+    for job in all_jobs.values():
+        if studio_job(job):
+            continue
+        item = job_summary(job, all_jobs, False, None)
+        payload = job.payload
+        item["payload"] = {key: value for key, value in payload.items()
+                           if isinstance(value, (str, int, float, bool)) and len(str(value)) <= 120}
+        if isinstance(payload.get("chapters"), list):
+            item["payload"]["chapters"] = chapter_label(payload["chapters"])
+        item["retryable"] = job.status == "failed"
+        item["chapter_available"] = False
+        item["other"] = True
+        result.append(item)
     return sorted(result, key=lambda item: item["id"])
 
 
@@ -437,11 +469,11 @@ def create_app(root=None, database=None, owner=None):
             content = {"jobs": jobs_for_studio(root, store)}
         return conditional_json(content, request)
 
-    @app.get("/api/jobs/system", dependencies=auth)
-    def outside_jobs():
-        """Cron entries, services, containers and processes that run outside the job queue."""
+    @app.get("/api/jobs/other", dependencies=auth)
+    def other_studio_jobs(request: Request):
         with JobStore(database) as store:
-            return system.overview(store)
+            content = {"jobs": other_jobs(store)}
+        return conditional_json(content, request)
 
     @app.post("/api/jobs/dispatch", dependencies=auth)
     def dispatch_jobs(background_tasks: BackgroundTasks):
@@ -614,6 +646,12 @@ def create_app(root=None, database=None, owner=None):
     def retry_studio_job(job_id: int, background_tasks: BackgroundTasks):
         with JobStore(database) as store:
             job = store.get(job_id)
+            if job and not studio_job(job):   # Jobs > Other: a failed job runs again from its checkpoint
+                if job.status != "failed":
+                    raise HTTPException(409, "Only a failed job can be retried")
+                store.retry(job.id)
+                background_tasks.add_task(request_dispatch, database)
+                return {"ok": True}
             if not job or not studio_job(job) or not job.kind.startswith("film_"):
                 raise HTTPException(404, "Job not found")
             try:
