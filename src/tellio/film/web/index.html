@@ -642,9 +642,10 @@
         seriesTab = null,
         jobsView = false,
         studioJobs = [],
+        systemInfo = null,
         jobsEtag = "",
         jobsFilters = {story: "", episode: "", kind: ""},
-        jobsTab = readLocal("tellio-film:studio:jobs-tab") === "other" ? "other" : "queue",
+        jobsTab = ["other", "system"].includes(readLocal("tellio-film:studio:jobs-tab")) ? readLocal("tellio-film:studio:jobs-tab") : "queue",
         jobLimits = {},
         seriesNames = {},
         catalog = null,
@@ -1022,12 +1023,55 @@
         }).join("");
       }
       function jobsTabs() {
-        // Queue: jobs the film Studio made. Other: the rest of the job queue (audiobook uploads, story fetches, …).
-        return `<div class="section tabs">${[["queue", "Film jobs"], ["other", "Other jobs"]].map(([key, label]) =>
+        return `<div class="section tabs">${[["queue", "Film jobs"], ["other", "Other jobs"], ["system", "System"]].map(([key, label]) =>
           `<button class="${jobsTab === key ? "active" : ""}" data-action="jobs-tab" data-tab="${key}">${label}</button>`).join("")}</div>`;
+      }
+      function renderSystemJobs() {
+        const heading = `<div class="scene-head"><h1>System</h1>${btn("Dispatch queued jobs", "studio-dispatch", "", true)}</div>${jobsTabs()}`;
+        if (!systemInfo) { $("#main").innerHTML = heading + "<p>Loading system status…</p>"; return; }
+        const info = systemInfo;
+        const date = (stamp) => stamp ? esc(new Date(stamp * 1000).toLocaleString()) : "Unavailable";
+        const duration = (seconds) => elapsed(seconds);
+        const status = (label, style) => `<span class="job-status ${style}">${esc(label)}</span>`;
+        const process = (p) => `<div class="job"><b>PID ${p.pid}</b> · ${esc(p.command)}<br><small>Parent ${p.parent} · ${duration(p.seconds)}</small></div>`;
+        const section = (name, key, count, body) => {
+          const storageKey = `tellio-film:studio:system:${key}`;
+          const open = readLocal(storageKey) !== "closed";
+          return `<details class="panel job-group" data-job-group="${storageKey}" ${open ? "open" : ""}>
+            <summary>${esc(name)} <small>${esc(count)}</small></summary>${body}</details>`;
+        };
+        const workerStates = {running: ["Running", "running"], starting: ["Starting", "pending"],
+          missing: ["Executor missing", "failed"], unknown: ["Process status unavailable", "superseded"]};
+        const workers = info.workers.map((w) => {
+          const location = [seriesNames[w.story] || w.story, w.episode && `Chapter ${w.episode}`,
+            w.scene && w.shot && `Shot ${w.scene}/${w.shot}`].filter(Boolean).join(" · ");
+          const workerStatus = workerStates[w.status] || workerStates.unknown;
+          const children = w.processes.filter((p) => p.pid !== w.pid);
+          const executor = w.processes.find((p) => p.pid === w.pid);
+          return `<div class="job"><b>#${w.id} ${esc(w.kind)}</b> · ${status(...workerStatus)}<br>
+            ${location ? `<small>${esc(location)}</small><br>` : ""}
+            <small>${w.pid ? `PID ${w.pid}` : "PID not assigned"}${executor ? ` · ${esc(executor.command)}` : ""}
+            ${w.started_at ? ` · Running for <span data-started="${w.started_at}">${duration(Date.now() / 1000 - w.started_at)}</span>` : ""}</small>
+            ${children.length ? `<details data-job-group="tellio-film:studio:system:worker-${w.id}" ${readLocal(`tellio-film:studio:system:worker-${w.id}`) === "open" ? "open" : ""}><summary>${children.length} child ${children.length === 1 ? "process" : "processes"}</summary>${children.map(process).join("")}</details>` : ""}
+          </div>`;
+        }).join("") || '<p class="muted">No running SQL jobs.</p>';
+        const cron = info.cron === null ? '<p class="muted">Crontab unavailable.</p>' : info.cron.map((c) => {
+          const pids = c.running_pids;
+          return `<div class="job"><b>${esc(c.name)}</b> · ${pids === null ? status("Unknown", "superseded") :
+            pids.length ? status("Running", "running") : status("Scheduled", "pending")}<br>
+            <small><code>${esc(c.schedule)}</code> · ${esc(c.program)}</small>
+            ${pids?.length ? `<br><small>PID ${pids.join(", ")}</small>` : ""}
+            <br><small>Last scheduled ${date(c.last_scheduled)}<br>Next run ${date(c.next_run)}<br>Last log activity ${date(c.log_written)}</small></div>`;
+        }).join("") || '<p class="muted">No Tellio cron entries.</p>';
+        const others = info.processes === null ? '<p class="muted">Process table unavailable.</p>' : info.processes.map(process).join("") || '<p class="muted">No other Tellio commands running.</p>';
+        $("#main").innerHTML = heading + `<p class="muted">NAS · Updated ${date(info.checked_at)}</p>` +
+          section("SQL task executors", "workers", info.workers.length, workers) +
+          section("Cron jobs", "cron", info.cron?.length ?? "?", cron) +
+          section("Other Tellio processes", "processes", info.processes?.length ?? "?", others);
       }
       function renderStudioJobs() {
         deferred = new Map();
+        if (jobsTab === "system") { renderSystemJobs(); return; }
         const other = jobsTab === "other";
         const stories = [...new Set(studioJobs.map((j) => j.payload.story))].sort();
         const episodes = [...new Set(studioJobs.filter((j) => !jobsFilters.story || j.payload.story === jobsFilters.story)
@@ -1058,11 +1102,12 @@
         try {
           const headers = !force && jobsEtag ? {"If-None-Match": jobsEtag} : {};
           const tab = jobsTab;
-          const response = await request(tab === "other" ? "/api/jobs/other" : "/api/jobs", {headers, signal: controller.signal});
+          const response = await request(tab === "system" ? "/api/jobs/system" : tab === "other" ? "/api/jobs/other" : "/api/jobs", {headers, signal: controller.signal});
           if (response.status === 304) return;
           const result = await response.json();
           if (!jobsView || controller.signal.aborted || tab !== jobsTab) return;
-          studioJobs = result.jobs;
+          if (tab === "system") systemInfo = result;
+          else studioJobs = result.jobs;
           jobsEtag = response.headers.get("ETag") || "";
           renderStudioJobs();
         } catch (error) {
@@ -1964,7 +2009,7 @@
           else if (d.action === "jobs-tab") {
             jobsTab = d.tab;
             writeLocal("tellio-film:studio:jobs-tab", jobsTab);
-            studioJobs = []; jobsEtag = ""; jobLimits = {};
+            studioJobs = []; systemInfo = null; jobsEtag = ""; jobLimits = {};
             jobsFilters = {story: "", episode: "", kind: ""};
             $("#main").innerHTML = "<p>Loading jobs…</p>";
             refreshStudioJobs(true);

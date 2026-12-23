@@ -22,6 +22,7 @@ from tellio.adapters.config import ROOT, load_config
 from tellio.adapters.ffmpeg import ffmpeg
 from tellio.film import generation, review
 from tellio.film.project import Project, identifier, object_hash, read, review_assets
+from tellio.film.web import system
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
 from tellio.kernel.store import JobStore
 
@@ -474,6 +475,12 @@ def create_app(root=None, database=None, owner=None):
         with JobStore(database) as store:
             content = {"jobs": other_jobs(store)}
         return conditional_json(content, request)
+
+    @app.get("/api/jobs/system", dependencies=auth)
+    def system_jobs():
+        with JobStore(database) as store:
+            content = system.overview(store)
+        return JSONResponse(content, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/jobs/dispatch", dependencies=auth)
     def dispatch_jobs(background_tasks: BackgroundTasks):
