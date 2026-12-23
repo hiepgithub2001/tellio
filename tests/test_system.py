@@ -56,6 +56,9 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(entries["tellio-deploy"]["status"], "quiet")
         self.assertEqual(entries["tellio-film-maintenance"]["status"], "error")
         self.assertEqual(entries["tellio-deploy"]["program"], "tellio deploy")
+        # Without a given time, times carry the NAS's zone: a browser in Vietnam (+7) must not read UTC as local.
+        live = system.cron_jobs(crontab="*/2 * * * * tellio dispatch # tellio-dispatch\n")
+        self.assertRegex(live[0]["next_run"], r"[+-]\d\d:\d\d$")
 
     def test_processes_name_the_job_that_started_them(self):
         ps = ("  10     1  500 /x/.venv/bin/tellio --database db exec 7\n"

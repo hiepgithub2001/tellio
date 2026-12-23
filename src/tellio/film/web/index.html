@@ -361,9 +361,7 @@
       .job-status.failed { color: #ffb4a4; }
       .job-status.superseded { color: var(--muted); }
       .job-status.superseded::before { content: "○ "; }
-      .job-status.ok, .job-status.active { color: var(--green); }
-      .job-status.error, .job-status.inactive, .job-status.exited { color: #ffb4a4; }
-      .job-status.quiet, .job-status.unknown { color: var(--muted); }
+      .job-status.stopped { color: var(--muted); }
       .system-log { margin: 6px 0 0; padding: 8px; max-height: 9em; overflow: auto; white-space: pre-wrap;
         word-break: break-all; font-size: 12px; background: rgba(0, 0, 0, .25); border-radius: 6px; }
       .system-command { word-break: break-all; }
@@ -1042,35 +1040,58 @@
       function duration(seconds) {
         return seconds < 3600 ? Math.round(seconds / 60) + " min" : seconds < 172800 ? Math.round(seconds / 3600) + " h" : Math.round(seconds / 86400) + " d";
       }
+      function systemItems(info) {
+        // Every outside item becomes a card like a queue job: a kind, a status, meta lines and an optional log.
+        const items = [];
+        for (const c of info.cron) {
+          const status = c.status === "running" ? "running" : c.status === "error" ? "failed" : "pending";
+          items.push({name: c.name || c.program || "cron entry", kind: "cron", status,
+            text: {running: "Running now", failed: "Last run logged an error"}[status] || "Scheduled",
+            meta: [`Every ${c.schedule}`, c.next_run ? `next run ${ago(c.next_run)}` : "",
+              c.log_written ? `last output ${ago(c.log_written)}` : ""],
+            detail: c.command, log: status === "failed" ? c.log_lines : []});
+        }
+        for (const u of info.services || []) {
+          const status = u.active === "active" ? "running" : u.active === "failed" ? "failed" : "stopped";
+          items.push({name: u.name.replace(/\.service$/, ""), kind: "service", status, text: `${u.active} (${u.sub})`,
+            meta: [u.description]});
+        }
+        for (const c of info.containers || []) {
+          const status = c.state === "running" ? "running" : /Exited \((?!0\))/.test(c.status) ? "failed" : "stopped";
+          items.push({name: c.name, kind: "container", status, text: c.status, meta: [c.image]});
+        }
+        for (const p of (info.processes || []).filter((p) => p.job === null && !p.service)) {
+          // A process inside a service is already shown by that service's card.
+          items.push({name: `PID ${p.pid}`, kind: "process", status: "running", text: "Running",
+            meta: [`for ${duration(p.seconds)}`], detail: p.command});
+        }
+        return items;
+      }
       function renderSystem() {
-        // Jobs > System: what runs outside the job queue. Read-only.
+        // Jobs > System: what runs outside the job queue, in the Queue's card layout. Read-only.
         const info = systemInfo;
-        const unavailable = (what) => `<p class="muted">Could not read ${what} on the NAS.</p>`;
-        const cronNote = {ok: "Ran on schedule", running: "Running now", error: "Last run logged an error",
-          quiet: "Wrote nothing at its last run (it may log only when it acts)", "no log": "Its log file is missing",
-          unknown: "Writes no log"};
-        const section = (title, body) => `<section class="panel"><h2>${title}</h2>${body}</section>`;
-        let body = `<div class="scene-head"><h1>Outside the queue</h1></div>${jobsTabs()}`;
+        let body = `<div class="scene-head"><h1>Production jobs</h1></div>${jobsTabs()}`;
         if (!info) { $("#main").innerHTML = body + "<p>Loading…</p>"; return; }
-        body += `<p class="muted">Cron entries, services, containers and processes that the job queue did not create. Checked ${ago(new Date(info.checked_at * 1000))}.</p>`;
-        body += section(`Scheduled (cron) · ${info.cron.length}`, info.cron.map((c) => `<div class="job">
-          <b>${esc(c.name || c.program || "cron entry")}</b> · <span class="job-status ${c.status.replace(" ", "-")}">${esc(cronNote[c.status] || c.status)}</span><br>
-          <small><code>${esc(c.schedule)}</code> · last run due ${ago(c.last_scheduled)} · next ${ago(c.next_run)} · log written ${ago(c.log_written)}</small><br>
-          <small class="muted system-command">${esc(c.command)}</small>
-          ${c.log_lines.length ? `<pre class="system-log">${esc(c.log_lines.join("\n"))}</pre>` : ""}
-        </div>`).join("") || '<p class="muted">No Tellio entries in the crontab.</p>');
-        body += section(`Services · ${info.services?.length ?? "?"}`, info.services === null ? unavailable("services") :
-          info.services.map((u) => `<div class="job"><b>${esc(u.name)}</b> · <span class="job-status ${esc(u.active)}">${esc(u.active)} (${esc(u.sub)})</span><br>
-            <small class="muted">${esc(u.description)}</small></div>`).join("") || '<p class="muted">No Tellio services.</p>');
-        body += section(`Containers · ${info.containers?.length ?? "?"}`, info.containers === null ? unavailable("containers") :
-          info.containers.map((c) => `<div class="job"><b>${esc(c.name)}</b> · <span class="job-status ${c.state === "running" ? "active" : "exited"}">${esc(c.status)}</span><br>
-            <small class="muted">${esc(c.image)}</small></div>`).join("") || '<p class="muted">No Tellio containers.</p>');
-        const procs = info.processes || [];
-        const outside = procs.filter((p) => p.job === null);
-        body += section(`Processes outside the queue · ${outside.length}`, info.processes === null ? unavailable("processes") :
-          outside.map((p) => `<div class="job"><b>PID ${p.pid}</b> · running ${duration(p.seconds)}${p.service ? " · service " + esc(p.service) : ""}<br>
-            <small class="muted system-command">${esc(p.command)}</small></div>`).join("") || '<p class="muted">None: every Tellio process belongs to a queue job.</p>') +
-          (procs.length > outside.length ? `<p class="muted">${procs.length - outside.length} more belong to running queue jobs (${[...new Set(procs.filter((p) => p.job !== null).map((p) => "#" + p.job))].join(", ")}).</p>` : "");
+        const missing = ["services", "containers", "processes"].filter((k) => info[k] === null);
+        const items = systemItems(info);
+        const groups = [["running", "Running"], ["failed", "Failed"], ["pending", "Scheduled"], ["stopped", "Stopped"]];
+        body += `<p class="muted">${items.length} jobs outside the queue: cron entries, services, containers and processes. Checked ${ago(new Date(info.checked_at * 1000))}.
+          ${missing.length ? `Could not read ${missing.join(", ")} on the NAS.` : ""}</p><section class="panel">` +
+          groups.map(([status, label]) => {
+            const group = items.filter((i) => i.status === status);
+            const key = "tellio-film:studio:system:" + status;
+            const saved = readLocal(key);
+            const open = saved === null ? group.length > 0 && status !== "stopped" : saved === "open";
+            return `<details class="job-group" data-job-group="${esc(key)}" ${open ? "open" : ""}>
+              <summary><span class="job-status ${status}">${label}</span> <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
+              ${group.map((i) => `<div class="job">
+                <b>${esc(i.name)}</b> <small class="muted">${i.kind}</small> · <span class="job-status ${status}">${esc(i.text)}</span><br>
+                <small>${i.meta.filter(Boolean).map(esc).join(" · ")}</small>
+                ${i.detail ? `<br><small class="muted system-command">${esc(i.detail)}</small>` : ""}
+                ${i.log?.length ? `<pre class="system-log">${esc(i.log.join("\n"))}</pre>` : ""}
+              </div>`).join("") || '<p class="muted">None.</p>'}
+            </details>`;
+          }).join("") + "</section>";
         $("#main").innerHTML = body;
       }
       async function refreshSystem() {

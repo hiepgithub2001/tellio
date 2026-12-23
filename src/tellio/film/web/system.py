@@ -102,7 +102,7 @@ def tail(path, lines=6, limit=64 * 1024):
 
 
 def cron_jobs(now=None, crontab=None, processes=()):
-    now = now or datetime.now()
+    now = now or datetime.now().astimezone()
     entries = parse_cron(run(["crontab", "-l"]) if crontab is None else crontab)
     for e in entries:
         simple = not e["schedule"].startswith("@")
@@ -114,7 +114,7 @@ def cron_jobs(now=None, crontab=None, processes=()):
             else Path(e["folder"] or ".") / e["log"]
         e["log_lines"], e["log_written"], e["status"] = [], None, "unknown"
         if path and path.is_file():
-            written = datetime.fromtimestamp(path.stat().st_mtime)
+            written = datetime.fromtimestamp(path.stat().st_mtime, now.tzinfo)
             e["log_written"] = written.isoformat()
             e["log_lines"] = tail(path)
             # Only output of the last run counts: deploy writes nothing when there is nothing to deploy, so an old
