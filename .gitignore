@@ -37,3 +37,8 @@ vpn/
 
 # Generated original films (media, review state and local creative plans)
 ai-films/
+
+# Local chat attachments and intermediate documentation images
+/.codex-attachments/
+/docs/dispatcher.crops/
+/docs/dispatcher.sheet*.png
