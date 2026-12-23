@@ -1017,7 +1017,8 @@
               ${j.superseded ? '<p class="muted">Replaced by a newer revision or approval.</p>' : ""}
               ${jobIssues(j)}
               ${j.retryable && (j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error)) ? btn("Retry", "studio-retry", `data-job="${j.id}"`) : ""}
-              ${j.status === "pending" && !j.superseded ? btn("Priority +1", "studio-priority", `data-job="${j.id}"`) : ""}
+              ${j.status === "pending" && !j.superseded ? btn("Priority +1", "studio-priority", `data-job="${j.id}" data-step="1"`) +
+                (j.priority > 0 ? btn("Priority −1", "studio-priority", `data-job="${j.id}" data-step="-1"`) : "") : ""}
             </div>`).join("") || '<p class="muted">No jobs with this status.</p>') +
             (group.length > limit ? btn(`Show more (${group.length - limit} remaining)`, "more-jobs", `data-status="${status}"`) : ""))}
           </details>`;
@@ -2006,7 +2007,8 @@
           };
         if (jobsView) {
           if (d.action === "studio-retry") post("/api/jobs/" + d.job + "/retry", {}, {absolute: true, message: "Retry queued"});
-          else if (d.action === "studio-priority") post("/api/jobs/" + d.job + "/priority", {}, {absolute: true, message: "Priority raised"});
+          else if (d.action === "studio-priority") post("/api/jobs/" + d.job + "/priority", {step: Number(d.step)},
+            {absolute: true, message: d.step === "1" ? "Priority raised" : "Priority lowered"});
           else if (d.action === "studio-dispatch") post("/api/jobs/dispatch", {}, {absolute: true, message: "Dispatch requested"});
           else if (d.action === "jobs-tab") {
             jobsTab = d.tab;

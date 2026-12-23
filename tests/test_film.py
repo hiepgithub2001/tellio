@@ -503,6 +503,10 @@ class FilmTests(unittest.TestCase):
             raised = client.post(f"/api/jobs/{manual}/priority", headers=post_headers)
             self.assertEqual((raised.status_code, raised.json()["priority"]), (200, 1))
             self.assertEqual(self.store.get(manual).priority, 1)
+            lowered = [client.post(f"/api/jobs/{manual}/priority", json={"step": -1}, headers=post_headers).json()["priority"]
+                       for _ in range(2)]
+            self.assertEqual(lowered, [0, 0], "never below 0")
+            self.assertEqual(client.post(f"/api/jobs/{manual}/priority", json={"step": 5}, headers=post_headers).status_code, 422)
             self.assertEqual(client.post(f"/api/jobs/{manual}/priority", headers=headers).status_code, 403)
             self.store.claim(manual)
             self.assertEqual(client.post(f"/api/jobs/{manual}/priority", headers=post_headers).status_code, 409)

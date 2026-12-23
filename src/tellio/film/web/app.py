@@ -208,6 +208,10 @@ def request_dispatch(database):
         logging.getLogger(__name__).exception("Film review dispatch failed; the scheduled tick will retry")
 
 
+class PriorityStep(BaseModel):
+    step: int = Field(1, ge=-1, le=1)
+
+
 class Upload(BaseModel):
     expected_revision: int = Field(ge=0)
     version: str
@@ -672,13 +676,13 @@ def create_app(root=None, database=None, owner=None):
         return {"ok": True}
 
     @app.post("/api/jobs/{job_id}/priority", dependencies=auth)
-    def raise_job_priority(job_id: int):
-        """Jobs page "Priority +1": a pending job starts before others of lower priority."""
+    def change_job_priority(job_id: int, action: PriorityStep = PriorityStep()):
+        """Jobs page "Priority +1" / "−1": higher starts first among jobs that can run."""
         with JobStore(database) as store:
             if not store.get(job_id):
                 raise HTTPException(404, "Job not found")
             try:
-                return {"priority": store.raise_priority(job_id)}
+                return {"priority": store.change_priority(job_id, action.step)}
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
 
