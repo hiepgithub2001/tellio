@@ -7,20 +7,21 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import OrderedDict
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.gzip import GZipMiddleware
 from PIL import Image
 from pydantic import BaseModel, Field
 
 from tellio.adapters.config import ROOT, load_config
-from tellio.adapters.ffmpeg import ffmpeg
 from tellio.film import generation, review
+from tellio.film.previews import encode_preview, prepared_preview
 from tellio.film.project import Project, identifier, object_hash, read, review_assets
 from tellio.film.web import system
 from tellio.kernel.paths import DATABASE, DISPATCH_LOG
@@ -28,10 +29,10 @@ from tellio.kernel.store import JobStore
 
 
 @lru_cache(maxsize=128)
-def image_preview(path, _version):
+def image_preview(path, _version, size=768):
     """Keep small review images in memory, keyed by the source file version."""
     with Image.open(path) as image:
-        image.thumbnail((768, 768), Image.Resampling.LANCZOS)
+        image.thumbnail((size, size), Image.Resampling.LANCZOS)
         buffer = BytesIO()
         image.convert("RGB").save(buffer, format="WEBP", quality=82)
         return buffer.getvalue()
@@ -39,6 +40,9 @@ def image_preview(path, _version):
 
 def video_preview(path, cache, fingerprint):
     """Create a small, seekable 480p copy for review playback."""
+    ready = prepared_preview(path)
+    if ready:
+        return ready
     version = path.stat()
     name = object_hash(["480p-v1", fingerprint, version.st_size, version.st_mtime_ns])
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -49,10 +53,7 @@ def video_preview(path, cache, fingerprint):
     with tempfile.NamedTemporaryFile(dir=cache, suffix=".part", delete=False) as file:
         temporary = Path(file.name)
     try:
-        ffmpeg("-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:480",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-maxrate", "1000k",
-               "-bufsize", "1600k", "-pix_fmt", "yuv420p", "-threads", "2", "-c:a", "aac",
-               "-b:a", "96k", "-movflags", "+faststart", "-f", "mp4", str(temporary))
+        encode_preview(path, temporary)
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -177,6 +178,52 @@ def other_jobs(store):
     return sorted(result, key=lambda item: item["id"])
 
 
+def job_page(items, story, episode, kind, limit, pages):
+    """Return one bounded page per status with counts and filter options."""
+    if limit is None:
+        return {"jobs": items}
+    facets = {
+        "stories": sorted({j["payload"].get("story") for j in items if j["payload"].get("story")}),
+        "episodes": sorted({j["payload"].get("episode") for j in items if j["payload"].get("episode")
+                            and (not story or j["payload"].get("story") == story)}),
+        "kinds": sorted({j["kind"] for j in items}),
+    }
+    filtered = [j for j in items if (not story or j["payload"].get("story") == story)
+                and (not episode or j["payload"].get("episode") == episode) and (not kind or j["kind"] == kind)]
+    counts, offsets, rows = {}, {}, []
+    for status in ("running", "failed", "pending", "done", "superseded"):
+        group = [j for j in filtered if ("superseded" if j["superseded"] else j["status"]) == status]
+        if status == "pending":
+            group.sort(key=lambda j: (-j["priority"], j["id"]))
+        counts[status] = len(group)
+        offsets[status] = min(max(0, pages.get(status, 0)), max(0, (len(group) - 1) // limit))
+        start = offsets[status] * limit
+        rows.extend(group[start:start + limit])
+    return {"jobs": rows, "counts": counts, "pages": offsets, "facets": facets,
+            "total": len(items), "filtered": len(filtered), "limit": limit}
+
+
+def episode_token(project, store):
+    """Fingerprint selections and queue changes without reading generation manifests."""
+    rows = store.db.execute(
+        "SELECT id,status,updated_at,blocked_reason FROM jobs WHERE "
+        "json_extract(payload,'$.story')=? AND json_extract(payload,'$.episode')=? ORDER BY id",
+        (project.story, project.episode))
+    jobs = [tuple(row) for row in rows]
+    dependencies = store.db.execute(
+        "SELECT DISTINCT parent.id,parent.status FROM jobs child JOIN json_each(child.depends_on) dep "
+        "JOIN jobs parent ON parent.id=dep.value WHERE json_extract(child.payload,'$.story')=? "
+        "AND json_extract(child.payload,'$.episode')=? ORDER BY parent.id",
+        (project.story, project.episode))
+    files = []
+    for path in sorted([project.folder / "episode.json", *project.folder.glob("scenes/*/shots/*/selection.json")]):
+        stat = path.stat()
+        files.append((str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino))
+    # Periodically recheck artifact availability and voice options.
+    review_token = object_hash([files, int(time.time() // 120)])
+    return object_hash([jobs, [tuple(row) for row in dependencies], review_token]), review_token
+
+
 def conditional_json(content, request):
     response = JSONResponse(content)
     etag = 'W/"' + hashlib.sha256(response.body).hexdigest() + '"'
@@ -279,8 +326,8 @@ class ReviewCompression(GZipMiddleware):
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
         if (scope["type"] == "http" and scope["method"] == "GET"
-                and ((path.startswith("/api/episodes/") and path.count("/") == 4)
-                     or path.startswith("/api/series/") or path == "/api/jobs")):
+                and ((path.startswith("/api/episodes/") and path.count("/") in (4, 5))
+                     or path.startswith("/api/series/") or path in ("/api/jobs", "/api/jobs/other"))):
             await super().__call__(scope, receive, send)
         else:
             await self.app(scope, receive, send)
@@ -370,6 +417,9 @@ def create_app(root=None, database=None, owner=None):
     app.add_middleware(ReviewCompression, minimum_size=2048, compresslevel=3)
     artifact_lock = Lock()
     video_lock = Lock()
+    snapshots = OrderedDict()
+    review_documents = OrderedDict()
+    snapshot_lock = Lock()
 
     @lru_cache(maxsize=16)
     def artifact_index(story, episode, _database_version):
@@ -469,15 +519,21 @@ def create_app(root=None, database=None, owner=None):
         return result
 
     @app.get("/api/jobs", dependencies=auth)
-    def studio_jobs(request: Request):
+    def studio_jobs(request: Request, story: str = "", episode: str = "", kind: str = "",
+                    limit: int | None = Query(None, ge=1, le=100),
+                    running: int = 0, failed: int = 0, pending: int = 0, done: int = 0, superseded: int = 0):
+        pages = dict(running=running, failed=failed, pending=pending, done=done, superseded=superseded)
         with JobStore(database) as store:
-            content = {"jobs": jobs_for_studio(root, store)}
+            content = job_page(jobs_for_studio(root, store), story, episode, kind, limit, pages)
         return conditional_json(content, request)
 
     @app.get("/api/jobs/other", dependencies=auth)
-    def other_studio_jobs(request: Request):
+    def other_studio_jobs(request: Request, story: str = "", episode: str = "", kind: str = "",
+                          limit: int | None = Query(None, ge=1, le=100),
+                          running: int = 0, failed: int = 0, pending: int = 0, done: int = 0, superseded: int = 0):
+        pages = dict(running=running, failed=failed, pending=pending, done=done, superseded=superseded)
         with JobStore(database) as store:
-            content = {"jobs": other_jobs(store)}
+            content = job_page(other_jobs(store), story, episode, kind, limit, pages)
         return conditional_json(content, request)
 
     @app.get("/api/jobs/system", dependencies=auth)
@@ -491,16 +547,30 @@ def create_app(root=None, database=None, owner=None):
         background_tasks.add_task(request_dispatch, database)
         return {"ok": True}
 
-    @app.get("/api/episodes/{story}/{episode}", dependencies=auth)
-    def overview(story: str, episode: str, request: Request):
+    def episode_snapshot(story, episode):
         p = project(story, episode)
         with JobStore(database) as store, p.lock():
-            state = p.state()
-            plan = read(p.plan_dir(state["version"]) / "episode.json")
-            shots = {f"{scene['id']}/{shot['id']}": p.selection(scene["id"], shot["id"])
-                     for scene in plan["scenes"] for shot in scene["shots"]}
-            plan = p.current_plan(plan=plan, selections=shots)
-            plan["assets"] = review_assets(plan)
+            token, review_token = episode_token(p, store)
+            cache_key = (story, episode, token)
+            document_key = (story, episode, review_token)
+            with snapshot_lock:
+                if cache_key in snapshots:
+                    snapshots.move_to_end(cache_key)
+                    return snapshots[cache_key]
+                document = review_documents.get(document_key)
+            if document is None:
+                state = p.state()
+                plan = read(p.plan_dir(state["version"]) / "episode.json")
+                shots = {f"{scene['id']}/{shot['id']}": p.selection(scene["id"], shot["id"])
+                         for scene in plan["scenes"] for shot in scene["shots"]}
+                plan = p.current_plan(plan=plan, selections=shots)
+                plan["assets"] = review_assets(plan)
+                document = {"plan": plan, "state": state, "shots": shots, "voice_options": review.voice_options()}
+                with snapshot_lock:
+                    review_documents[document_key] = document
+                    while len(review_documents) > 8:
+                        review_documents.popitem(last=False)
+            plan, state, shots = document["plan"], document["state"], document["shots"]
             definitions = {asset["id"]: asset for asset in plan["assets"]}
             jobs = []
             all_jobs = store.all()
@@ -527,11 +597,37 @@ def create_app(root=None, database=None, owner=None):
                     if job.kind == "film_keyframe":
                         item["generation_prompt"] = manifest.get("generation", {}).get("prompt")
                 jobs.append(item)
-            content = {"plan": plan, "state": state, "shots": shots, "jobs": jobs, "voice_options": review.voice_options()}
-        return conditional_json(content, request)
+            content = {**document, "token": token, "jobs": jobs}
+            with snapshot_lock:
+                snapshots[cache_key] = content
+                while len(snapshots) > 16:
+                    snapshots.popitem(last=False)
+        return content
+
+    @app.get("/api/episodes/{story}/{episode}", dependencies=auth)
+    def overview(story: str, episode: str, request: Request):
+        return conditional_json(episode_snapshot(story, episode), request)
+
+    @app.get("/api/episodes/{story}/{episode}/updates", dependencies=auth)
+    def overview_updates(story: str, episode: str, since: str):
+        with snapshot_lock:
+            previous = snapshots.get((story, episode, since))
+        current = episode_snapshot(story, episode)
+        if current["token"] == since:
+            return Response(status_code=304)
+        if previous is None:
+            return {"snapshot": current}
+        before = {job["id"]: job for job in previous["jobs"]}
+        after = {job["id"]: job for job in current["jobs"]}
+        return {"token": current["token"],
+                "changes": {key: value for key, value in current.items()
+                            if key not in ("jobs", "token") and value != previous[key]},
+                "jobs": [job for key, job in after.items() if job != before.get(key)],
+                "removed_jobs": sorted(before.keys() - after.keys())}
 
     @app.get("/api/episodes/{story}/{episode}/artifacts/{artifact_id}", dependencies=auth)
-    def artifact(story: str, episode: str, artifact_id: str, thumbnail: bool = False, quality: str = "original"):
+    def artifact(story: str, episode: str, artifact_id: str, thumbnail: bool = False,
+                 quality: str = "original", size: int = Query(768, ge=160, le=768)):
         p = project(story, episode)
         with artifact_lock:
             version = database_version()
@@ -549,14 +645,16 @@ def create_app(root=None, database=None, owner=None):
         if thumbnail and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
             stat = path.stat()
             try:
-                content = image_preview(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+                content = image_preview(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size), size)
             except OSError:
                 raise HTTPException(404, "Image preview unavailable") from None
             return Response(content, media_type="image/webp", headers=headers)
         if quality == "480p" and path.name in ("preview.mp4", "episode.mp4"):
             try:
-                with video_lock:
-                    preview = video_preview(path, database.parent / "film-review-cache", item["sha256"])
+                preview = prepared_preview(path)
+                if not preview:
+                    with video_lock:
+                        preview = video_preview(path, database.parent / "film-review-cache", item["sha256"])
                 return FileResponse(preview, media_type="video/mp4", headers=headers)
             except (OSError, subprocess.SubprocessError):
                 raise HTTPException(503, "480p preview unavailable. Select original quality.") from None

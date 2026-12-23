@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 from tellio.adapters.config import ROOT, load_config
+from tellio.film.previews import preview_path
 from tellio.film.project import (DELIVERY, immutable, is_narration, next_id, object_hash, read, review_assets, save,
                                  with_audio_line, with_chinese)
 
@@ -865,5 +866,7 @@ def cleanup(project, store, now=None):
                 path = project.path(item["path"])
                 if path not in keep and path.parent not in keep and path.suffix in (".mp4", ".png", ".jpg", ".wav") and path.exists():
                     path.unlink()
+                    if path.name == "preview.mp4":
+                        preview_path(path).unlink(missing_ok=True)
                     removed.append(str(Path(item["path"])))
         return removed

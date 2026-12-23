@@ -467,6 +467,18 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(response.headers["content-encoding"], "gzip")
         self.assertEqual(client.get("/api/episodes/story/0001",
                                     headers={**headers, "If-None-Match": response.headers["etag"]}).status_code, 304)
+        token = response.json()["token"]
+        updates = "/api/episodes/story/0001/updates"
+        self.assertEqual(client.get(updates, params={"since": token}, headers=headers).status_code, 304)
+        clip = self.jobs("film_clip")[0]
+        self.store.block(clip.id, "test resource limit")
+        delta = client.get(updates, params={"since": token}, headers=headers).json()
+        self.assertEqual(delta["changes"], {})
+        self.assertEqual([j["id"] for j in delta["jobs"]], [clip.id])
+        self.assertEqual(delta["jobs"][0]["blocked"], "test resource limit")
+        self.assertEqual(client.get(updates, params={"since": "expired"}, headers=headers).json()["snapshot"]["token"],
+                         delta["token"])
+        self.store.block(clip.id, None)
         for story, episode in (("story", "0002"), ("other", "0001")):
             project = Project(story, episode, self.project.root)
             source = self.root / "stories" / story / "chapters" / episode / "clean.txt"
@@ -489,6 +501,16 @@ class FilmTests(unittest.TestCase):
         jobs = {j["id"]: j for j in response.json()["jobs"]}
         self.assertEqual({(j["payload"]["story"], j["payload"]["episode"]) for j in jobs.values()},
                          {("story", "0001"), ("story", "0002"), ("other", "0001")})
+        page = client.get("/api/jobs?limit=1&story=story&episode=0001", headers=headers).json()
+        self.assertEqual(page["total"], len(jobs))
+        self.assertEqual(page["filtered"], sum(page["counts"].values()))
+        self.assertTrue(all(j["payload"]["story"] == "story" and j["payload"]["episode"] == "0001" for j in page["jobs"]))
+        self.assertLessEqual(len(page["jobs"]), 5)
+        self.assertIn("other", page["facets"]["stories"])
+        second = client.get("/api/jobs?limit=1&story=story&episode=0001&done=1", headers=headers).json()
+        self.assertEqual(second["pages"]["done"], 1)
+        self.assertNotEqual([j["id"] for j in page["jobs"] if j["status"] == "done"],
+                            [j["id"] for j in second["jobs"] if j["status"] == "done"])
         self.assertNotIn(manual, jobs)
         self.assertIn(film_upload, jobs)
         self.assertFalse(jobs[film_upload]["retryable"])
@@ -584,6 +606,9 @@ class FilmTests(unittest.TestCase):
         from io import BytesIO
         with Image.open(BytesIO(preview.content)) as image:
             self.assertEqual(image.size, (768, 432))
+        small = client.get(artifact + "?thumbnail=1&size=160", headers=headers)
+        with Image.open(BytesIO(small.content)) as image:
+            self.assertEqual(image.size, (160, 90))
         self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
 
     def test_episode_page_loads_after_a_done_jobs_output_is_deleted(self):
@@ -669,6 +694,13 @@ class FilmTests(unittest.TestCase):
         self.assertEqual((partial.status_code, partial.content), (206, response.content[:64]))
         self.assertEqual(partial.headers["etag"], response.headers["etag"])
         self.assertEqual(client.get(artifact, headers=headers).content, path.read_bytes())
+        from tellio.film.previews import prepare_preview, prepared_preview
+        prepare_preview(path)
+        prepared = prepared_preview(path)
+        self.assertIsNotNone(prepared)
+        self.assertIn("854x480", info(prepared))
+        with patch("tellio.film.web.app.encode_preview", side_effect=AssertionError("already prepared")):
+            self.assertEqual(client.get(artifact + "?quality=480p", headers=headers).content, prepared.read_bytes())
 
     def test_review_artifact_cache_tracks_wal_commits(self):
         self.prepare()

@@ -73,7 +73,8 @@
       .job .job-location button { padding: 4px 8px; font-size: .8rem; }
       .asset-usage { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
       .asset-usage button { font-size: .85rem; }
-      .shot:not([id^="shot-"]) { content-visibility: auto; contain-intrinsic-size: auto 450px; }
+      .shot { content-visibility: auto; contain-intrinsic-size: auto 850px; }
+      .shot-placeholder { min-height: 850px; }
       h1 {
         font-size: clamp(1.7rem, 4vw, 2.8rem);
         line-height: 1.1;
@@ -662,6 +663,7 @@
         jobsFilters = {story: "", episode: "", kind: ""},
         jobsTab = ["other", "system"].includes(readLocal("tellio-film:studio:jobs-tab")) ? readLocal("tellio-film:studio:jobs-tab") : "queue",
         jobLimits = {},
+        jobPage = null,
         seriesNames = {},
         catalog = null,
         catalogRequest = null,
@@ -1009,6 +1011,15 @@
         deferred.set(id, generate);
         return `<div data-deferred="${id}"></div>`;
       }
+      function shotDetail(id, name, title, generate, style = "") {
+        const key = viewKey("shot-detail:" + id + ":" + name);
+        const open = readLocal(key) === "open";
+        return `<details class="${style}" data-shot-detail="${esc(key)}" ${open ? "open" : ""}><summary>${esc(title)}</summary>${deferredContent(open, generate)}</details>`;
+      }
+      function pruneDeferred() {
+        const live = new Set([...$("#main").querySelectorAll("[data-deferred]")].map((node) => node.dataset.deferred));
+        for (const id of deferred.keys()) if (!live.has(id)) deferred.delete(id);
+      }
       function jobGroups(jobs) {
         return ["running", "failed", "pending", "done", "superseded"].map((status) => {
           const group = jobs.filter((j) => (j.superseded ? "superseded" : j.status) === status);
@@ -1016,12 +1027,12 @@
           const key = "tellio-film:studio:" + (jobsTab === "other" ? "other-jobs:" : "jobs:") + status;
           const saved = readLocal(key);
           const open = saved === null
-            ? group.length > 0 && ["running", "failed"].includes(status)
+            ? jobPage.counts[status] > 0 && ["running", "failed"].includes(status)
             : saved === "open";
-          const limit = jobLimits[status] || 50;
+          const count = jobPage.counts[status], page = jobPage.pages[status], limit = jobPage.limit;
           return `<details class="job-group" data-job-group="${esc(key)}" ${open ? "open" : ""}>
-            <summary><span class="job-status ${status}">${labels[status]}</span> <small>${group.length} ${group.length === 1 ? "job" : "jobs"}</small></summary>
-            ${deferredContent(open, () => (group.slice(0, limit).map((j) => `<div class="job">
+            <summary><span class="job-status ${status}">${labels[status]}</span> <small>${count} ${count === 1 ? "job" : "jobs"}</small></summary>
+            ${deferredContent(open, () => (group.map((j) => `<div class="job">
               <b>#${j.id} ${esc(j.kind)}</b> · ${jobStatus(j, labels[status])}<br>
               <div class="job-location"><small>${esc([seriesNames[j.payload.story] || j.payload.story,
                 j.other ? j.payload.chapters : "Chapter " + j.payload.episode, "Priority " + j.priority].filter(Boolean).join(" · "))}</small>
@@ -1035,7 +1046,7 @@
               ${j.status === "pending" && !j.superseded ? btn("Priority +1", "studio-priority", `data-job="${j.id}" data-step="1"`) +
                 (j.priority > 0 ? btn("Priority −1", "studio-priority", `data-job="${j.id}" data-step="-1"`) : "") : ""}
             </div>`).join("") || '<p class="muted">No jobs with this status.</p>') +
-            (group.length > limit ? btn(`Show more (${group.length - limit} remaining)`, "more-jobs", `data-status="${status}"`) : ""))}
+            (count > limit ? `<div class="actions">${page ? btn("Previous", "page-jobs", `data-status="${status}" data-page="${page - 1}"`) : ""}<small>${page * limit + 1}–${page * limit + group.length} of ${count}</small>${(page + 1) * limit < count ? btn("Next", "page-jobs", `data-status="${status}" data-page="${page + 1}"`) : ""}</div>` : ""))}
           </details>`;
         }).join("");
       }
@@ -1087,29 +1098,24 @@
           section("Other Tellio processes", "processes", info.processes?.length ?? "?", others);
       }
       function renderStudioJobs() {
+        shotObserver?.disconnect();
         deferred = new Map();
         if (jobsTab === "system") { renderSystemJobs(); return; }
         const other = jobsTab === "other";
-        const stories = [...new Set(studioJobs.map((j) => j.payload.story))].sort();
-        const episodes = [...new Set(studioJobs.filter((j) => !jobsFilters.story || j.payload.story === jobsFilters.story)
-          .map((j) => j.payload.episode))].sort();
-        const kinds = [...new Set(studioJobs.map((j) => j.kind))].sort();
+        if (!jobPage) return;
+        const {stories, episodes, kinds} = jobPage.facets;
         const select = (field, title, options) => `<label>${title}<select data-job-filter="${field}">
           <option value="">All ${title.toLowerCase()}</option>
           ${options.map(([value, name]) => `<option value="${esc(value)}" ${jobsFilters[field] === value ? "selected" : ""}>${esc(name)}</option>`).join("")}
           </select></label>`;
-        const filtered = studioJobs.filter((j) =>
-          (!jobsFilters.story || j.payload.story === jobsFilters.story) &&
-          (!jobsFilters.episode || j.payload.episode === jobsFilters.episode) &&
-          (!jobsFilters.kind || j.kind === jobsFilters.kind));
         $("#main").innerHTML = `<div class="scene-head"><h1>Production jobs</h1>${btn("Dispatch queued jobs", "studio-dispatch", "", true)}</div>
           ${jobsTabs()}
           <div class="job-filters">
           ${select("story", "Series", stories.map((s) => [s, seriesNames[s] || s]))}
           ${other ? "" : select("episode", "Chapters", episodes.map((e) => [e, e]))}
           ${select("kind", "Job types", kinds.map((k) => [k, k]))}
-          </div><p class="muted">${filtered.length} of ${studioJobs.length} ${other ? "jobs the film Studio did not create" : "film jobs"}</p>
-          <section class="panel">${jobGroups(filtered)}</section>`;
+          </div><p class="muted">${jobPage.filtered} of ${jobPage.total} ${other ? "jobs the film Studio did not create" : "film jobs"}</p>
+          <section class="panel">${jobGroups(studioJobs)}</section>`;
       }
       async function refreshStudioJobs(force = false) {
         if (!force && (refreshRequest || busy || document.hidden)) return;
@@ -1119,12 +1125,15 @@
         try {
           const headers = !force && jobsEtag ? {"If-None-Match": jobsEtag} : {};
           const tab = jobsTab;
-          const response = await request(tab === "system" ? "/api/jobs/system" : tab === "other" ? "/api/jobs/other" : "/api/jobs", {headers, signal: controller.signal});
+          const query = new URLSearchParams({...jobsFilters, ...jobLimits, limit: 50});
+          const url = tab === "system" ? "/api/jobs/system" :
+            (tab === "other" ? "/api/jobs/other" : "/api/jobs") + "?" + query;
+          const response = await request(url, {headers, signal: controller.signal});
           if (response.status === 304) return;
           const result = await response.json();
           if (!jobsView || controller.signal.aborted || tab !== jobsTab) return;
           if (tab === "system") systemInfo = result;
-          else studioJobs = result.jobs;
+          else { studioJobs = result.jobs; jobPage = result; jobLimits = result.pages; }
           jobsEtag = response.headers.get("ETag") || "";
           renderStudioJobs();
         } catch (error) {
@@ -1211,7 +1220,7 @@
         } else {
           content += `<h3>Location reference</h3>${front || waiting(current)}`;
         }
-        content += `${jobMeta(current)}<details><summary>Reference prompt</summary><p class="muted">${esc(asset.prompt)}</p></details>`;
+        content += jobMeta(current) + shotDetail("asset-" + asset.id, "reference-prompt", "Reference prompt", () => `<p class="muted">${esc(asset.prompt)}</p>`);
         if ((character || narrator) && selected.version)
           content += `<label>Voice (used at once)<select id="voice-${asset.id}">${data.voice_options.map((v) => `<option ${v === voice ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
         if (ready) {
@@ -1226,6 +1235,7 @@
       function shotReferences(current, shot, sel, id) {
         const selected = sel.reference_assets || shot.assets;
         const refs = current?.references || [];
+        return shotDetail(id, "references", "Reference images and generation prompt", () => {
         const previews = refs
           .map(
             (r) =>
@@ -1251,7 +1261,8 @@
               `<label><input type="checkbox" data-reference-shot="${id}" value="${esc(a.id)}" ${selected.includes(a.id) ? "checked" : ""}> ${esc(a.name || a.id)}</label>`,
           )
           .join("");
-        return `<details><summary>Reference images and generation prompt</summary>${deferredContent(false, () => `<div class="comparison reference-previews">${previews}</div>`)}${current?.generation_prompt ? `<p class="muted" style="white-space:pre-wrap">${esc(current.generation_prompt)}</p>` : ""}${!sel.still_approved && current?.status === "done" ? `<h3>References for the next candidate</h3><p class="muted">Changes apply when you request a new still.</p><div class="actions">${options}</div>` : ""}</details>`;
+        return `<div class="comparison reference-previews">${previews}</div>${current?.generation_prompt ? `<p class="muted" style="white-space:pre-wrap">${esc(current.generation_prompt)}</p>` : ""}${!sel.still_approved && current?.status === "done" ? `<h3>References for the next candidate</h3><p class="muted">Changes apply when you request a new still.</p><div class="actions">${options}</div>` : ""}`;
+        });
       }
       function delivery(shot, sel) {
         return (sel && sel.delivery) || shot.delivery || "speech";
@@ -1327,7 +1338,7 @@
         const scene = sceneList().find((s) => s.id === e.scene);
         const shot = scene?.shots.find((x) => `${scene.id}/${x.id}` === e.id);
         const m = shot && data.shots[e.id] ? findMedia(shotJobs(scene, shot).k, ".png") : null;
-        const thumb = m ? `<img src="${base}/artifacts/${m.id}?thumbnail=1" alt="" decoding="async">` : '<span class="moment-blank"></span>';
+        const thumb = m ? `<img src="${base}/artifacts/${m.id}?thumbnail=1&size=160" alt="" loading="lazy" decoding="async">` : '<span class="moment-blank"></span>';
         return `${thumb}<span><b>${esc(e.id)}</b> [${esc(momentTag(e.status))}] ${esc(momentGist(e.still))}</span>`;
       }
       function earlierMoments(sceneId, shot) {
@@ -1342,19 +1353,30 @@
       }
       function momentPicker(inputId, sceneId, shot, all = false, current = continuesFrom(sceneId, shot), original = current) {
         // A Continues-from choice with each earlier shot's still: a hidden input (value "" = new moment) and a list.
-        const earlier = earlierMoments(sceneId, shot);
-        const shown = all ? earlier : earlier.filter((e, i) => i < 3 || e.id === current);
-        const chosen = earlier.find((e) => e.id === current);
-        const row = (e) => `<button type="button" class="moment${e.id === current ? " chosen" : ""}" data-action="moment-pick" data-input="${esc(inputId)}" data-value="${esc(e.id)}">${momentRow(e)}</button>`;
-        const more = earlier.length - shown.length;
-        return `<details class="moment-picker" id="${esc(inputId)}-picker" data-shot="${esc(sceneId + "/" + shot.id)}" data-all="${all ? 1 : 0}">
+        const revision = data.shots[sceneId + "/" + shot.id]?.revision;
+        const draft = draftKey(inputId, revision);
+        current = readLocal(draft) ?? current;
+        const key = viewKey("moment:" + inputId + ":" + revision);
+        const open = readLocal(key) === "open";
+        const [earlierSceneId, earlierShotId] = current.split("/");
+        const earlierScene = sceneList().find((s) => s.id === earlierSceneId);
+        const earlierShot = earlierScene?.shots.find((s) => s.id === earlierShotId);
+        const chosen = earlierShot ? {id: current, scene: earlierSceneId, still: earlierShot.still,
+          status: continuityStatus(earlierScene, earlierShot)} : null;
+        return `<details class="moment-picker" id="${esc(inputId)}-picker" data-shot="${esc(sceneId + "/" + shot.id)}" data-all="${all ? 1 : 0}" data-shot-detail="${esc(key)}" ${open ? "open" : ""}>
           <summary>${chosen ? momentRow(chosen) : '<span class="moment-blank"></span><span><b>New moment</b> · does not continue an earlier shot</span>'}</summary>
-          <input type="hidden" id="${esc(inputId)}" value="${esc(current)}" data-current="${esc(original)}">
-          <div class="moment-list">
+          <input type="hidden" id="${esc(inputId)}" value="${esc(current)}" data-draft="${esc(draft)}" data-current="${esc(original)}">
+          ${deferredContent(open || all, () => {
+            const earlier = earlierMoments(sceneId, shot);
+            const shown = all ? earlier : earlier.filter((e, i) => i < 3 || e.id === current);
+            const row = (e) => `<button type="button" class="moment${e.id === current ? " chosen" : ""}" data-action="moment-pick" data-input="${esc(inputId)}" data-value="${esc(e.id)}">${momentRow(e)}</button>`;
+            const more = earlier.length - shown.length;
+            return `<div class="moment-list">
             <button type="button" class="moment${current ? "" : " chosen"}" data-action="moment-pick" data-input="${esc(inputId)}" data-value=""><span class="moment-blank"></span><span><b>New moment</b></span></button>
             ${shown.map(row).join("")}
             ${more ? `<button type="button" class="moment-more" data-action="moment-more" data-input="${esc(inputId)}" data-scene="${esc(sceneId)}" data-shot="${esc(shot.id)}">Earlier shots… (${more})</button>` : ""}
-          </div></details>`;
+          </div>`;
+          })}</details>`;
       }
       // "Earlier shots…" in a Continues-from list: list every earlier shot and keep the choice made before.
       document.addEventListener("focusin", (e) => {
@@ -1416,10 +1438,10 @@
         const notes = data.state.reviews.filter((event) => event.verdict === `screenplay-feedback:${scene.id}/${shot.id}`);
         return `<article class="plan-shot" id="plan-shot-${id}"><div class="plan-shot-head"><h3>Shot ${esc(shot.id)} · ${shot.seconds}s</h3>${planEditIcon("seconds", ids)}</div>
           ${shotPlanFields(scene, shot, sel, shotJobs(scene, shot).a)}
-          <details ${planDetails(id + "-feedback")}><summary>Screenplay feedback${notes.length ? ` (${notes.length})` : ""}</summary>
+          ${shotDetail("plan-" + id, "feedback", "Screenplay feedback" + (notes.length ? ` (${notes.length})` : ""), () => `
             ${notes.map((note) => `<p>${esc(note.feedback)}<br><small>${new Date(note.at * 1000).toLocaleString()}</small></p>`).join("")}
             ${textInput(prefix + "feedback", "Feedback for the screenplay author", sel.revision)}
-            ${btn("Save feedback", "plan-feedback", ids)}</details></article>`;
+            ${btn("Save feedback", "plan-feedback", ids)}`)}</article>`;
       }
       function openPlanEditor(detail, field) {
         const scene = sceneList().find((scene) => scene.id === detail.scene);
@@ -1551,7 +1573,7 @@
         return $("header").getBoundingClientRect().bottom + 12;
       }
       function seekReview(id) {
-        const target = id ? document.getElementById(id) : $(".scene-toolbar");
+        const target = id ? hydrateShot(document.getElementById(id)) : $(".scene-toolbar");
         if (!target) return;
         $(".review-target")?.classList.remove("review-target");
         if (id) target.classList.add("review-target");
@@ -1583,11 +1605,11 @@
       function versionComparison(scene, shot, k, v) {
         const candidates = previousCandidates(scene, shot, k, v);
         if (!candidates.length) return "";
-        const first = candidates[0], video = first.kind === "film_check";
-        return `<details class="review-history"><summary>Compare versions (${candidates.length})</summary>
+        const first = candidates.find((j) => String(j.id) === readLocal(viewKey("compare:" + scene.id + "/" + shot.id))) || candidates[0], video = first.kind === "film_check";
+        return shotDetail(scene.id + "-" + shot.id, "compare", `Compare versions (${candidates.length})`, () => `
           <label>Previous candidate<select data-compare-scene="${scene.id}" data-compare-shot="${shot.id}">
-          ${candidates.map((j) => `<option value="${j.id}">${j.kind === "film_check" ? "Video" : "Still"} · ${esc(versionLabel(j))}</option>`).join("")}</select></label>
-          ${deferredContent(false, () => `<div id="compare-${scene.id}-${shot.id}">${versionPair(first, video ? v : k, video ? ".mp4" : ".png")}</div>`)}</details>`;
+          ${candidates.map((j) => `<option value="${j.id}" ${j.id === first.id ? "selected" : ""}>${j.kind === "film_check" ? "Video" : "Still"} · ${esc(versionLabel(j))}</option>`).join("")}</select></label>
+          <div id="compare-${scene.id}-${shot.id}">${versionPair(first, video ? v : k, video ? ".mp4" : ".png")}</div>`, "review-history");
       }
       function shotCard(scene, shot) {
         const { sel, k, v, c, a } = shotJobs(scene, shot);
@@ -1598,7 +1620,7 @@
         const priorVideo = media(prior, ".mp4");
         const stage = shotStage(scene, shot), id = `${scene.id}-${shot.id}`;
         const tag = { approved: "Video approved", video: "Video review", still: "Storyboard review", generating: "In production" }[stage];
-        let body = `<article class="panel shot${reviewCursor?.scene === scene.id && reviewCursor?.shot === shot.id ? " review-target" : ""}" id="shot-${id}">
+        let body = `<article class="panel shot${reviewCursor?.scene === scene.id && reviewCursor?.shot === shot.id ? " review-target" : ""}" id="shot-${id}" data-selection-revision="${sel.revision}">
           <div class="plan-shot-head"><h3>Shot ${shot.id} · ${shot.seconds}s</h3>${planEditIcon("seconds", ids)}</div><span class="status ${sel.take_approved ? "good" : ""}">${tag} · ${sel.version}/${sel.keyframe}/${sel.take}${sel.audio_revision ? " · Audio " + esc(sel.audio_revision) : ""}</span>`;
         if (sel.still_approved) {
           body += `<div class="shot-media"><div><h4>Approved still</h4>${img || waiting(k)}${img ? jobMeta(k) : ""}</div>
@@ -1611,15 +1633,15 @@
         body += `${shotReferences(k, shot, sel, id)}${shotPlanFields(scene, shot, sel, a, true)}
           ${media(a, ".wav") || waiting(a)}${a?.status === "done" ? `<small>Voice ${Number(a.duration || 0).toFixed(1)}s</small>` : ""}`;
         if (!shot.speaker && data.state.assets.narrator?.approved) {
-          body += `<details><summary>Edit narration only · keep image and video</summary>
+          body += shotDetail(id, "narration", "Edit narration only · keep image and video", () => `
             <label>Vietnamese narration<textarea ${draftAttrs("narration-" + id, sel.revision)}>${esc(draftValue("narration-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
-            ${btn("Save narration", "narration", ids, true)}</details>`;
+            ${btn("Save narration", "narration", ids, true)}`);
         }
         if (shot.speaker && delivery(shot, sel) === "thought") {
-          body += `<details><summary>Edit thought only · keep image and video</summary>
+          body += shotDetail(id, "thought", "Edit thought only · keep image and video", () => `
             <label>Vietnamese thought<textarea ${draftAttrs("thought-" + id, sel.revision)}>${esc(draftValue("thought-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
             <label>Mandarin translation<textarea ${draftAttrs("thought-zh-" + id, sel.revision)}>${esc(draftValue("thought-zh-" + id, sel.revision, shot.dialogue_zh || sel.dialogue_zh || ""))}</textarea></label>
-            ${btn("Save thought", "thought", ids, true)}</details>`;
+            ${btn("Save thought", "thought", ids, true)}`);
         }
         if (stage === "still") {
           body += `<label><input type="checkbox" class="still-check" ${ids}> Select still for scene approval</label>
@@ -1633,23 +1655,23 @@
             ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}${upscaleStatus(sel, scene, shot, ids)}`;
         }
         if (sel.still_approved) {   // while the video is made, reviewed, failed or even approved
-          body += `<details><summary>Redo still · pick the moment, a new still to review, then a new video from it</summary>
+          body += shotDetail(id, "redo", "Redo still · pick the moment, a new still to review, then a new video from it", () => `
             <label>Instruction for the next still<small class="hint">Use when the video cannot be right because the still is wrong (layout, facing, a missing prop). Describe the picture you want.</small>${textInput("redo-" + id, "e.g. Hạ Tưởng sits square at the middle of the desk's front edge, his chair back parallel to it", sel.revision)}</label>
             <div class="field-label">Continues from (its approved still goes to Flow with this one)${momentPicker("redo-continues-" + id, scene.id, shot)}</div>
-            ${btn("Redo still", "still-redo", ids)}</details>`;
+            ${btn("Redo still", "still-redo", ids)}`);
         }
-        body += `<details><summary>Revise storyboard, duration or dialogue</summary>
+        body += shotDetail(id, "revise", "Revise storyboard, duration or dialogue", () => `
           ${textInput("revise-" + id, "Reason for revision", sel.revision)}
           <label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" ${draftAttrs("seconds-" + id, sel.revision)} value="${esc(draftValue("seconds-" + id, sel.revision, shot.seconds))}"></label>
           <label>Dialogue<textarea ${draftAttrs("dialogue-" + id, sel.revision)}>${esc(draftValue("dialogue-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
           <label>Spoken by<select id="speaker-${id}">${speakerOptions(shot.speaker)}</select></label>
           <label>Line is<select id="revise-delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>
           <div class="field-label">Continues from${momentPicker("revise-continues-" + id, scene.id, shot)}</div>
-          ${btn("Save revision", "revise", ids)}</details>`;
+          ${btn("Save revision", "revise", ids)}`);
         body += versionComparison(scene, shot, k, v);
         if (sel.reviews.length) {
-          body += `<details><summary>Review history (${sel.reviews.length})</summary>${sel.reviews.map((r) =>
-            `<p><b>${esc(labels[r.verdict.split(":").at(-1)] || r.verdict)}</b> ${esc(r.feedback)} <small>${new Date(r.at * 1000).toLocaleString()}</small></p>`).join("")}</details>`;
+          body += shotDetail(id, "history", `Review history (${sel.reviews.length})`, () => `${sel.reviews.map((r) =>
+            `<p><b>${esc(labels[r.verdict.split(":").at(-1)] || r.verdict)}</b> ${esc(r.feedback)} <small>${new Date(r.at * 1000).toLocaleString()}</small></p>`).join("")}`);
         }
         return body + "</article>";
       }
@@ -1680,11 +1702,115 @@
               '<p class="muted">No shots waiting for approval in this episode.</p>') :
             sceneSection(scene, visible, ready, remaining)}`;
       }
+      const cardVersions = new WeakMap();
+      const slotVersions = new Map();
+      const cardHeights = new Map();
+      const shotObserver = typeof IntersectionObserver === "undefined" ? null :
+        new IntersectionObserver((entries) => {
+          for (const entry of entries) if (entry.isIntersecting) hydrateShot(entry.target);
+        }, {rootMargin: "700px"});
+      function shotSlot(scene, shot) {
+        const id = `shot-${scene.id}-${shot.id}`;
+        const criteria = {scene: scene.id, shot: shot.id};
+        const jobs = ["film_keyframe", "film_clip", "film_check", "film_voice", "film_upscale"]
+          .flatMap((kind) => jobIndex.get(jobBucket(kind, criteria)) || []);
+        const version = JSON.stringify([base, shot, data.shots[scene.id + "/" + shot.id], jobs, data.state.assets, data.plan.assets]);
+        slotVersions.set(id, version);
+        const height = cardHeights.get(base + "/" + id);
+        return `<article class="panel shot shot-placeholder" id="${id}" data-scene="${scene.id}" data-shot="${shot.id}" ${height ? `style="min-height:${height}px"` : ""}><h3>Shot ${shot.id} · ${shot.seconds}s</h3><small>Loading review…</small></article>`;
+      }
+      function hydrateShot(slot) {
+        if (!slot?.isConnected || !slot.classList.contains("shot-placeholder")) return slot;
+        shotObserver?.unobserve(slot);
+        const scene = sceneList().find((s) => s.id === slot.dataset.scene);
+        const shot = scene?.shots.find((s) => s.id === slot.dataset.shot);
+        if (!shot) return slot;
+        const template = document.createElement("template");
+        template.innerHTML = shotCard(scene, shot);
+        const card = template.content.firstElementChild;
+        cardVersions.set(card, slotVersions.get(slot.id));
+        const anchor = visibleReviewAnchor();
+        slot.replaceWith(card);
+        if (anchor && anchor.id !== card.id) {
+          const target = document.getElementById(anchor.id);
+          if (target) window.scrollBy({top: target.getBoundingClientRect().top - anchor.top, behavior: "instant"});
+        }
+        return card;
+      }
+      function reconcileChildren(parent, children) {
+        children.forEach((child, index) => {
+          if (parent.children[index] !== child) parent.insertBefore(child, parent.children[index] || null);
+        });
+        while (parent.children.length > children.length) parent.lastElementChild.remove();
+      }
+      function renderInboxDOM(body) {
+        const main = $("#main"), template = document.createElement("template");
+        template.innerHTML = body;
+        const existing = new Map([...main.querySelectorAll("section.scene[data-scene-key]")].map((section) => [section.dataset.sceneKey, section]));
+        const oldCards = new Map([...main.querySelectorAll("article[id^='shot-']")].map((card) => [card.id, card]));
+        const changedCards = [];
+        shotObserver?.disconnect();
+        const children = [...template.content.children].map((next, index) => {
+          const previous = existing.get(next.dataset.sceneKey);
+          if (!previous) {
+            const current = main.children[index];
+            return current && current.outerHTML === next.outerHTML ? current : next;
+          }
+          const grid = previous.querySelector(".grid"), newGrid = next.querySelector(".grid");
+          const cards = [...newGrid.children].map((slot) => {
+            const old = oldCards.get(slot.id);
+            if (!old || !cardVersions.has(old)) return slot;
+            if (cardVersions.get(old) === slotVersions.get(slot.id)) return old;
+            const height = old.getBoundingClientRect().height;
+            if (height) {
+              cardHeights.set(base + "/" + slot.id, height);
+              slot.style.minHeight = height + "px";
+            }
+            changedCards.push({slot, old});
+            return slot;
+          });
+          if (previous.firstElementChild.outerHTML !== next.firstElementChild.outerHTML)
+            previous.firstElementChild.replaceWith(next.firstElementChild);
+          reconcileChildren(grid, cards);
+          const oldEmpty = previous.querySelector(":scope > p"), newEmpty = next.querySelector(":scope > p");
+          if (oldEmpty && !newEmpty) oldEmpty.remove();
+          if (!oldEmpty && newEmpty) previous.append(newEmpty);
+          return previous;
+        });
+        reconcileChildren(main, children);
+        for (const {slot, old} of changedCards) {
+          const card = hydrateShot(slot);
+          if (card.dataset.selectionRevision !== old.dataset.selectionRevision) continue;
+          const key = (control) => control.id || (control.dataset.referenceShot ? "ref:" + control.value :
+            control.classList.contains("still-check") ? "still-check" : null);
+          const values = new Map([...old.querySelectorAll('select, input[type="checkbox"]')]
+            .filter((control) => key(control)).map((control) => [key(control), control]));
+          for (const control of card.querySelectorAll('select, input[type="checkbox"]')) {
+            const previous = values.get(key(control));
+            if (!previous) continue;
+            if (control.type === "checkbox") control.checked = previous.checked;
+            else if ([...control.options].some((option) => option.value === previous.value)) control.value = previous.value;
+          }
+        }
+        for (const card of main.querySelectorAll(".shot-placeholder")) {
+          if (shotObserver) shotObserver.observe(card);
+          else hydrateShot(card);
+        }
+        // Mount the initial visible cards before the next paint; the observer handles the rest.
+        for (const card of main.querySelectorAll(".shot-placeholder")) {
+          const rect = card.getBoundingClientRect();
+          if (rect.bottom >= 0 && rect.top <= window.innerHeight + 700) hydrateShot(card);
+        }
+        for (const card of main.querySelectorAll("article.shot")) {
+          card.classList.toggle("review-target", card.id === `shot-${reviewCursor?.scene}-${reviewCursor?.shot}`);
+        }
+        pruneDeferred();
+      }
       function sceneSection(scene, visible, ready, remaining) {
-        return `<section class="scene"><div class="scene-head"><div><h2>${esc(scene.id)} · ${esc(scene.title)}</h2>
+        return `<section class="scene" data-scene-key="${esc(scene.id)}"><div class="scene-head"><div><h2>${esc(scene.id)} · ${esc(scene.title)}</h2>
           <small>${visible.length}/${scene.shots.length} shots shown · ${ready} ready in scene · ${remaining} ready in episode</small></div>
           ${visible.some((shot) => shotStage(scene, shot) === "still") ? btn("Approve selected stills", "batch", `data-scene="${scene.id}"`, true) : ""}</div>
-          <div class="grid">${visible.map((shot) => shotCard(scene, shot)).join("")}</div>
+          <div class="grid">${visible.map((shot) => shotSlot(scene, shot)).join("")}</div>
           ${visible.length ? "" : '<p class="muted">No shots match this filter in the selected scene.</p>'}</section>`;
       }
       function qualityPicker() {
@@ -1693,7 +1819,7 @@
           ${Object.entries(options).map(([key, name]) => `<option value="${key}" ${quality === key ? "selected" : ""}>${name}</option>`).join("")}</select></label>`;
       }
       function render() {
-        deferred = new Map();
+        slotVersions.clear();
         if (jobsView) { renderStudioJobs(); return; }
         if (seriesTab) { renderCatalog(); return; }
         if (!data) return;
@@ -1743,7 +1869,12 @@
         if (tab === "final") {
           body += `<section class="panel"><h2>Final episode</h2>${exportVideo || waiting(exportJob)}${media(exportJob, ".srt")} ${exportVideo ? uploadPanel(state.export) : ""}<p class="muted">The export contains only individually approved video takes. Return to the scene to revise a shot.</p></section>`;
         }
-        $("#main").innerHTML = body;
+        if (tab === "inbox" && state.approved && visualRefs.every((a) => a.approved)) renderInboxDOM(body);
+        else {
+          shotObserver?.disconnect();
+          $("#main").innerHTML = body;
+          pruneDeferred();
+        }
       }
       async function refresh(force = false, advance = null, focusShot = null) {
         if (jobsView) { await refreshStudioJobs(force); return; }
@@ -1757,14 +1888,22 @@
         refreshRequest = controller;
         try {
           const headers = !force && etag ? { "If-None-Match": etag } : {};
-          const response = await request(base, { headers, signal: controller.signal });
+          const delta = !force && data?.token;
+          const response = await request(delta ? base + "/updates?since=" + encodeURIComponent(data.token) : base,
+            { headers, signal: controller.signal });
           if (response.status === 304) return;
           const result = await response.json();
           if (controller.signal.aborted || (!force && (busy || editing || document.activeElement?.dataset.draft ||
             playbackActive() || $("#zoom").open || $("#screenplay-editor").open))) return;
           etag = response.headers.get("ETag") || "";
           const anchor = !advance && tab === "inbox" ? visibleReviewAnchor() : null;
-          data = result;
+          if (!delta || result.snapshot) data = result.snapshot || result;
+          else {
+            const jobs = new Map(data.jobs.map((job) => [job.id, job]));
+            result.removed_jobs.forEach((id) => jobs.delete(id));
+            result.jobs.forEach((job) => jobs.set(job.id, job));
+            data = {...data, ...result.changes, token: result.token, jobs: [...jobs.values()].sort((a, b) => a.id - b.id)};
+          }
           indexJobs();
           let next = advance ? nextReview(advance) : null;
           if (focusShot && tab === "inbox") {
@@ -1809,6 +1948,8 @@
         $("#episode").value = current;
       }
       function renderCatalog() {
+        shotObserver?.disconnect();
+        deferred = new Map();
         if (!catalog) return;
         const title = $("#series").selectedOptions[0]?.textContent || "";
         const tabs = [["chapters", "Chapters"], ["characters", "Characters"], ["locations", "Locations"], ["voices", "Voices"]];
@@ -1989,6 +2130,9 @@
             placeholder.outerHTML = generate();
           }
         }
+        if (group.dataset.shotDetail && group.isConnected) {
+          writeLocal(group.dataset.shotDetail, group.open ? "open" : "closed");
+        }
         if (group.dataset.jobGroup && group.isConnected) {
           writeLocal(group.dataset.jobGroup, group.open ? "open" : "closed");
         }
@@ -1999,7 +2143,8 @@
       document.addEventListener("input", (e) => {
         const control = e.target;
         if (control.dataset.draft) writeLocal(control.dataset.draft, control.value);
-        if (control.matches('input[type="checkbox"], select[id^="voice-"]')) editing = true;
+        if (control.matches('input[type="checkbox"], select[id^="voice-"]') ||
+            control.closest('article.shot') && control.matches('select, textarea, input')) editing = true;
       });
       $("#main").onchange = (e) => {
         const control = e.target;
@@ -2007,7 +2152,7 @@
           jobsFilters[control.dataset.jobFilter] = control.value;
           if (control.dataset.jobFilter === "story") jobsFilters.episode = "";
           jobLimits = {};
-          renderStudioJobs();
+          refreshStudioJobs(true);
           return;
         }
         if (control.id?.startsWith("voice-") && control.tagName === "SELECT") {
@@ -2044,6 +2189,7 @@
           const { k, v } = shotJobs(scene, shot);
           const previous = data.jobs.find((j) => j.id === Number(control.value));
           if (!previous) return;
+          writeLocal(viewKey("compare:" + scene.id + "/" + shot.id), String(previous.id));
           const video = previous.kind === "film_check";
           stopClip();
           document.getElementById(`compare-${scene.id}-${shot.id}`).innerHTML = versionPair(previous, video ? v : k, video ? ".mp4" : ".png");
@@ -2078,15 +2224,14 @@
           else if (d.action === "jobs-tab") {
             jobsTab = d.tab;
             writeLocal("tellio-film:studio:jobs-tab", jobsTab);
-            studioJobs = []; systemInfo = null; jobsEtag = ""; jobLimits = {};
+            studioJobs = []; jobPage = null; systemInfo = null; jobsEtag = ""; jobLimits = {};
             jobsFilters = {story: "", episode: "", kind: ""};
             $("#main").innerHTML = "<p>Loading jobs…</p>";
             refreshStudioJobs(true);
           }
-          else if (d.action === "more-jobs") {
-            jobLimits[d.status] = (jobLimits[d.status] || 50) + 50;
-            writeLocal("tellio-film:studio:jobs:" + d.status, "open");
-            renderStudioJobs();
+          else if (d.action === "page-jobs") {
+            jobLimits[d.status] = Number(d.page);
+            refreshStudioJobs(true);
           } else if (d.action === "job-chapter" && !busy) {
             openJobChapter(d.job);
           }
@@ -2100,11 +2245,15 @@
           if (!shot) return;
           const value = d.action === "moment-pick" ? d.value : input.value;
           const all = d.action === "moment-more" || picker.dataset.all === "1";
+          writeLocal(input.dataset.draft, value);
+          writeLocal(picker.dataset.shotDetail, d.action === "moment-more" ? "open" : "closed");
+          editing = true;
           const holder = document.createElement("div");
           holder.innerHTML = momentPicker(d.input, sceneId, shot, all, value, input.dataset.current);
           const fresh = holder.firstElementChild;
           fresh.open = d.action === "moment-more";
           picker.replaceWith(fresh);
+          pruneDeferred();
           return;
         }
         if (d.action === "series-tab") {
@@ -2206,7 +2355,7 @@
           case "still-approve":
             post(`/scenes/${d.scene}/approve-stills`, {
               reviews: [{ shot: d.shot, expected_revision: Number(d.revision), verdict: "approve" }],
-            }, { clear: ["still-" + id], advance: detail });
+            }, { clear: ["still-" + id, "still-continues-" + id], advance: detail });
             break;
           case "still-reject":
             post(`/scenes/${d.scene}/approve-stills`, {
@@ -2215,15 +2364,14 @@
                   ...detail,
                   verdict: "reject",
                   feedback: $("#still-" + id).value,
-                  reference_assets: [
-                    ...document.querySelectorAll(
-                      `[data-reference-shot="${id}"]:checked`,
-                    ),
-                  ].map((x) => x.value),
+                  reference_assets: document.querySelector(`[data-reference-shot="${id}"]`)
+                    ? [...document.querySelectorAll(`[data-reference-shot="${id}"]:checked`)].map((x) => x.value)
+                    : (data.shots[d.scene + "/" + d.shot].reference_assets ||
+                      sceneList().find((scene) => scene.id === d.scene).shots.find((shot) => shot.id === d.shot).assets),
                   continues_from: changedLink(id),
                 },
               ],
-            }, { clear: ["still-" + id] });
+            }, { clear: ["still-" + id, "still-continues-" + id] });
             break;
           case "still-redo":
             if (!$("#redo-" + id).value.trim() && changedLink(id, "redo") === null) {
@@ -2232,7 +2380,7 @@
             }
             post(`/scenes/${d.scene}/approve-stills`, {
               reviews: [{ ...detail, verdict: "redo", feedback: $("#redo-" + id).value, continues_from: changedLink(id, "redo") }],
-            }, { clear: ["redo-" + id] });
+            }, { clear: ["redo-" + id, "redo-continues-" + id] });
             break;
           case "take-approve":
           case "take-reject":
@@ -2255,7 +2403,7 @@
               speaker: $("#speaker-" + id)?.value ?? null,
               delivery: $("#revise-delivery-" + id)?.value ?? null,
               continues_from: $("#revise-continues-" + id)?.value ?? null,
-            }, { clear: ["revise-" + id, "seconds-" + id, "dialogue-" + id] });
+            }, { clear: ["revise-" + id, "seconds-" + id, "dialogue-" + id, "revise-continues-" + id] });
             break;
           case "narration":
             post("/narration", {

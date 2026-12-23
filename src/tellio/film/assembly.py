@@ -4,6 +4,7 @@ import tempfile
 
 from tellio.adapters.config import load_config
 from tellio.adapters.ffmpeg import duration, ffmpeg, info, part, sound_spans
+from tellio.film.previews import prepare_preview
 from tellio.film.project import object_hash, read, save, with_chinese, with_audio_line
 from tellio.shared.subtitles import stamp
 
@@ -105,6 +106,7 @@ def check(project, job, ctx):
             warnings.append("Flow's Chinese line runs past the end of the shot")
     # The preview is what ships: 1080p (a 1080p clip keeps its detail; an older 720p clip is resized).
     normalize(clip, audio, preview, spec["seconds"], cfg["export_width"], cfg["export_height"], cfg["fps"], mix)
+    prepare_preview(preview)
     poster = directory / "poster.jpg"
     ffmpeg("-i", str(preview), "-frames:v", "1", str(part(poster)))
     part(poster).replace(poster)
@@ -159,6 +161,7 @@ def merge(project, job, ctx):
         listing.write_text("\n".join(lines), encoding="utf-8")
         ffmpeg("-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", "-movflags", "+faststart", str(part(target)))
         part(target).replace(target)
+    prepare_preview(target)
     temporary = subtitles.with_suffix(".part.srt")
     temporary.write_text("\n".join(entries), encoding="utf-8")
     temporary.replace(subtitles)
