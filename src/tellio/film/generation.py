@@ -421,7 +421,7 @@ def speech_direction(spec, names, voice_seconds, delivery=None, language="Mandar
     if spec["speaker"] not in spec.get("assets", [spec["speaker"]]):
         # A point-of-view or memory shot: the speaker is not in frame. Flow animated the only face it saw.
         if chinese:
-            return (f"{speaker} is not in this shot; his voice is heard off camera, once, in {language}: {chinese} "
+            return (f"{speaker} is not in this shot; {speaker}'s voice is heard off camera, once, in {language}: {chinese} "
                     f"Everyone on screen keeps their mouth closed and does not speak. {SOUND}")
         return (f"{speaker} is not in this shot. Everyone on screen keeps their mouth closed and does not speak. "
                 f"{QUIET} {accent}")

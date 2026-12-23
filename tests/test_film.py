@@ -870,7 +870,7 @@ class FilmTests(unittest.TestCase):
         self.assertIn("no voice-over, no narration, no inner monologue", voiced)
         self.assertNotIn("Từ hôm nay", voiced)
         away = generation.speech_direction({**thought, "assets": ["trinh"], "dialogue_zh": "从今天起。"}, names, 2.5)
-        self.assertIn("is not in this shot; his voice is heard off camera, once, in Mandarin Chinese: 从今天起。", away)
+        self.assertIn("is not in this shot; Vương Trạch Vinh's voice is heard off camera, once, in Mandarin Chinese: 从今天起。", away)
         # A Mandarin line added on review to a shot planned without one.
         self.assertEqual(with_chinese(thought, {"dialogue_zh": "从今天起。"})["dialogue_zh"], "从今天起。")
         self.assertIs(with_chinese(thought, {}), thought)
