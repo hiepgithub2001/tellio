@@ -13,6 +13,12 @@ class FilmHandler(Handler):
     def required_peak(self, job):
         if self.kind not in ("film_reference", "film_keyframe", "film_clip"):
             return self.peak
+        if self.kind == "film_reference":
+            try:   # an approved reference reused by a new episode is only recorded: no Flow, no GPU
+                if generation.approved_reference(Project.from_payload(job.payload), job.payload):
+                    return {}
+            except (ValueError, KeyError, FileNotFoundError, StopIteration):
+                pass   # the job itself reports a broken input
         routes = generation.generation_routes(job, load_config("film.json"))
         peak = dict(self.peak) if "local" in routes else {}
         if "flow" in routes:

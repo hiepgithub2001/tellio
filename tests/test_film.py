@@ -331,6 +331,28 @@ class FilmTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.review_stills(self.project, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
 
+    def test_an_approved_still_is_redone_from_the_video_step(self):
+        self.prepare()
+        p = self.project
+        with self.assertRaisesRegex(ValueError, "approved still"):
+            review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "redo",
+                                                         "feedback": "Facing the boss"}])
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 0, "verdict": "approve"}])
+        sel = p.selection("001", "001")
+        clips, voices = len(self.jobs("film_clip")), len(self.jobs("film_voice"))
+        with self.assertRaises(ValueError):   # a plain reject still refuses an approved still
+            review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 1, "verdict": "reject",
+                                                         "feedback": "Facing the boss"}])
+        review.review_stills(p, self.store, "001", [{"shot": "001", "expected_revision": 1, "verdict": "redo",
+                                                     "feedback": "Facing the boss"}])
+        after = p.selection("001", "001")
+        self.assertEqual((after["version"], after["keyframe"], after["take"]), (sel["version"], "k002", "t002"))
+        self.assertIsNone(after["still_approved"])
+        self.assertEqual(after["still_feedback"], "Facing the boss")
+        self.assertEqual(len(self.jobs("film_voice")), voices, "the voice is kept")
+        self.assertEqual(len(self.jobs("film_clip")), clips, "no video until the new still is approved")
+        self.assertEqual(self.jobs("film_keyframe")[-1].payload["feedback"], "Facing the boss")
+
     def test_a_voice_longer_than_its_video_is_sped_up_to_fit_up_to_the_limit(self):
         # 22 Dec: 004/003's narration was 6.4 s in a 6 s shot and blocked the still's approval.
         for video, spoken in ((6.02, 6.4), (6.02, 7.3), (6.02, 5)):
@@ -821,11 +843,11 @@ class FilmTests(unittest.TestCase):
         self.assertIn("lips and jaw move", generation.speech_direction(thought, names, 2.5, "speech"))
         spoken = {**thought, "delivery": "speech"}
         self.assertIn("lips do not move", generation.speech_direction(spoken, names, 2.5, "thought"))
-        # 003/001: a thought with no words got a Vietnamese voice-over Flow made up. With the Mandarin line, Flow says it.
+        # 0004 007/004: given the Mandarin line as an inner voice, Flow lip-synced it. A thought gets no words at all.
         voiced = generation.speech_direction({**thought, "dialogue_zh": "从今天起，我要找出秘密。"}, names, 2.5)
-        self.assertIn("inner voice is heard as a voice-over in Mandarin Chinese", voiced)
-        self.assertIn("second: 从今天起，我要找出秘密。 The thought", voiced)   # not quoted: no subtitle
+        self.assertNotIn("从今天起", voiced)
         self.assertIn("lips do not move", voiced)
+        self.assertIn("no voice-over, no narration, no inner monologue", voiced)
         self.assertNotIn("Từ hôm nay", voiced)
         away = generation.speech_direction({**thought, "assets": ["trinh"], "dialogue_zh": "从今天起。"}, names, 2.5)
         self.assertIn("is not in this shot; his voice is heard off camera, once, in Mandarin Chinese: 从今天起。", away)
@@ -974,6 +996,23 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(handler.required_peak(job), {"flow_browser": 1})
             job.payload["visual_source"] = "v001"
             self.assertEqual(handler.required_peak(job), {})
+
+    def test_an_approved_reference_reused_by_a_new_episode_does_not_wait_for_flow(self):
+        p = self.project
+        review.approve_plan(p, self.store, 0)
+        job = self.jobs("film_reference")[0]
+        load_kinds(["film_reference"])
+        handler = HANDLERS["film_reference"]({"peak": {"vram_gb": 13}})
+        cfg = {**generation.load_config("film.json"), "image_provider": "flow"}
+        with patch("tellio.film.handler.load_config", return_value=cfg), \
+                patch.object(Project, "from_payload", lambda payload: p):
+            self.assertEqual(handler.required_peak(job), {"flow_browser": 1}, "a new character is drawn in Flow")
+            asset = p.plan()["assets"][0]
+            self.complete_reference(job, asset)
+            directory = p.asset_dir(asset, job.payload["version"])
+            save(directory / "manifest.json", read(directory / "front.json"))   # as a reference job leaves it
+            review.review_asset(p, self.store, "actor", 1, "approve")
+            self.assertEqual(handler.required_peak(job), {}, "approved: the job only records the pictures")
 
     def test_plan_revision_blocks_stale_screenplay_approval(self):
         changed = draft()

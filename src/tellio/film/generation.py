@@ -256,6 +256,18 @@ def reference_image(project, job, ctx, asset, directory, phase, prompt, refs=())
     return source
 
 
+def approved_reference(project, payload):
+    """The approved reference this job's version already holds (a series character reused by a new episode):
+    the job only records it, without Flow or the GPU. None when there is something to generate."""
+    asset = next(a for a in project.plan()["assets"] if a["id"] == payload["asset"])
+    selected = project.state()["assets"][asset["id"]]
+    manifest = project.asset_dir(asset, payload["version"]) / "manifest.json"
+    if selected["version"] != payload["version"] or not selected["approved"] or not manifest.is_file():
+        return None
+    existing = read(manifest)
+    return (manifest, existing) if existing["artifact"] == selected["approved"] else None
+
+
 def reference(project, job, ctx):
     p = job.payload
     asset = next(a for a in project.plan()["assets"] if a["id"] == p["asset"])
@@ -264,14 +276,13 @@ def reference(project, job, ctx):
     if selected["version"] != p["version"]:
         raise ValueError("Reference candidate is superseded")
     directory = project.asset_dir(asset, p["version"])
-    approved = selected["approved"]
-    if approved and (directory / "manifest.json").is_file():
-        existing = read(directory / "manifest.json")
-        if existing["artifact"] == approved:
-            project.verify(existing["artifact"])
-            ctx.save(stage="reused", manifest=project.relative(directory / "manifest.json"), output=approved["path"],
-                     input_hash=existing["input_hash"])
-            return
+    reused = approved_reference(project, p)
+    if reused:
+        manifest, existing = reused
+        project.verify(existing["artifact"])
+        ctx.save(stage="reused", manifest=project.relative(manifest), output=existing["artifact"]["path"],
+                 input_hash=existing["input_hash"])
+        return
     prompt = job.checkpoint.get("reference_prompt")
     if prompt is None:
         style = project.plan()["style"] if job.checkpoint.get("front", {}).get("input_hash") else film_style(project)
@@ -415,11 +426,9 @@ def speech_direction(spec, names, voice_seconds, delivery=None, language="Mandar
         return (f"{speaker} is not in this shot. Everyone on screen keeps their mouth closed and does not speak. "
                 f"{QUIET} {accent}")
     if (delivery or spec.get("delivery", "speech")) == "thought":
-        if chinese:
-            # 003/001: asked for an inner voice with no words, Flow made one up in Vietnamese. Give it the words.
-            return (f"{speaker} keeps his mouth closed; his lips do not move at any time. Over the shot his inner "
-                    f"voice is heard as a voice-over in {language}, once, at a natural pace, starting within the first "
-                    f"second: {chinese} The thought shows only in his eyes and expression. {SOUND}")
+        # A thought gets no words, even with a Mandarin line: given words as an "inner voice", Flow lip-synced them
+        # on the only face in frame (0004 007/004, three takes). Our Vietnamese voice carries the thought; QUIET
+        # forbids any voice, so Flow does not invent one either (003/001).
         return (f"{speaker} is silent, lost in thought: his mouth stays closed and his lips do not move at any time. "
                 f"The thought shows only in his eyes and expression. No one on screen speaks. {QUIET} {accent}")
     if chinese:

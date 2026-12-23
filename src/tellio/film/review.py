@@ -552,8 +552,10 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
         if previous["target"].get("reference_assets") != reference_ids:
             raise ValueError("Review revision already used with different references")
         return None
-    if sel["still_approved"]:
+    if sel["still_approved"] and verdict != "redo":
         raise ValueError("Use storyboard revision to change an approved shot")
+    if verdict == "redo" and not sel["still_approved"]:
+        raise ValueError("Only an approved still is redone; reject the still instead")
     payload = candidate(project, scene, shot, sel)
     item, _ = result(store, "film_keyframe", payload, project)
     if verdict == "approve":
@@ -567,7 +569,7 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
             raise ValueError(f"The voice is {audio['duration']:.1f} s for a {seconds} s shot: fitting it needs more "
                              f"than {limit}x speed and would rush it. Shorten the line, or lengthen the shot.")
         sel["still_approved"] = {"artifact": item["artifact"], "input_hash": item["input_hash"], "revision": expected + 1}
-    elif verdict == "reject" and (feedback.strip() or reference_ids is not None or continues_from is not None):
+    elif verdict in ("reject", "redo") and (feedback.strip() or reference_ids is not None or continues_from is not None):
         if continues_from is not None:
             # The linked shot's approved still goes to Flow with this one, for the same place, light and props.
             check_continuity(project, scene, shot, continues_from)
@@ -579,12 +581,20 @@ def prepare_still(project, store, scene, shot, expected, verdict, feedback, refe
                 raise ValueError("Select unique approved character and location references")
             sel["reference_assets"] = reference_ids
         sel.update(keyframe=next_id(sel["keyframe"]), still_feedback=feedback)
+        if verdict == "redo":
+            # At the video step: the same version and voice, a new still to review, then a new take from it
+            # (a fresh take id, so the earlier videos stay as they were).
+            sel.update(still_approved=None, take_approved=None, take=next_id(sel["take"]), feedback="")
+            state = project.state()
+            if state.get("export") and state["export"]["approved"]:
+                state["export"]["approved"] = False
+                save(project.folder / "episode.json", state)
     else:
         raise ValueError("Choose approve or reject with feedback")
     target = {**payload, "artifact": item["artifact"]}
-    if reference_ids is not None and verdict == "reject":
+    if reference_ids is not None and verdict in ("reject", "redo"):
         target["reference_assets"] = reference_ids
-    if continues_from is not None and verdict == "reject":
+    if continues_from is not None and verdict in ("reject", "redo"):
         target["continues_from"] = continues_from
     return sel, target
 
