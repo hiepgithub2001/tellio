@@ -120,7 +120,16 @@ class Studio:
             item = page.get_by_role("checkbox", name=playlist, exact=True).filter(visible=True).first
             item.wait_for(timeout=15000)
             if item.get_attribute("aria-checked") != "true":
-                item.click()
+                try:
+                    item.click(timeout=5000)
+                except Exception:   # 1586: the box was found but its click never landed; click its label, then force
+                    dialog_label = page.locator("ytcp-checkbox-group, tp-yt-paper-dialog").get_by_text(playlist, exact=True)
+                    try:
+                        dialog_label.filter(visible=True).first.click(timeout=5000)
+                    except Exception:
+                        item.click(force=True, timeout=5000)
+                if item.get_attribute("aria-checked") != "true":
+                    raise Unavailable(f"Studio did not tick the playlist {playlist!r}")
             page.get_by_role("button", name=label("Xong", "Done")).filter(visible=True).first.click()
             page.wait_for_timeout(1000)
             if playlist not in trigger.inner_text():
