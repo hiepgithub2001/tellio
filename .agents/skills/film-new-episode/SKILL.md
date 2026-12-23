@@ -45,7 +45,7 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
   structured description.
 - Write every `still` as screenplay-prompt.md shows: the shortest text that pins down the frame, as labelled
   lines, one per item that matters (`Light:`, `Camera:`, a `- <Person>:` line for each person with position,
-  furniture, facing and hands, a `- <Object>:` line for each object that matters with its place and count,
+  furniture, facing, their part (speaking, thinking, listening, silent) and hands, a `- <Object>:` line for each object that matters with its place and count,
   `- Background:`, and `- Must:` for what is between the people and what is not there). It is the main text Flow
   draws from, and Flow invents whatever it leaves out; drop lines a shot does not need. Give every new location a
   fixed layout in its `prompt`, and keep each shot in that place consistent with it. Two people talking across a

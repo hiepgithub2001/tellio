@@ -66,8 +66,10 @@ is given must be Flow-safe while the Vietnamese keeps the full story: see the la
   1. `Light:` era, time of day, weather, light source.
   2. `Camera:` where it stands (behind whom, beside what), its height, the framing, the lens.
   3. `- <Person>:` one line per person on screen: position in the frame (left, right, centre, foreground,
-     background), which piece of furniture they are on or at, which way the body faces and toward whom, posture,
-     expression, and what each hand does or holds.
+     background), which piece of furniture they are on or at, which way the body faces and toward whom, their
+     part in the beat (speaking: lips parted mid-word; thinking: lips closed, eyes still; listening: eyes on the
+     speaker; silent), posture, expression, and what each hand does or holds. Only the speaker's lips move; the
+     `motion` says the same per beat.
   4. `- <Object>:` one line per object the shot needs (desk, chair, phone…): its place relative to the people, and
      how many when it matters ("the one visitor chair").
   5. `- Background:` what is behind each person, following the location's layout.
