@@ -997,7 +997,7 @@
       function jobGroups(jobs) {
         return ["running", "failed", "pending", "done", "superseded"].map((status) => {
           const group = jobs.filter((j) => (j.superseded ? "superseded" : j.status) === status);
-          group.sort((a, b) => status === "pending" ? b.priority - a.priority || a.id - b.id : b.id - a.id);
+          group.sort((a, b) => status === "pending" ? b.priority - a.priority || a.id - b.id : a.id - b.id);   // oldest first; pending in run order
           const key = "tellio-film:studio:" + (jobsTab === "other" ? "other-jobs:" : "jobs:") + status;
           const saved = readLocal(key);
           const open = saved === null
