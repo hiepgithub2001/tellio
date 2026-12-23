@@ -1318,6 +1318,24 @@ class FilmTests(unittest.TestCase):
         # Editing a shot on the review page never runs this: shots Flow already accepted stay editable.
         planning.validate_shot({**shot, "dialogue_zh": "我是省委的。"}, 1, {"actor", "tong", "room"}, {"actor"}, set())
 
+    def test_every_listed_character_is_placed_in_the_still(self):
+        # quan-than 0005 005/002-004: Lý Đinh Sơn was in assets of a dinner for three but the still placed only the
+        # other two men, as a "two-shot", and Flow left him out.
+        names = {"ha": "Hạ Tưởng (2010)", "son": "Lý Đinh Sơn", "lam": "Lý Khai Lâm", "room": ""}
+        shot = {"id": "002", "seconds": 6, "assets": ["ha", "lam", "son", "room"], "dialogue": "Uống đi.",
+                "motion": "0–6 s: Lý Khai Lâm raises his glass.",
+                "still": "Camera: side-on medium two-shot.\n- Hạ Tưởng: left.\n- Lý Khai Lâm: right."}
+        with self.assertRaisesRegex(ValueError, "Shot 5/002: the still never names Lý Đinh Sơn"):
+            planning.validate_shot(shot, 5, set(names), names, set())
+        shot["still"] += "\n- Lý Đinh Sơn: far centre, behind the table."
+        with self.assertRaisesRegex(ValueError, '3 characters in a "two-shot"'):
+            planning.validate_shot(shot, 5, set(names), names, set())
+        shot["still"] = shot["still"].replace("two-shot", "three-shot")
+        planning.validate_shot(shot, 5, set(names), names, set())   # "Hạ Tưởng (2010)" is named as Hạ Tưởng
+        legacy = {**shot, "still": "Camera: wide two-shot."}
+        planning.validate_shot(legacy, 5, set(names), set(names) - {"room"}, set())   # old plans: ids only, no check
+        planning.validate_shot(legacy, 5, set(names), names, set(), require_voice=False)
+
     def test_a_new_screenplay_keeps_sexual_insults_and_shown_blows_out_of_what_flow_sees(self):
         # 22 Dec: Flow deleted a slap and refused "流氓，偷看我睡觉！"; the Vietnamese line keeps the insult for dubbing.
         plan = draft()

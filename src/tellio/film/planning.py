@@ -43,7 +43,22 @@ def check_motion(where, motion, seconds):
                          "e.g. \"0–3 s: …; 3–6 s: …\"")
 
 
+def check_cast_lines(where, shot, names):
+    """Every character the shot lists is named in its still, where Flow reads who is in frame and where: one only in
+    `assets` was left out (Lý Đinh Sơn, quan-than 0005 005/002-004, added to assets but never placed). A
+    "two-shot" with three people in it also drops the third."""
+    cast = [re.sub(r"\s*\(.*\)\s*$", "", names[a]) for a in shot["assets"] if names.get(a)]   # "Hạ Tưởng (2010)"
+    missing = [name for name in cast if name not in shot["still"]]
+    if missing:
+        raise ValueError(f"{where}: the still never names {', '.join(missing)}; give each character in assets "
+                         "a \"- Name:\" line with position, facing and part, or take them out of assets")
+    if len(cast) >= 3 and re.search(r"\btwo[- ]shot\b", shot["still"], re.IGNORECASE):
+        raise ValueError(f"{where}: {len(cast)} characters in a \"two-shot\"; frame them as a three-shot or "
+                         "group shot, or take someone out of assets")
+
+
 def validate_shot(shot, scene, ids, characters, earlier, require_voice=True):
+    """characters: id -> name of the series characters (a set of ids skips the name check, for old plans)."""
     where = f"Shot {scene}/{shot['id']}"
     if not 1 <= shot["seconds"] <= 10:
         raise ValueError("Duplicate shot or unsupported duration")
@@ -54,10 +69,12 @@ def validate_shot(shot, scene, ids, characters, earlier, require_voice=True):
                          "or be null when the shot starts a new moment")
     if not shot["still"].strip() or not shot["motion"].strip() or not shot["assets"] or set(shot["assets"]) - ids:
         raise ValueError("Shot needs still, motion and valid asset references")
-    if len(set(shot["assets"]) & characters) > MAX_CAST_IN_FRAME:
+    if len(set(shot["assets"]) & set(characters)) > MAX_CAST_IN_FRAME:
         raise ValueError(f"{where}: at most {MAX_CAST_IN_FRAME} named characters in one frame; faces blend "
                          "beyond that. Split the shot or leave someone out of frame")
     check_motion(where, shot["motion"], shot["seconds"])
+    if require_voice and isinstance(characters, dict):
+        check_cast_lines(where, shot, characters)
     if shot.get("speaker") and shot["speaker"] not in characters:
         raise ValueError("Shot speaker must be a series character")
     if shot.get("speaker") and shot.get("dialogue", "").strip():
@@ -82,7 +99,7 @@ def validate(plan, *, require_voice=True, known=()):
                 or not asset["prompt"].strip()):
             raise ValueError("Invalid or duplicate series asset")
         ids.add(asset["id"])
-    characters = {asset["id"] for asset in assets if asset["category"] == "characters"}
+    characters = {asset["id"]: asset.get("name", "") for asset in assets if asset["category"] == "characters"}
     for asset in assets:
         missing = [label for label in ("Face:", "Clothing:") if label not in asset["prompt"]]
         if require_voice and asset["category"] == "characters" and missing and asset["id"] not in known:

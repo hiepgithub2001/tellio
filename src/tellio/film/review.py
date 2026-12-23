@@ -396,7 +396,7 @@ def edit_screenplay_shot(project, store, scene, shot, expected, changes):
                 updated.update(speaker="", dialogue_zh="")
                 updated.pop("delivery", None)
             ids = {a["id"] for a in plan["assets"]}
-            characters = {a["id"] for a in plan["assets"] if a["category"] == "characters"}
+            characters = {a["id"]: a.get("name", "") for a in plan["assets"] if a["category"] == "characters"}
             validate_shot(updated, scene, ids, characters, set(order[:index]))
             changed = {field for field in fields if spec.get(field) != updated.get(field)}
             if not changed:

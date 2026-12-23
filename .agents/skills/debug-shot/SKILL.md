@@ -122,6 +122,9 @@ with JobStore("state/jobs.sqlite3") as s:
 | At the video step, the still is the problem but the shot text is right (cause 8) | `review.review_stills(p, s, SCENE, [{"shot": SHOT, "expected_revision": sel["revision"], "verdict": "redo", "feedback": NOTE}])` — same optional keys as reject | Un-approves the still, makes the next still of the same version (voice kept), and moves to a fresh take id; the user approves the new still, then the video is made from it |
 | Video wrong, still approved and right (causes 2–5) | `review.review_take(p, s, SCENE, SHOT, sel["revision"], "reject", NOTE)` | Next take; NOTE is sent as "Required review correction (takes precedence)" |
 
+- Adding a character to `assets` is not enough: give them their own `- <Person>:` line in the `still` (position,
+  furniture, facing, part) in the same edit, and fix the framing word ("three-shot", not "two-shot"). Flow draws
+  from the still and leaves out a character named only in `assets`; the edit is refused otherwise.
 - Only the newest note is sent, so a still or video retry note must **restate every earlier correction** still
   wanted, not just the latest complaint.
 - Prefer `edit_screenplay_shot` whenever the shot text contradicts the wanted result — do not pile up notes.

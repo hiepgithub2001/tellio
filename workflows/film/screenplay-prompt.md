@@ -91,6 +91,12 @@ is given must be Flow-safe while the Vietnamese keeps the full story: see the la
   6. `- Must:` the spatial facts a model gets wrong, stated plainly: what is between the people, who is on which
      side, what is not there.
 
+  Every character in the shot's `assets` gets its own `- <Person>:` line naming them, with their place in the
+  frame: Flow draws from the still, and a character listed only in `assets` is left out (Lý Đinh Sơn vanished from
+  three shots of a dinner for three that placed only the two other men). A character who is not on screen does
+  not belong in `assets`. Name the framing by the number of people in it: a "two-shot" holds two, so three people
+  are a "three-shot" or a "group shot". `tellio film check` refuses both mistakes.
+
   A close-up of one face may need only `Light:`, `Camera:` and one person line; a two-person shot across furniture
   needs every line. Keep each line short; skip decor the location picture already shows. Two people talking across a table or desk are shot over the listener's shoulder, from behind the
   listener's chair, as a close-up of one face, or side-on with both in profile eye to eye across its middle.
