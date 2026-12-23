@@ -527,6 +527,21 @@
       .quality-picker {
         display: inline-block;
       }
+      .field-label { display: grid; gap: 6px; margin: 8px 0; }
+      .moment-picker { border: 1px solid var(--line, #3a3f4b); border-radius: 10px; }
+      .moment-picker > summary { list-style: none; cursor: pointer; padding: 6px; }
+      .moment-picker > summary::-webkit-details-marker { display: none; }
+      .moment-picker > summary, .moment {
+        display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: center; text-align: left;
+      }
+      .moment-picker > summary span, .moment span {
+        overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3;
+      }
+      .moment-picker img, .moment-blank { width: 64px; height: 36px; object-fit: cover; border-radius: 4px; display: block; }
+      .moment-blank { background: repeating-linear-gradient(45deg, #2a2e37 0 6px, #232731 6px 12px); }
+      .moment-list { display: grid; gap: 4px; padding: 0 6px 6px; }
+      .moment, .moment-more { width: 100%; padding: 6px; margin: 0; font-size: .9rem; font-weight: normal; }
+      .moment.chosen { border-color: var(--accent); }
       @media (max-width: 600px) {
         .plan-field:not(.compact) {
           grid-column: 1 / -1;
@@ -1262,9 +1277,9 @@
         return from ? `Continues from ${from}: same place, time, clothing and injuries; its approved picture is attached`
           : "New moment: does not continue the previous shot";
       }
-      function changedLink(id) {
+      function changedLink(id, prefix = "still") {
         // The earlier shot linked on a still change, sent only when the reviewer changed it.
-        const select = $("#still-continues-" + id);
+        const select = $(`#${prefix}-continues-` + id);
         return select && select.value !== select.dataset.current ? select.value : null;
       }
       function continuityStatus(scene, shot) {
@@ -1296,6 +1311,50 @@
           }
         }
         return "";
+      }
+      function momentTag(status) {
+        return { "✓ video approved": "approved", "✓ still approved": "approved", "still to review": "to review",
+          "still in production": "in production", "not started": "not started" }[status] || status;
+      }
+      function momentGist(still) {
+        // The first line that says who or what is in frame (the Light and Camera lines read alike across a scene).
+        const lines = (still || "").split("\n").map((l) => l.replace(/^\s*-\s*/, "").trim()).filter(Boolean);
+        const text = lines.find((l) => !/^(Light|Camera):/i.test(l)) || lines[0] || "";
+        return text.length > 42 ? text.slice(0, 42).replace(/\s+\S*$/, "") + "…" : text;
+      }
+      function momentRow(e) {
+        // One earlier shot: its current still as a small picture, "005/003 [approved] who is in frame…".
+        const scene = sceneList().find((s) => s.id === e.scene);
+        const shot = scene?.shots.find((x) => `${scene.id}/${x.id}` === e.id);
+        const m = shot && data.shots[e.id] ? findMedia(shotJobs(scene, shot).k, ".png") : null;
+        const thumb = m ? `<img src="${base}/artifacts/${m.id}?thumbnail=1" alt="" decoding="async">` : '<span class="moment-blank"></span>';
+        return `${thumb}<span><b>${esc(e.id)}</b> [${esc(momentTag(e.status))}] ${esc(momentGist(e.still))}</span>`;
+      }
+      function earlierMoments(sceneId, shot) {
+        const earlier = [];
+        for (const s of sceneList()) {
+          for (const x of s.shots) {
+            if (s.id === sceneId && x.id === shot.id) return earlier.reverse();
+            earlier.push({ id: `${s.id}/${x.id}`, scene: s.id, still: x.still || "", status: continuityStatus(s, x) });
+          }
+        }
+        return [];
+      }
+      function momentPicker(inputId, sceneId, shot, all = false, current = continuesFrom(sceneId, shot), original = current) {
+        // A Continues-from choice with each earlier shot's still: a hidden input (value "" = new moment) and a list.
+        const earlier = earlierMoments(sceneId, shot);
+        const shown = all ? earlier : earlier.filter((e, i) => i < 3 || e.id === current);
+        const chosen = earlier.find((e) => e.id === current);
+        const row = (e) => `<button type="button" class="moment${e.id === current ? " chosen" : ""}" data-action="moment-pick" data-input="${esc(inputId)}" data-value="${esc(e.id)}">${momentRow(e)}</button>`;
+        const more = earlier.length - shown.length;
+        return `<details class="moment-picker" id="${esc(inputId)}-picker" data-shot="${esc(sceneId + "/" + shot.id)}" data-all="${all ? 1 : 0}">
+          <summary>${chosen ? momentRow(chosen) : '<span class="moment-blank"></span><span><b>New moment</b> · does not continue an earlier shot</span>'}</summary>
+          <input type="hidden" id="${esc(inputId)}" value="${esc(current)}" data-current="${esc(original)}">
+          <div class="moment-list">
+            <button type="button" class="moment${current ? "" : " chosen"}" data-action="moment-pick" data-input="${esc(inputId)}" data-value=""><span class="moment-blank"></span><span><b>New moment</b></span></button>
+            ${shown.map(row).join("")}
+            ${more ? `<button type="button" class="moment-more" data-action="moment-more" data-input="${esc(inputId)}" data-scene="${esc(sceneId)}" data-shot="${esc(shot.id)}">Earlier shots… (${more})</button>` : ""}
+          </div></details>`;
       }
       // "Earlier shots…" in a Continues-from list: list every earlier shot and keep the choice made before.
       document.addEventListener("focusin", (e) => {
@@ -1565,7 +1624,7 @@
         if (stage === "still") {
           body += `<label><input type="checkbox" class="still-check" ${ids}> Select still for scene approval</label>
             <label>Instruction for the next still<small class="hint">Flow does not see this picture. Describe the result you want, not the mistake: who and what is where on screen (left, right, foreground), which way they face, what each hand holds.</small>${textInput("still-" + id, "e.g. The desk runs left to right across the frame; Lý Đinh Sơn sits behind it on the right, facing screen left", sel.revision)}</label>
-            <label>Continues from (its approved still goes to Flow with this one)<select id="still-continues-${id}" data-current="${esc(continuesFrom(scene.id, shot))}">${continuityOptions(scene.id, shot)}</select></label>
+            <div class="field-label">Continues from (its approved still goes to Flow with this one)${momentPicker("still-continues-" + id, scene.id, shot)}</div>
             ${btn("Approve still", "still-approve", ids, true)}${btn("Request still change", "still-reject", ids)}`;
         }
         if (video) {
@@ -1573,13 +1632,19 @@
             ${shot.speaker && shot.dialogue ? `<label>Line on the retake<select id="delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>` : ""}
             ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}${upscaleStatus(sel, scene, shot, ids)}`;
         }
+        if (sel.still_approved && !sel.take_approved && stage === "video") {
+          body += `<details><summary>Redo still · a new still to review, then a new video from it</summary>
+            <label>Instruction for the next still<small class="hint">Use when the video cannot be right because the still is wrong (layout, facing, a missing prop). Describe the picture you want.</small>${textInput("redo-" + id, "e.g. Hạ Tưởng sits square at the middle of the desk's front edge, his chair back parallel to it", sel.revision)}</label>
+            <div class="field-label">Continues from (its approved still goes to Flow with this one)${momentPicker("redo-continues-" + id, scene.id, shot)}</div>
+            ${btn("Redo still", "still-redo", ids)}</details>`;
+        }
         body += `<details><summary>Revise storyboard, duration or dialogue</summary>
           ${textInput("revise-" + id, "Reason for revision", sel.revision)}
           <label>Duration (seconds)<input type="number" min="1" max="10" step="0.5" ${draftAttrs("seconds-" + id, sel.revision)} value="${esc(draftValue("seconds-" + id, sel.revision, shot.seconds))}"></label>
           <label>Dialogue<textarea ${draftAttrs("dialogue-" + id, sel.revision)}>${esc(draftValue("dialogue-" + id, sel.revision, shot.dialogue || ""))}</textarea></label>
           <label>Spoken by<select id="speaker-${id}">${speakerOptions(shot.speaker)}</select></label>
           <label>Line is<select id="revise-delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>
-          <label>Continues from<select id="revise-continues-${id}">${continuityOptions(scene.id, shot)}</select></label>
+          <div class="field-label">Continues from${momentPicker("revise-continues-" + id, scene.id, shot)}</div>
           ${btn("Save revision", "revise", ids)}</details>`;
         body += versionComparison(scene, shot, k, v);
         if (sel.reviews.length) {
@@ -2027,6 +2092,21 @@
           }
           return;
         }
+        if (d.action === "moment-pick" || d.action === "moment-more") {
+          // Re-draw the picker with the choice made (or with every earlier shot); the hidden input keeps the value.
+          const input = document.getElementById(d.input), picker = document.getElementById(d.input + "-picker");
+          const [sceneId, shotId] = d.action === "moment-more" ? [d.scene, d.shot] : picker.dataset.shot.split("/");
+          const scene = sceneList().find((x) => x.id === sceneId), shot = scene?.shots.find((x) => x.id === shotId);
+          if (!shot) return;
+          const value = d.action === "moment-pick" ? d.value : input.value;
+          const all = d.action === "moment-more" || picker.dataset.all === "1";
+          const holder = document.createElement("div");
+          holder.innerHTML = momentPicker(d.input, sceneId, shot, all, value, input.dataset.current);
+          const fresh = holder.firstElementChild;
+          fresh.open = d.action === "moment-more";
+          picker.replaceWith(fresh);
+          return;
+        }
         if (d.action === "series-tab") {
           seriesTab = d.tab;
           renderCatalog();
@@ -2144,6 +2224,15 @@
                 },
               ],
             }, { clear: ["still-" + id] });
+            break;
+          case "still-redo":
+            if (!$("#redo-" + id).value.trim() && changedLink(id, "redo") === null) {
+              notice("Describe the still you want, or pick another moment.");
+              break;
+            }
+            post(`/scenes/${d.scene}/approve-stills`, {
+              reviews: [{ ...detail, verdict: "redo", feedback: $("#redo-" + id).value, continues_from: changedLink(id, "redo") }],
+            }, { clear: ["redo-" + id] });
             break;
           case "take-approve":
           case "take-reject":
