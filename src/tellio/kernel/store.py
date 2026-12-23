@@ -159,6 +159,14 @@ class JobStore:
             "UPDATE jobs SET status=?, run_after=?, last_error=?, pid=NULL, blocked_reason=NULL, "
             "updated_at=? WHERE id=?", (status, run_after, error and error[:2000], now(), job_id))
 
+    def raise_priority(self, job_id):
+        """A person moves a waiting job one priority up; returns the new priority."""
+        cur = self.db.execute("UPDATE jobs SET priority=priority+1, updated_at=? WHERE id=? AND status=?",
+                              (now(), job_id, PENDING))
+        if not cur.rowcount:
+            raise ValueError(f"Job {job_id} is not waiting; only a pending job's priority can change.")
+        return self.get(job_id).priority
+
     def retry(self, job_id, checkpoint: dict | None = None):
         """A person makes a failed (or waiting) job eligible now."""
         job = self.get(job_id)

@@ -671,6 +671,17 @@ def create_app(root=None, database=None, owner=None):
         background_tasks.add_task(request_dispatch, database)
         return {"ok": True}
 
+    @app.post("/api/jobs/{job_id}/priority", dependencies=auth)
+    def raise_job_priority(job_id: int):
+        """Jobs page "Priority +1": a pending job starts before others of lower priority."""
+        with JobStore(database) as store:
+            if not store.get(job_id):
+                raise HTTPException(404, "Job not found")
+            try:
+                return {"priority": store.raise_priority(job_id)}
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+
     @app.post("/api/episodes/{story}/{episode}/jobs/{job_id}/retry", dependencies=auth)
     def retry(story: str, episode: str, job_id: int, background_tasks: BackgroundTasks):
         p = project(story, episode)

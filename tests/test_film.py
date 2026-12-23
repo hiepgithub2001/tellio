@@ -499,6 +499,14 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(client.post(f"/api/jobs/{manual}/retry", headers=post_headers).status_code, 200)
             self.assertEqual(self.store.get(manual).status, "pending")
             self.assertEqual(client.post("/api/jobs/99999/retry", headers=post_headers).status_code, 404)
+            # Jobs page "Priority +1": only a pending job moves up.
+            raised = client.post(f"/api/jobs/{manual}/priority", headers=post_headers)
+            self.assertEqual((raised.status_code, raised.json()["priority"]), (200, 1))
+            self.assertEqual(self.store.get(manual).priority, 1)
+            self.assertEqual(client.post(f"/api/jobs/{manual}/priority", headers=headers).status_code, 403)
+            self.store.claim(manual)
+            self.assertEqual(client.post(f"/api/jobs/{manual}/priority", headers=post_headers).status_code, 409)
+            self.assertEqual(client.post("/api/jobs/99999/priority", headers=post_headers).status_code, 404)
         other = client.get("/api/jobs/other", headers=headers)
         self.assertEqual(client.get("/api/jobs/other").status_code, 403)
         others = {j["id"]: j for j in other.json()["jobs"]}
