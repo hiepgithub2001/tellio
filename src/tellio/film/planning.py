@@ -112,6 +112,18 @@ def series_assets(project):
     return {asset["id"]: asset for asset in read(versions[-1])["assets"]} if versions else {}
 
 
+def redesignable(project, asset):
+    """A series asset this episode may still redesign: never approved, and in no other episode's screenplay.
+    A new character can then follow the signature-look rule after its first pictures, keeping its id; once
+    approved or shared it is fixed, and a new design needs a new id."""
+    if (project.asset_dir(asset, "v001").parent / "approved.json").exists():
+        return False
+    for plan in project.series.glob("episodes/*/plans/*/episode.json"):
+        if plan.parents[2].name != project.episode and any(a["id"] == asset["id"] for a in read(plan)["assets"]):
+            return False
+    return True
+
+
 def flow_safe(plan, known=()):
     """What Flow sees holds no Party or state title or place, sexual insult or shown blow: scene titles, stills,
     motion, the Mandarin lines and new cast and place descriptions. Only for a new screenplay: shots Flow already
@@ -153,11 +165,12 @@ def check(project, plan):
     """Every rule a draft must pass before it is submitted. A series asset is reused word for word."""
     series = series_assets(project)
     validate(plan, known=set(series))
-    flow_safe(plan, known=set(series))
+    changed = {asset["id"] for asset in plan["assets"] if asset["id"] in series and asset != series[asset["id"]]}
     for asset in plan["assets"]:
-        if asset["id"] in series and asset != series[asset["id"]]:
+        if asset["id"] in changed and not redesignable(project, asset):
             raise ValueError(f"Series asset {asset['id']} changed: copy it exactly from the series, "
                              "or give a new design a new id")
+    flow_safe(plan, known=set(series) - changed)   # a redesign is checked like a new asset
     return plan
 
 
@@ -193,9 +206,12 @@ def build(project, rev):
         versions = sorted(library.glob("v[0-9][0-9][0-9]/series.json"))
         previous = read(versions[-1]) if versions else {"assets": [], "style": plan["style"]}
         assets = {asset["id"]: asset for asset in previous["assets"]}
+        redesigned = set()
         for asset in plan["assets"]:
             if asset["id"] in assets and asset != assets[asset["id"]]:
-                raise ValueError(f"Series asset {asset['id']} changed. Use a new asset ID for a new design.")
+                if not redesignable(project, asset):
+                    raise ValueError(f"Series asset {asset['id']} changed. Use a new asset ID for a new design.")
+                redesigned.add(asset["id"])
             assets[asset["id"]] = asset
         current = {"assets": list(assets.values()), "style": plan["style"]}
         if not versions or current != previous:
@@ -221,7 +237,7 @@ def build(project, rev):
             if known and known["asset_hash"] == object_hash(asset):
                 project.verify(known["selection"]["approved"])
                 selections[asset["id"]] = known["selection"]
-            elif old and asset["id"] in old["assets"]:
+            elif old and asset["id"] in old["assets"] and asset["id"] not in redesigned:
                 selections[asset["id"]] = old["assets"][asset["id"]]
             else:
                 selections[asset["id"]] = {"version": project.reserve_asset(asset), "approved": False, "feedback": ""}

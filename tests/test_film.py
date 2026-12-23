@@ -978,8 +978,20 @@ class FilmTests(unittest.TestCase):
         with patch.object(planning, "series_assets", lambda project: series):
             planning.check(self.project, plan)
             plan["assets"][0]["prompt"] += " Now older."
+            # Never approved and in no other episode: this episode may still redesign it, keeping its id
+            # (Lý Khai Lâm, quan-than 0005, a twin of an earlier boss until he got a signature look).
+            planning.check(self.project, plan)
+            other = self.project.series / "episodes" / "0099" / "plans" / "v001" / "episode.json"
+            other.parent.mkdir(parents=True)
+            save(other, {"assets": [{"id": "actor"}]})
             with self.assertRaisesRegex(ValueError, "Series asset actor changed"):
-                planning.check(self.project, plan)
+                planning.check(self.project, plan)   # another episode uses it
+            other.unlink()
+            approved = self.project.asset_dir(plan["assets"][0], "v001").parent / "approved.json"
+            approved.parent.mkdir(parents=True, exist_ok=True)
+            save(approved, {})
+            with self.assertRaisesRegex(ValueError, "Series asset actor changed"):
+                planning.check(self.project, plan)   # approved once: fixed
 
     def test_new_screenplay_requires_voice_in_every_shot(self):
         plan = draft()

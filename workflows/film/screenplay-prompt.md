@@ -23,6 +23,21 @@ is given must be Flow-safe while the Vietnamese keeps the full story: see the la
   such as a mole, scar, glasses, wrinkles or a beard. Compare the cast side by side and make characters of a
   similar age and sex differ in several facial features, not only in clothing or hair colour. Image models give
   similar faces to vague descriptions.
+- Give every character a signature look that can be recognised at a glance from across the room. The image
+  model keeps big, coarse traits and averages away fine ones: a hooked nose, uneven eyebrows or a creased cheek
+  alone still give the stock face of the role (every middle-aged boss in a dark suit looks alike). Against every
+  other character of a similar age and sex, in this episode and in series.json, the new character must differ
+  in at least three of these:
+  - hair shape and colour: bald, balding crown, comb-over, crew cut, long, permed, fully grey or white;
+  - body and face weight: very lean and bony, or fat with heavy jowls and a double chin; very tall or short;
+  - one strong feature: glasses (rimless, wire, thick black frames), a moustache or beard, a large mole, a
+    scar, pockmarked skin, a gold tooth, protruding ears;
+  - clothing colour and type: a palette no other cast member wears (a brown suit and mustard tie rather than
+    another dark suit and red tie), or a different kind of garment (cadre jacket, sweater vest, leather jacket).
+  Name these signature traits in the prompt's first sentence and give them first in their sections, so the
+  short description carries them too. Fine facial details come after, as support. Example of a first sentence:
+  "A fictional 47-year-old Chinese bank manager, fat and heavy-jowled, bald on top with a grey strip combed
+  sideways over the crown, thick black-rimmed glasses, brown suit and mustard-yellow tie."
 - Write each character `prompt` in this structure. Start with one sentence that names the apparent age, sex,
   role and the most recognisable features: it is used alone wherever a short description is needed. Then add
   labelled sections, each with concrete values:

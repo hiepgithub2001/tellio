@@ -43,6 +43,14 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
 - Copy every series character or place that appears exactly as it is in series.json: same `id`, every field
   unchanged. A changed copy is rejected. A new person or place, or a new look, gets a new `id` and a full
   structured description.
+- Give every new character a signature look (screenplay-prompt.md): at least three big, at-a-glance
+  differences (hair shape and colour, body and face weight, glasses / beard / scar / mole, a clothing palette
+  no one else wears) from every cast member of a similar age and sex, named in the prompt's first sentence.
+  Before writing, look with Read at the approved `front.png` of each such series character
+  (`ai-films/STORY/assets/characters/<id>/vNNN/front.png`, the version series.json names) and write against
+  what the pictures show, not only their text: Lý Khai Lâm (quan-than 0005) was described with a hooked nose
+  and uneven brows, yet came out as a twin of Lý Đinh Sơn because both were dark-suited bosses with red ties
+  and slicked dark hair.
 - Write every `still` as screenplay-prompt.md shows: the shortest text that pins down the frame, as labelled
   lines, one per item that matters (`Light:`, `Camera:`, a `- <Person>:` line for each person with position,
   furniture, facing, their part (speaking, thinking, listening, silent) and hands, a `- <Object>:` line for each object that matters with its place and count,
@@ -75,6 +83,9 @@ check knows a fixed list of words, so also read every Flow-facing field yourself
 whole draft and fix what it finds; check again. In that pass, read each `still` as if you were Flow seeing it for
 the first time: if you cannot say where the camera is, where each person is and which way they face, what is
 between them and what is behind them, rewrite it; if a line adds nothing Flow would get wrong, cut it.
+Also line up each new character against the cast of a similar age and sex (their approved pictures and the
+draft's prompts): if two could be taken for each other at a glance, change hair, weight, a strong feature or the
+clothing palette until three big differences show.
 
 ## 5. Submit and build
 
