@@ -98,11 +98,8 @@ class FakeYouTube:
             session.completed(self.video)
             for c in chapters:
                 c["youtube_id"] = self.video
-        if self.fail_at == "playlist":
+        if self.fail_at == "after_id":
             raise self.error
-        for c in chapters:
-            if cfg.get("playlist_id") and cfg["playlist_id"] not in c.setdefault("youtube_playlist_ids", []):
-                c["youtube_playlist_ids"].append(cfg["playlist_id"])
         storage.save_chapters(story, chapters)
 
 
@@ -133,25 +130,27 @@ class YoutubeUploadTests(Base):
     def test_quota_cools_down_and_hides_session(self):
         self.make_story("s", [{"n": 1}, {"n": 2}], rendered=(1, 2))
         before = time.time()
-        outcome, job, _ = self.run_upload(FakeYouTube("playlist", quota()))
+        outcome, job, _ = self.run_upload(FakeYouTube("after_id", quota()))
         self.assertIsInstance(outcome, Cooldown)
         self.assertAlmostEqual(outcome.after - before, 7200, delta=5)
         self.assertEqual(job.checkpoint["youtube_id"], "new-video", "the video id survives the quota stop")
 
-    def test_rerun_after_quota_adds_only_the_playlist(self):
+    def test_rerun_after_quota_is_done_once_the_video_exists(self):
+        # quan-lo-thuong-do #55: the video was up, but the API playlist add kept hitting the quota and held
+        # back its Studio job. The playlist is the Studio job's now: a video on YouTube is all this job needs.
         self.make_story("s", [{"n": 1}, {"n": 2}], rendered=(1, 2))
         with patch.object(upload_module, "youtube_config", lambda story: dict(CFG, playlist_id="PL")):
-            self.run_upload(FakeYouTube("playlist", quota()))
+            self.run_upload(FakeYouTube("after_id", quota()))
             job_id = max(self.store.all())
             self.store.finish(job_id, Cooldown(0, "q"))
             self.store.claim(job_id)
             job = self.store.get(job_id)
             fake = FakeYouTube()
             with patch.object(upload_module.uploader, "upload_video", fake):
-                outcome = self.handler("ytb_clip_upload").run(job, Context(self.store, job), client=lambda **kw: "yt")
+                outcome = self.handler("ytb_clip_upload").run(job, Context(self.store, job), client=lambda **kw: 1 / 0)
         self.assertEqual(outcome, Done())
-        self.assertIsNone(fake.calls[0].resume_uri, "a video exists: no new upload session")
-        self.assertEqual(self.book("s")[1]["youtube_playlist_ids"], ["PL"])
+        self.assertEqual(fake.calls, [], "no API call at all")
+        self.assertNotIn("youtube_playlist_ids", self.book("s")[1])
 
     def test_session_is_resumed_and_redacted_in_errors(self):
         self.make_story("s", [{"n": 1}], rendered=(1,))
@@ -384,8 +383,11 @@ class FakeStudio:
     def __call__(self, url=None):
         yield self
 
-    def details(self, video_id, thumbnail=None, playlist=None):
-        self.calls.append(("details", video_id, bool(thumbnail), playlist))
+    def playlist_title(self, playlist_id):
+        return {"PL": "Story playlist", "BOOKS": "Books"}[playlist_id]
+
+    def details(self, video_id, thumbnail=None, playlist=None, remove_playlist=None):
+        self.calls.append(("details", video_id, bool(thumbnail), playlist) + ((remove_playlist,) if remove_playlist else ()))
 
     def subtitles(self, video_id, srt):
         if self.fail:
@@ -416,6 +418,31 @@ class MetadataUploadTests(Base):
         self.assertTrue(all(book[n]["youtube_thumbnail"] and book[n]["youtube_captions"] for n in (1, 2)))
         self.assertEqual(book[1]["status"], "uploaded")
         self.assertEqual(list((storage.story_dir("s") / "groups").glob("*.srt")), [], "the joined subtitles go")
+
+    def test_audiobook_playlist_is_ticked_in_studio(self):
+        self.make_story("s", [{"n": 1, "youtube_id": "v"}], rendered=(1,))
+        studio = FakeStudio()
+        with patch.object(metadata_module, "youtube_config", lambda story: dict(CFG, playlist_id="PL")):
+            outcome, _ = self.run_metadata(studio, {"youtube_id": "v"}, {"story": "s", "chapters": [1]})
+        self.assertEqual(outcome, Done())
+        self.assertEqual(studio.calls[0], ("details", "v", True, "Story playlist"))
+        chapter = self.book("s")[1]
+        self.assertEqual((chapter["youtube_playlist_ids"], chapter["youtube_playlist"]), (["PL"], True))
+        again = FakeStudio()   # a rerun neither ticks it again nor resets the thumbnail
+        with patch.object(metadata_module, "youtube_config", lambda story: dict(CFG, playlist_id="PL")):
+            self.run_metadata(again, {"youtube_id": "v"}, {"story": "s", "chapters": [1]})
+        self.assertEqual([c[0] for c in again.calls], [])
+
+    def test_audiobook_moves_from_the_books_playlist_in_studio(self):
+        self.make_story("s", [{"n": 1, "youtube_id": "v", "youtube_thumbnail": True,
+                               "youtube_playlist_ids": ["BOOKS"]}], rendered=(1,))
+        studio = FakeStudio()
+        cfg = dict(CFG, playlist_id="PL", books_playlist_id="BOOKS")
+        with patch.object(metadata_module, "youtube_config", lambda story: cfg):
+            outcome, _ = self.run_metadata(studio, {"youtube_id": "v"}, {"story": "s", "chapters": [1]})
+        self.assertEqual(outcome, Done())
+        self.assertEqual(studio.calls[0], ("details", "v", False, "Story playlist", "Books"))
+        self.assertEqual(self.book("s")[1]["youtube_playlist_ids"], ["PL"])
 
     def test_studio_trouble_retries_and_keeps_what_was_done(self):
         self.make_story("s", [{"n": 1, "youtube_id": "v"}], rendered=(1,))

@@ -1,6 +1,7 @@
 """Video titles, chapter markers and target playlists."""
 
-from tellio.shared.upload import youtube_config  # noqa: F401  (its callers import it from here)
+from tellio.shared.upload import (  # noqa: F401  (its callers import them from here)
+    has_books_and_dedicated_target, pending_playlists, youtube_config)
 from tellio.shared.video import clock
 
 MIN_CHAPTER_SECONDS = 10
@@ -41,31 +42,10 @@ def group_metadata(book, chs, starts, cfg, privacy):
     return meta
 
 
-def pending_playlists(chs, cfg):
-    dedicated_id = cfg.get("playlist_id")
-    books_id = cfg.get("books_playlist_id")
-    if not dedicated_id and any(
-        any(playlist_id != books_id for playlist_id in ch.get("youtube_playlist_ids", []))
-        for ch in chs
-    ):
-        return []
-    target = dedicated_id or books_id
-    return [target] if target and any(target not in ch.get("youtube_playlist_ids", []) for ch in chs) else []
-
-
-def has_books_and_dedicated_target(chs, cfg):
-    books_id = cfg.get("books_playlist_id")
-    dedicated_id = cfg.get("playlist_id")
-    return bool(books_id and dedicated_id and books_id != dedicated_id and any(
-        books_id in ch.get("youtube_playlist_ids", []) for ch in chs
-    ))
-
-
 def clip_complete(chapters, cfg):
-    """The ytb_clip_upload job's part: the video exists and is in every playlist it belongs in."""
-    return (all(c.get("youtube_id") for c in chapters)
-            and not pending_playlists(chapters, cfg)
-            and not has_books_and_dedicated_target(chapters, cfg))
+    """The ytb_clip_upload job's part: the video exists. Its playlists, thumbnail and subtitles are the
+    ytb_metadata_upload job's, through YouTube Studio (no API quota)."""
+    return all(c.get("youtube_id") for c in chapters)
 
 
 def metadata_complete(chapters, cfg):

@@ -150,14 +150,16 @@ class UploadTests(Base):
         self.assertEqual(self.yt.names(), ["captions.insert"])
         self.assertTrue(self.book()[1]["youtube_captions"])
 
-    def test_a_clip_job_leaves_thumbnail_and_subtitles_to_studio(self):
+    def test_a_clip_job_uploads_only_the_video(self):
         book = storage.load_json(storage.story_dir(self.slug) / "book.json")
         ch = self.book()[1]
         self.quiet(uploader.upload_video, self.yt, self.slug, book, [ch], [0.0], uploader.load_config("youtube.json"),
                    "private", strict_metadata=True, with_metadata=False)
         self.assertIn("videos.insert", self.yt.names())
-        self.assertFalse({"thumbnails.set", "captions.insert"} & set(self.yt.names()))
-        self.assertTrue(ch["youtube_id"] and ch["youtube_playlist"])
+        self.assertFalse({"thumbnails.set", "captions.insert", "playlistItems.list", "playlistItems.insert"}
+                         & set(self.yt.names()), "playlist, thumbnail and subtitles are the Studio job's")
+        self.assertTrue(ch["youtube_id"])
+        self.assertFalse(ch.get("youtube_playlist"))
         self.assertFalse(ch.get("youtube_thumbnail") or ch.get("youtube_captions") or ch.get("status") == "uploaded")
 
     def test_studio_sets_thumbnail_and_subtitles_without_api_quota(self):

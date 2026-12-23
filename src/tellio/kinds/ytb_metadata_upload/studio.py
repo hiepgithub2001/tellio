@@ -8,6 +8,7 @@ from tellio.adapters.storage import save_chapters
 from tellio.film.project import Project
 from tellio.kernel.job import Done
 from tellio.shared.package import find_cover
+from tellio.shared.upload import has_books_and_dedicated_target, pending_playlists
 from tellio.shared.video import build_group, srt_path
 
 
@@ -50,8 +51,10 @@ def film(job, ctx, clip):
 
 
 def audiobook(slug, chs, starts, cfg):
-    """A ytb_metadata_upload job: the thumbnail and Vietnamese subtitles of chs' video, already on YouTube,
-    through YouTube Studio's Chrome (no API quota). A group's subtitles are joined again from its chapters."""
+    """A ytb_metadata_upload job: the playlist, thumbnail and Vietnamese subtitles of chs' video, already on
+    YouTube, through YouTube Studio's Chrome (no API quota). The playlist is the story's own (playlist_id) or
+    the shared books playlist; a video moving to its story's own leaves the books one. A group's subtitles
+    are joined again from its chapters."""
     vid = chs[0]["youtube_id"]
     label = f"{chs[0]['n']:04d}" + (f"-{chs[-1]['n']:04d}" if len(chs) > 1 else "")
 
@@ -63,11 +66,28 @@ def audiobook(slug, chs, starts, cfg):
     srt = srt_path(slug, chs[0]["n"]) if len(chs) == 1 else build_group(slug, chs, starts, reuse_video=True)[1]
     url = cfg.get("studio_cdp_url", studio_browser.URL)
     try:
-        if not all(c.get("youtube_thumbnail") for c in chs):
+        thumbnail_due = not all(c.get("youtube_thumbnail") for c in chs)
+        books_id = cfg.get("books_playlist_id")
+        moving = has_books_and_dedicated_target(chs, cfg)
+        target = cfg["playlist_id"] if moving else next(iter(pending_playlists(chs, cfg)), None)
+        if thumbnail_due or target:
             with studio_browser.connection(url) as browser:
-                browser.details(vid, thumbnail=find_cover(slug))
-            mark("youtube_thumbnail")
-            print(f"  [{label}] thumbnail set in Studio")
+                name = browser.playlist_title(target) if target else None
+                leave = browser.playlist_title(books_id) if moving else None
+                browser.details(vid, thumbnail=find_cover(slug) if thumbnail_due else None,
+                                playlist=name, remove_playlist=leave)
+            if thumbnail_due:
+                mark("youtube_thumbnail")
+                print(f"  [{label}] thumbnail set in Studio")
+            if target:
+                for c in chs:
+                    ids = c.setdefault("youtube_playlist_ids", [])
+                    if moving and books_id in ids:
+                        ids.remove(books_id)
+                    if target not in ids:
+                        ids.append(target)
+                mark("youtube_playlist")
+                print(f"  [{label}] added to playlist {name!r} in Studio")
         if not all(c.get("youtube_captions") for c in chs):
             if not srt.is_file() or not srt.stat().st_size:
                 raise RuntimeError("Vietnamese subtitle file is missing.")

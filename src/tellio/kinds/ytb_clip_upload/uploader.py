@@ -42,7 +42,8 @@ SHORT_LIMIT = 15 * 60
 def upload_video(yt, slug, book, chs, starts, cfg, privacy, session=None, strict_metadata=False, with_metadata=True):
     """One YouTube video for chs: a single chapter, or a group joined into one file, and its playlists. With
     cfg metadata_via "studio", the thumbnail and subtitles go through YouTube Studio's Chrome (no API quota).
-    with_metadata=False (a ytb_clip_upload job) leaves them to its follow-up ytb_metadata_upload job."""
+    with_metadata=False (a ytb_clip_upload job) uploads only the video: the playlists, thumbnail and subtitles
+    are its follow-up ytb_metadata_upload job's."""
     studio = cfg.get("metadata_via") == "studio"
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
@@ -112,7 +113,7 @@ def upload_video(yt, slug, book, chs, starts, cfg, privacy, session=None, strict
 
     books_id = cfg.get("books_playlist_id")
     moving_from_books = has_books_and_dedicated_target(chs, cfg)
-    targets = [cfg["playlist_id"]] if moving_from_books else pending_playlists(chs, cfg)
+    targets = [] if not with_metadata else [cfg["playlist_id"]] if moving_from_books else pending_playlists(chs, cfg)
     for playlist_id in targets:
         other_id = None
         if existing_video and playlist_id == books_id and not cfg.get("playlist_id"):

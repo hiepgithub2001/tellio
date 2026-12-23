@@ -1,8 +1,8 @@
 """ytb_clip_upload: put one chapter group's video (or a film episode's) on YouTube through the API, with its
-title, description and playlists. The thumbnail and subtitles are the follow-up ytb_metadata_upload job's,
-through YouTube Studio. Payload: {story, chapters: [n, ...]} or a film's (see ytb_clip_upload/film.py).
+title and description. The playlist, thumbnail and subtitles are the follow-up ytb_metadata_upload job's,
+through YouTube Studio (no API quota). Payload: {story, chapters: [n, ...]} or a film's (see ytb_clip_upload/film.py).
 Checkpoint: upload_uri, upload_size, upload_mtime_ns (a resumable session), youtube_id (the video exists),
-duration. A rerun never starts a second video: it resumes the session, or adds only missing playlists.
+duration. A rerun never starts a second video: it resumes the session, or is done once the video exists.
 A spent API quota pauses every ytb_clip_upload job for cooldown_after_quota_h."""
 
 from functools import partial
@@ -97,5 +97,5 @@ class ClipUpload(Handler):
         uploader.upload_video(yt, story, book, chapters, starts, cfg, cfg["privacy"],
                               session=session, strict_metadata=True, with_metadata=False)
         if not clip_complete(chapters, cfg):
-            raise RuntimeError("The video is not in all its playlists.")
+            raise RuntimeError("The upload ended without a video id.")
         return Done()

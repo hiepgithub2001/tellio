@@ -1,5 +1,5 @@
 """Shared by the ytb_clip_upload and ytb_metadata_upload jobs: a story's YouTube settings, which video a
-chapter group belongs to, and where each chapter starts in it."""
+chapter group belongs to, which playlist it still needs, and where each chapter starts in it."""
 
 from tellio.adapters.config import load_config
 from tellio.adapters.storage import load_json, story_dir
@@ -12,6 +12,27 @@ def youtube_config(story):
     cfg = load_config("youtube.json")
     cfg.update(cfg.get("stories", {}).get(story, {}))
     return cfg
+
+
+def pending_playlists(chs, cfg):
+    """The playlist a group's video still needs: the story's own, else the shared books one."""
+    dedicated_id = cfg.get("playlist_id")
+    books_id = cfg.get("books_playlist_id")
+    if not dedicated_id and any(
+        any(playlist_id != books_id for playlist_id in ch.get("youtube_playlist_ids", []))
+        for ch in chs
+    ):
+        return []
+    target = dedicated_id or books_id
+    return [target] if target and any(target not in ch.get("youtube_playlist_ids", []) for ch in chs) else []
+
+
+def has_books_and_dedicated_target(chs, cfg):
+    books_id = cfg.get("books_playlist_id")
+    dedicated_id = cfg.get("playlist_id")
+    return bool(books_id and dedicated_id and books_id != dedicated_id and any(
+        books_id in ch.get("youtube_playlist_ids", []) for ch in chs
+    ))
 
 
 def load_video(story, numbers, saved_id):

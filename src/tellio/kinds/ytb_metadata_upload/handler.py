@@ -1,5 +1,5 @@
 """ytb_metadata_upload: after its ytb_clip_upload job (in depends_on) put the video on YouTube, set the
-thumbnail and Vietnamese subtitles, and a film episode's playlist, through YouTube Studio in the Chrome of
+playlist, thumbnail and Vietnamese subtitles through YouTube Studio in the Chrome of
 workflows/youtube/start-studio-browser.sh. Studio spends no API quota, so these jobs never wait for it.
 Payload: the clip job's. Checkpoint (a film): youtube_thumbnail, youtube_playlist, youtube_captions;
 an audiobook's progress is on its chapters in book.json. Every step is safe to repeat."""

@@ -103,9 +103,20 @@ class Studio:
         if not ready.is_visible():
             raise Unavailable(f"The Studio browser's account cannot edit video {video_id}: {SIGN_IN}")
 
-    def details(self, video_id, thumbnail=None, playlist=None):
-        """Upload a thumbnail and tick a playlist (by its title) on the edit page, then save."""
-        if not thumbnail and not playlist:
+    def playlist_title(self, playlist_id):
+        """A playlist's title, read from its page with the channel's sign-in (private playlists too)."""
+        self.page.goto(f"https://www.youtube.com/playlist?list={playlist_id}", wait_until="domcontentloaded",
+                       timeout=60000)
+        meta = self.page.locator('meta[property="og:title"]').first
+        meta.wait_for(state="attached", timeout=30000)
+        title = (meta.get_attribute("content") or "").strip()
+        if not title:
+            raise Unavailable(f"Playlist {playlist_id} was not found: {SIGN_IN}")
+        return title
+
+    def details(self, video_id, thumbnail=None, playlist=None, remove_playlist=None):
+        """Upload a thumbnail, tick a playlist and untick another (by their titles) on the edit page, then save."""
+        if not thumbnail and not playlist and not remove_playlist:
             return
         page = self.page
         self.open(video_id)
@@ -113,10 +124,18 @@ class Studio:
             # The uploader's file input is there with or without a custom thumbnail; its tile is not.
             page.locator("ytcp-thumbnail-uploader input#file-loader").set_input_files(str(thumbnail))
             page.wait_for_timeout(3000)
-        if playlist:
+        if playlist or remove_playlist:
             trigger = page.locator("ytcp-video-metadata-playlists ytcp-dropdown-trigger").first
             trigger.scroll_into_view_if_needed()
             trigger.click()
+            if remove_playlist:   # a video moving from the shared books playlist to its story's own
+                box = page.get_by_role("checkbox", name=remove_playlist, exact=True).filter(visible=True).first
+                box.wait_for(timeout=15000)
+                if box.get_attribute("aria-checked") == "true":
+                    box.click(timeout=5000)
+                    if box.get_attribute("aria-checked") == "true":
+                        raise Unavailable(f"Studio did not untick the playlist {remove_playlist!r}")
+        if playlist:
             item = page.get_by_role("checkbox", name=playlist, exact=True).filter(visible=True).first
             item.wait_for(timeout=15000)
             if item.get_attribute("aria-checked") != "true":
@@ -130,9 +149,10 @@ class Studio:
                         item.click(force=True, timeout=5000)
                 if item.get_attribute("aria-checked") != "true":
                     raise Unavailable(f"Studio did not tick the playlist {playlist!r}")
+        if playlist or remove_playlist:
             page.get_by_role("button", name=label("Xong", "Done")).filter(visible=True).first.click()
             page.wait_for_timeout(1000)
-            if playlist not in trigger.inner_text():
+            if playlist and playlist not in trigger.inner_text():
                 raise Unavailable(f"Studio did not take the playlist {playlist!r}")
         save = page.locator("#save").first
         if save.get_attribute("aria-disabled") == "true":
