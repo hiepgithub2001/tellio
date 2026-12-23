@@ -1632,8 +1632,8 @@
             ${shot.speaker && shot.dialogue ? `<label>Line on the retake<select id="delivery-${id}">${deliveryOptions(delivery(shot, sel))}</select></label>` : ""}
             ${sel.take_approved ? "" : btn("Approve video", "take-approve", ids, true)}${btn("Request retake", "take-reject", ids)}${upscaleStatus(sel, scene, shot, ids)}`;
         }
-        if (sel.still_approved && !sel.take_approved && stage === "video") {
-          body += `<details><summary>Redo still · a new still to review, then a new video from it</summary>
+        if (sel.still_approved) {   // while the video is made, reviewed, failed or even approved
+          body += `<details><summary>Redo still · pick the moment, a new still to review, then a new video from it</summary>
             <label>Instruction for the next still<small class="hint">Use when the video cannot be right because the still is wrong (layout, facing, a missing prop). Describe the picture you want.</small>${textInput("redo-" + id, "e.g. Hạ Tưởng sits square at the middle of the desk's front edge, his chair back parallel to it", sel.revision)}</label>
             <div class="field-label">Continues from (its approved still goes to Flow with this one)${momentPicker("redo-continues-" + id, scene.id, shot)}</div>
             ${btn("Redo still", "still-redo", ids)}</details>`;

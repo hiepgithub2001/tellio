@@ -352,6 +352,14 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(len(self.jobs("film_voice")), voices, "the voice is kept")
         self.assertEqual(len(self.jobs("film_clip")), clips, "no video until the new still is approved")
         self.assertEqual(self.jobs("film_keyframe")[-1].payload["feedback"], "Facing the boss")
+        # A moment picked alone on a redo is a change, and becomes the shot's continues_from (003 followed 002).
+        review.review_stills(p, self.store, "001", [{"shot": "003", "expected_revision": 0, "verdict": "approve"}])
+        review.review_stills(p, self.store, "001", [{"shot": "003", "expected_revision": 1, "verdict": "redo",
+                                                     "continues_from": "001/001"}])
+        moved = p.selection("001", "003")
+        self.assertEqual((moved["continues_from"], moved["keyframe"], moved["still_approved"]), ("001/001", "k002", None))
+        self.assertEqual(p.current_plan()["scenes"][0]["shots"][2]["continues_from"], "001/001")
+        self.assertEqual(self.jobs("film_keyframe")[-1].payload["shot"], "003")
 
     def test_a_voice_longer_than_its_video_is_sped_up_to_fit_up_to_the_limit(self):
         # 22 Dec: 004/003's narration was 6.4 s in a 6 s shot and blocked the still's approval.
