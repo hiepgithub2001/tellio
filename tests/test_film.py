@@ -212,7 +212,7 @@ class FilmTests(unittest.TestCase):
                 patch.object(studio, "thumbnail", lambda project, target: None), \
                 patch.object(studio.studio_browser, "connection", connection):
             self.assertIsInstance(handler.run(metadata, Context(self.store, metadata)), Retry)
-            self.assertEqual(metadata.checkpoint, {"youtube_thumbnail": True, "youtube_playlist": True})
+            self.assertEqual(metadata.checkpoint, {"youtube_thumbnail": True, "youtube_playlist": True, "failures": 1})
             self.assertEqual(handler.run(metadata, Context(self.store, metadata)), Done())
         self.assertEqual(calls, [("details", "vid1", "Quan Khí (Phim)"), ("subtitles", "failed"),
                                  ("subtitles", "vid1", "episode.srt")], "a retry does only what is left")

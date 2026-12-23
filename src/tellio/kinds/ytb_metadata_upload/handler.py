@@ -2,7 +2,7 @@
 playlist, thumbnail and Vietnamese subtitles through YouTube Studio in the Chrome of
 workflows/youtube/start-studio-browser.sh. Studio spends no API quota, so these jobs never wait for it.
 A job waits processing_wait_min (config) after its clip job finished: Studio keeps the subtitles editor shut
-while YouTube is still processing a new video.
+while YouTube is still processing a new video. After max_failures failed tries the job is left failed.
 Payload: the clip job's. Checkpoint (a film): youtube_thumbnail, youtube_playlist, youtube_captions;
 an audiobook's progress is on its chapters in book.json. Every step is safe to repeat."""
 
@@ -33,7 +33,13 @@ class MetadataUpload(Handler):
                 return studio.film(job, ctx, clips[0])
             return self._audiobook(job, clips[0])
         except Exception as e:   # Studio not reachable, signed out or changed: look, then retry
-            return Retry(now() + self.config.get("retry_after_min", 30) * 60, str(e) or type(e).__name__)
+            reason = str(e) or type(e).__name__
+            failures = job.checkpoint.get("failures", 0) + 1
+            if failures >= self.config.get("max_failures", 5):   # a person looks; `tellio jobs retry` starts over
+                ctx.save(failures=None)
+                return Fatal(f"failed {failures} times: {reason}")
+            ctx.save(failures=failures)
+            return Retry(now() + self.config.get("retry_after_min", 30) * 60, reason)
 
     @staticmethod
     def _audiobook(job, clip):

@@ -464,6 +464,17 @@ class MetadataUploadTests(Base):
         self.assertAlmostEqual(outcome.after, self.store.get(clip).updated_at + 600, delta=1)
         self.assertEqual(studio.calls, [], "Studio is not opened before the wait is over")
 
+    def test_fifth_failure_leaves_the_job_failed(self):
+        clip, _ = self.store.add("ytb_clip_upload", {"story": "s", "chapters": [1]}, status="done",
+                                 checkpoint={"youtube_id": "v"})
+        job, ctx = self.job("ytb_metadata_upload", {"story": "s", "chapters": [1]}, depends_on=[clip])
+        handler = self.handler("ytb_metadata_upload", retry_after_min=5, max_failures=5)
+        with patch.object(handler, "_audiobook", side_effect=RuntimeError("no control")):
+            outcomes = [handler.run(job, ctx) for _ in range(5)]
+        self.assertTrue(all(isinstance(o, Retry) for o in outcomes[:4]))
+        self.assertEqual(outcomes[4], Fatal("failed 5 times: no control"))
+        self.assertNotIn("failures", self.store.get(job.id).checkpoint, "a person's retry starts over")
+
     def test_needs_its_clip_job(self):
         job, ctx = self.job("ytb_metadata_upload", {"story": "s", "chapters": [1]})
         self.assertIsInstance(self.handler("ytb_metadata_upload").run(job, ctx), Fatal)
