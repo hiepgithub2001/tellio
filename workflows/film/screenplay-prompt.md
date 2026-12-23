@@ -189,6 +189,11 @@ state (22 Dec: a shot was deleted four times for "Secretary-General of the provi
   give `dialogue_zh` the same anger without it ("你干什么！出去！"). Show a blow by its sound and the reaction (a hand
   comes up fast, a sharp sound, his head snaps aside), never the hit itself, and never describe bodies, wet clothes
   or undressing in sexual terms.
+- Hints count too, not only plain words. Read every scene `title` and `dialogue_zh` for what it means in its scene:
+  an offer of girls, "entertainment" or "service" in a karaoke room or a hotel, a leer, a threat of a beating
+  (23 Dec: "今天还要不要给你安排点节目啊？" in "Humiliation in the karaoke room" was refused; "今天还敢来啊？" was made
+  at once). Give `dialogue_zh` a plain jab with the same contempt, and the scene a neutral title ("A cold welcome").
+  A `dialogue_zh` changed after the still is approved costs a new still and a new approval: get it right here.
 - A new character's first sentence names age, sex and a neutral role ("a senior provincial official"), never a Party
   title. Series characters are copied exactly as they are.
 - `tellio film check` rejects a draft whose Flow-facing fields break this, and says which field: rewrite that field

@@ -79,7 +79,9 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
 It prints `Valid: …` or the first broken rule with its shot. Fix and run it again until valid. A "Party or state
 title or place" error names the Flow-facing field to rewrite; fix only that field and keep the Vietnamese line. The
 check knows a fixed list of words, so also read every Flow-facing field yourself for anything political it missed
-(an office, an organ, a campaign, a slogan). Then do the continuity-editor pass from screenplay-prompt.md over the
+(an office, an organ, a campaign, a slogan), and every scene `title` and `dialogue_zh` for a sexual or violent hint
+the words alone do not show (girls or "entertainment" offered in a karaoke room: screenplay-prompt.md, "Two layers").
+Then do the continuity-editor pass from screenplay-prompt.md over the
 whole draft and fix what it finds; check again. In that pass, read each `still` as if you were Flow seeing it for
 the first time: if you cannot say where the camera is, where each person is and which way they face, what is
 between them and what is behind them, rewrite it; if a line adds nothing Flow would get wrong, cut it.

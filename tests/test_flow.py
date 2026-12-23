@@ -128,8 +128,13 @@ class FlowPageTests(unittest.TestCase):
 
     def test_a_rejected_generation_is_lost_so_a_retry_clicks_generate_again(self):
         # 23 Dec: 1793 and 1795 were rejected; their retries kept the baseline and found other jobs' videos.
-        self.show('<p>Could not generate this video</p>')
-        with self.assertRaises(fb.Lost):
+        self.show('<p>Could not generate this video. It may violate our policies.</p>')
+        with self.assertRaisesRegex(fb.Lost, "Flow refused the generation: Could not generate this video. It may violate"):
+            self.client.wait([], video=True, timeout=10)
+
+    def test_a_usage_limit_is_told_apart_from_a_refusal(self):
+        self.show('<p>Bạn đã đạt hạn mức sử dụng hôm nay</p>')
+        with self.assertRaisesRegex(fb.Lost, "Flow usage limit reached: Bạn đã đạt hạn mức"):
             self.client.wait([], video=True, timeout=10)
 
     def test_an_older_video_with_a_new_link_is_not_taken_right_after_generate(self):

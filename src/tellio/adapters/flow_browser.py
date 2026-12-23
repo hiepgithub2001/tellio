@@ -44,6 +44,10 @@ class NotStarted(Unavailable):
 REFUSED = re.compile(r"(?:video|image) has been deleted|couldn.t generate|could not generate|unable to generate|"
                      r"violat|policy|not allowed|try again|"
                      r"đã xo[áà] (?:video|hình ảnh|ảnh)|không thể tạo|vi phạm|chính sách|thử lại", re.I)
+# An error Flow shows on the project page while generating (English and Vietnamese); QUOTA tells the two kinds apart.
+QUOTA = re.compile(r"usage limit|not enough credits|hạn mức|không đủ tín dụng", re.I)
+PAGE_ERROR = re.compile(r"could not generate|couldn.t generate|generation failed|failed to generate|try again later|"
+                        r"không thể tạo|" + QUOTA.pattern, re.I)
 START_SECONDS = 120   # Flow shows the progress tile within seconds of Generate
 GONE_SECONDS = 30     # after the progress tile goes, how long a result may take to appear
 
@@ -404,13 +408,15 @@ class Client:
                 raise Lost(f"Flow removed or refused the generation: {self._refusal()}")
             elif not fresh and not seen and time.monotonic() - started > START_SECONDS:
                 raise NotStarted(f"Flow shows no generation in progress and no result: {self._refusal()}")
-            error = self.page.get_by_text(re.compile(
-                r"could not generate|couldn.t generate|generation failed|failed to generate|"
-                r"usage limit|not enough credits|try again later", re.I))
-            if visible(error) is not None:
+            shown = visible(self.page.get_by_text(PAGE_ERROR))
+            if shown is not None:
                 # Lost, not Unavailable: nothing was made, so a person's retry clicks Generate again instead of
                 # waiting on the old baseline (23 Dec: retries of 1793 and 1795 found other jobs' videos there).
-                raise Lost("Flow rejected the generation or reached its quota")
+                # Keep Flow's own words: a refusal is read and fixed by a person, a quota only waits.
+                words = " ".join(shown.inner_text().split())[:300]
+                if QUOTA.search(words):
+                    raise Lost(f"Flow usage limit reached: {words}")
+                raise Lost(f"Flow refused the generation: {words}")
             self.page.wait_for_timeout(2000)
         raise TimeoutError("Flow generation is still unfinished")
 

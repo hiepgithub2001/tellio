@@ -51,7 +51,7 @@ Compare what the user wanted (their review notes) with what Flow was told (the p
    from), no retake fixes it: **redo the still** (step 5) — the shot text stays, a new still is made, and the video
    follows once it is approved. Check this first whenever a video keeps failing.
 9. **Refusal / moderation.** A failed job with a Flow refusal: see the Flow-safety rules (no Party or state
-   titles or political places, no sexual insult in `dialogue_zh`, no blow shown in `still` or `motion`; names are
+   titles or political places, no sexual insult or hint in `dialogue_zh` or the scene title, no blow shown in `still` or `motion`; names are
    fine). Never auto-retry a refusal without the user.
 10. **Thin still.** The `still` is the main text Flow draws from. If it does not say where the camera is, where
     each person is and which way they face, what each hand holds, and what is behind them, Flow guesses and
