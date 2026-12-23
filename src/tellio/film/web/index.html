@@ -361,6 +361,12 @@
       .job-status.failed { color: #ffb4a4; }
       .job-status.superseded { color: var(--muted); }
       .job-status.superseded::before { content: "○ "; }
+      .job-status.ok, .job-status.active { color: var(--green); }
+      .job-status.error, .job-status.inactive, .job-status.exited { color: #ffb4a4; }
+      .job-status.quiet, .job-status.unknown { color: var(--muted); }
+      .system-log { margin: 6px 0 0; padding: 8px; max-height: 9em; overflow: auto; white-space: pre-wrap;
+        word-break: break-all; font-size: 12px; background: rgba(0, 0, 0, .25); border-radius: 6px; }
+      .system-command { word-break: break-all; }
       .toast {
         position: fixed;
         bottom: 16px;
@@ -644,6 +650,8 @@
         studioJobs = [],
         jobsEtag = "",
         jobsFilters = {story: "", episode: "", kind: ""},
+        jobsTab = readLocal("tellio-film:studio:jobs-tab") === "system" ? "system" : "queue",
+        systemInfo = null,
         jobLimits = {},
         seriesNames = {},
         catalog = null,
@@ -1019,7 +1027,65 @@
           </details>`;
         }).join("");
       }
+      function jobsTabs() {
+        return `<div class="section tabs">${[["queue", "Queue"], ["system", "System"]].map(([key, label]) =>
+          `<button class="${jobsTab === key ? "active" : ""}" data-action="jobs-tab" data-tab="${key}">${label}</button>`).join("")}</div>`;
+      }
+      function ago(when) {
+        if (!when) return "never";
+        const seconds = Math.round((Date.now() - new Date(when).getTime()) / 1000);
+        const span = Math.abs(seconds);
+        const text = span < 90 ? span + " s" : span < 5400 ? Math.round(span / 60) + " min" :
+          span < 129600 ? Math.round(span / 3600) + " h" : Math.round(span / 86400) + " d";
+        return seconds >= 0 ? text + " ago" : "in " + text;
+      }
+      function duration(seconds) {
+        return seconds < 3600 ? Math.round(seconds / 60) + " min" : seconds < 172800 ? Math.round(seconds / 3600) + " h" : Math.round(seconds / 86400) + " d";
+      }
+      function renderSystem() {
+        // Jobs > System: what runs outside the job queue. Read-only.
+        const info = systemInfo;
+        const unavailable = (what) => `<p class="muted">Could not read ${what} on the NAS.</p>`;
+        const cronNote = {ok: "Ran on schedule", running: "Running now", error: "Last run logged an error",
+          quiet: "Wrote nothing at its last run (it may log only when it acts)", "no log": "Its log file is missing",
+          unknown: "Writes no log"};
+        const section = (title, body) => `<section class="panel"><h2>${title}</h2>${body}</section>`;
+        let body = `<div class="scene-head"><h1>Outside the queue</h1></div>${jobsTabs()}`;
+        if (!info) { $("#main").innerHTML = body + "<p>Loading…</p>"; return; }
+        body += `<p class="muted">Cron entries, services, containers and processes that the job queue did not create. Checked ${ago(new Date(info.checked_at * 1000))}.</p>`;
+        body += section(`Scheduled (cron) · ${info.cron.length}`, info.cron.map((c) => `<div class="job">
+          <b>${esc(c.name || c.program || "cron entry")}</b> · <span class="job-status ${c.status.replace(" ", "-")}">${esc(cronNote[c.status] || c.status)}</span><br>
+          <small><code>${esc(c.schedule)}</code> · last run due ${ago(c.last_scheduled)} · next ${ago(c.next_run)} · log written ${ago(c.log_written)}</small><br>
+          <small class="muted system-command">${esc(c.command)}</small>
+          ${c.log_lines.length ? `<pre class="system-log">${esc(c.log_lines.join("\n"))}</pre>` : ""}
+        </div>`).join("") || '<p class="muted">No Tellio entries in the crontab.</p>');
+        body += section(`Services · ${info.services?.length ?? "?"}`, info.services === null ? unavailable("services") :
+          info.services.map((u) => `<div class="job"><b>${esc(u.name)}</b> · <span class="job-status ${esc(u.active)}">${esc(u.active)} (${esc(u.sub)})</span><br>
+            <small class="muted">${esc(u.description)}</small></div>`).join("") || '<p class="muted">No Tellio services.</p>');
+        body += section(`Containers · ${info.containers?.length ?? "?"}`, info.containers === null ? unavailable("containers") :
+          info.containers.map((c) => `<div class="job"><b>${esc(c.name)}</b> · <span class="job-status ${c.state === "running" ? "active" : "exited"}">${esc(c.status)}</span><br>
+            <small class="muted">${esc(c.image)}</small></div>`).join("") || '<p class="muted">No Tellio containers.</p>');
+        const procs = info.processes || [];
+        const outside = procs.filter((p) => p.job === null);
+        body += section(`Processes outside the queue · ${outside.length}`, info.processes === null ? unavailable("processes") :
+          outside.map((p) => `<div class="job"><b>PID ${p.pid}</b> · running ${duration(p.seconds)}${p.service ? " · service " + esc(p.service) : ""}<br>
+            <small class="muted system-command">${esc(p.command)}</small></div>`).join("") || '<p class="muted">None: every Tellio process belongs to a queue job.</p>') +
+          (procs.length > outside.length ? `<p class="muted">${procs.length - outside.length} more belong to running queue jobs (${[...new Set(procs.filter((p) => p.job !== null).map((p) => "#" + p.job))].join(", ")}).</p>` : "");
+        $("#main").innerHTML = body;
+      }
+      async function refreshSystem() {
+        try {
+          const response = await request("/api/jobs/system");
+          const result = await response.json();
+          if (!jobsView || jobsTab !== "system") return;
+          systemInfo = result;
+          renderSystem();
+        } catch (error) {
+          notice(error.message);
+        }
+      }
       function renderStudioJobs() {
+        if (jobsTab === "system") { renderSystem(); return; }
         deferred = new Map();
         const stories = [...new Set(studioJobs.map((j) => j.payload.story))].sort();
         const episodes = [...new Set(studioJobs.filter((j) => !jobsFilters.story || j.payload.story === jobsFilters.story)
@@ -1034,6 +1100,7 @@
           (!jobsFilters.episode || j.payload.episode === jobsFilters.episode) &&
           (!jobsFilters.kind || j.kind === jobsFilters.kind));
         $("#main").innerHTML = `<div class="scene-head"><h1>Production jobs</h1>${btn("Dispatch queued jobs", "studio-dispatch", "", true)}</div>
+          ${jobsTabs()}
           <div class="job-filters">
           ${select("story", "Series", stories.map((s) => [s, seriesNames[s] || s]))}
           ${select("episode", "Chapters", episodes.map((e) => [e, e]))}
@@ -1042,6 +1109,7 @@
           <section class="panel">${jobGroups(filtered)}</section>`;
       }
       async function refreshStudioJobs(force = false) {
+        if (jobsTab === "system") { if (force || !document.hidden) await refreshSystem(); return; }
         if (!force && (refreshRequest || busy || document.hidden)) return;
         refreshRequest?.abort();
         const controller = new AbortController();
@@ -1951,6 +2019,12 @@
         if (jobsView) {
           if (d.action === "studio-retry") post("/api/jobs/" + d.job + "/retry", {}, {absolute: true, message: "Retry queued"});
           else if (d.action === "studio-dispatch") post("/api/jobs/dispatch", {}, {absolute: true, message: "Dispatch requested"});
+          else if (d.action === "jobs-tab") {
+            jobsTab = d.tab;
+            writeLocal("tellio-film:studio:jobs-tab", jobsTab);
+            renderStudioJobs();
+            refreshStudioJobs(true);
+          }
           else if (d.action === "more-jobs") {
             jobLimits[d.status] = (jobLimits[d.status] || 50) + 50;
             writeLocal("tellio-film:studio:jobs:" + d.status, "open");
