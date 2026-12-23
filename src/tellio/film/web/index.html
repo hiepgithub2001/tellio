@@ -1210,18 +1210,55 @@
         const select = $("#still-continues-" + id);
         return select && select.value !== select.dataset.current ? select.value : null;
       }
-      function continuityOptions(sceneId, shot) {
-        const current = continuesFrom(sceneId, shot);
+      function continuityStatus(scene, shot) {
+        // Only an approved still goes to Flow with the shot that continues from it.
+        const sel = data.shots?.[scene.id + "/" + shot.id];
+        if (!sel) return "not started";
+        if (sel.take_approved) return "✓ video approved";
+        if (sel.still_approved) return "✓ still approved";
+        return shotStage(scene, shot) === "still" ? "still to review" : "still in production";
+      }
+      function continuityOptions(sceneId, shot, all = false, current = continuesFrom(sceneId, shot)) {
+        // The shots before this one, nearest first. Only the three nearest are listed until "Earlier shots…"
+        // is picked; a link to an older shot is always listed.
         const earlier = [];
         for (const s of sceneList()) {
           for (const x of s.shots) {
-            if (s.id === sceneId && x.id === shot.id) return [`<option value="" ${current ? "" : "selected"}>New moment</option>`, ...earlier].join("");
-            const id = `${s.id}/${x.id}`;
-            earlier.push(`<option value="${id}" ${id === current ? "selected" : ""}>${id} · ${esc(x.still.slice(0, 50))}</option>`);
+            if (s.id === sceneId && x.id === shot.id) {
+              earlier.reverse();
+              const shown = all ? earlier : earlier.filter((e, i) => i < 3 || e.id === current);
+              const options = shown.map((e) => {
+                const text = e.still.length > 60 ? e.still.slice(0, 60).replace(/\s+\S*$/, "") + "…" : e.still;
+                return `<option value="${e.id}" ${e.id === current ? "selected" : ""}>${e.id} · ${e.status} · ${esc(text)}</option>`;
+              });
+              const more = earlier.length - shown.length;
+              if (more) options.push(`<option value="__more" data-scene="${esc(sceneId)}" data-shot="${esc(shot.id)}">Earlier shots… (${more})</option>`);
+              return [`<option value="" ${current ? "" : "selected"}>New moment</option>`, ...options].join("");
+            }
+            earlier.push({ id: `${s.id}/${x.id}`, scene: s.id, still: x.still || "", status: continuityStatus(s, x) });
           }
         }
         return "";
       }
+      // "Earlier shots…" in a Continues-from list: list every earlier shot and keep the choice made before.
+      document.addEventListener("focusin", (e) => {
+        if (e.target.tagName === "SELECT") e.target.dataset.prev = e.target.value;
+      });
+      document.addEventListener("change", (e) => {
+        const select = e.target;
+        if (select.tagName !== "SELECT" || select.value !== "__more") return;
+        e.stopImmediatePropagation();
+        const option = select.selectedOptions[0];
+        const scene = sceneList().find((s) => s.id === option.dataset.scene);
+        const shot = scene?.shots.find((x) => x.id === option.dataset.shot);
+        if (!shot) return;
+        const previous = select.dataset.prev && select.dataset.prev !== "__more" ? select.dataset.prev : "";
+        select.innerHTML = continuityOptions(scene.id, shot, true, previous);
+        select.value = previous;
+        select.dataset.prev = previous;
+        select.focus();
+        if (select.showPicker) try { select.showPicker(); } catch (_) {}
+      }, true);
       function speakerOptions(current) {
         // Narration: the line is a voice-over and the prompt says no one speaks on camera.
         const people = (data.plan.assets || []).filter((x) => x.category === "characters");
