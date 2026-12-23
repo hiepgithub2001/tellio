@@ -69,6 +69,9 @@ Write `ai-films/STORY/episodes/NNNN/codex-draft.json` with `title` ("Chương N 
   becomes "喂，你好。李丁山在吗？"), never by cutting the Vietnamese line. Flow-safe also means no sexual insult or
   accusation in `dialogue_zh` ("流氓，偷看我睡觉！" becomes "你干什么！出去！") and no blow shown in `still` or `motion`:
   show its sound and the reaction. The Vietnamese line keeps the insult for our dubbing.
+- A shot of one person thinking in silence: medium close-up or wider with the desk or room in view, mild feeling words
+  ("worried", not "stricken" or "troubled eyes"), one small action, no sighs or breathing sounds, end on "Hold on him",
+  never "Cut to black" or a person off frame (screenplay-prompt.md, "Two layers").
 
 ## 4. Check, then review as a continuity editor
 

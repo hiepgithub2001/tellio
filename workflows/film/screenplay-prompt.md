@@ -194,6 +194,17 @@ state (22 Dec: a shot was deleted four times for "Secretary-General of the provi
   (23 Dec: "今天还要不要给你安排点节目啊？" in "Humiliation in the karaoke room" was refused; "今天还敢来啊？" was made
   at once). Give `dialogue_zh` a plain jab with the same contempt, and the scene a neutral title ("A cold welcome").
   A `dialogue_zh` changed after the still is approved costs a new still and a new approval: get it right here.
+- A silent face alone can be deleted too (23 Dec: two inner-thought shots of Hạ Tưởng alone were deleted after
+  generation, while about 20 calmer ones passed; both were made again in plain terms). Flow gives no reason, so this is
+  a precaution, not a proven cause. In `still` and `motion` of such a shot:
+  - frame a medium close-up or wider (from mid-chest, 35–50 mm) that shows the desk or room, never a 100 mm face-only
+    close-up, and write "Only <Name> in frame", not "one face only" or "single face";
+  - use mild, plain feeling words ("worried", "quietly disappointed", "thoughtful"), not "stricken", "dismayed",
+    "troubled eyes", "haunted" or "despairing";
+  - give a small visible action (looks down at the papers, shoulders sink slightly), with no body sounds (sigh, gasp,
+    sob, heavy or nasal breathing) and no push "into his eyes";
+  - end on "Hold on him", never "Cut to black" or "Cut out as he gives her…", and never mention a person who is not
+    in the frame.
 - A new character's first sentence names age, sex and a neutral role ("a senior provincial official"), never a Party
   title. Series characters are copied exactly as they are.
 - `tellio film check` rejects a draft whose Flow-facing fields break this, and says which field: rewrite that field

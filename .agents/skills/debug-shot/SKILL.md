@@ -52,7 +52,11 @@ Compare what the user wanted (their review notes) with what Flow was told (the p
    follows once it is approved. Check this first whenever a video keeps failing.
 9. **Refusal / moderation.** A failed job with a Flow refusal: see the Flow-safety rules (no Party or state
    titles or political places, no sexual insult or hint in `dialogue_zh` or the scene title, no blow shown in `still` or `motion`; names are
-   fine). Never auto-retry a refusal without the user.
+   fine). Never auto-retry a refusal without the user. A video deleted after generation ("Đã xoá video") of
+   one person thinking alone breaks none of these rules: rewrite it to the silent-face precaution in
+   screenplay-prompt.md (medium close-up with the room, mild feeling words, no sigh or breathing sound, no "cut to
+   black", nobody off frame) with `edit_screenplay_shot`, keeping the Vietnamese line, and tell the user the cause is
+   a guess.
 10. **Thin still.** The `still` is the main text Flow draws from. If it does not say where the camera is, where
     each person is and which way they face, what each hand holds, and what is behind them, Flow guesses and
     every retry guesses again. A side view of two people across a desk ("X at left facing right, Y at right
