@@ -408,7 +408,9 @@ class Client:
                 r"could not generate|couldn.t generate|generation failed|failed to generate|"
                 r"usage limit|not enough credits|try again later", re.I))
             if visible(error) is not None:
-                raise Unavailable("Flow rejected the generation or reached its quota")
+                # Lost, not Unavailable: nothing was made, so a person's retry clicks Generate again instead of
+                # waiting on the old baseline (23 Dec: retries of 1793 and 1795 found other jobs' videos there).
+                raise Lost("Flow rejected the generation or reached its quota")
             self.page.wait_for_timeout(2000)
         raise TimeoutError("Flow generation is still unfinished")
 

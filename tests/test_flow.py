@@ -126,6 +126,12 @@ class FlowPageTests(unittest.TestCase):
         self.assertIsInstance(caught.exception, fb.Lost)   # so a retry by hand clicks Generate again
         self.assertIn("removed or refused the generation: Video has been deleted", str(caught.exception))
 
+    def test_a_rejected_generation_is_lost_so_a_retry_clicks_generate_again(self):
+        # 23 Dec: 1793 and 1795 were rejected; their retries kept the baseline and found other jobs' videos.
+        self.show('<p>Could not generate this video</p>')
+        with self.assertRaises(fb.Lost):
+            self.client.wait([], video=True, timeout=10)
+
     def test_an_older_video_with_a_new_link_is_not_taken_right_after_generate(self):
         # 22 Dec: job 768 took job 868's video, made 16 minutes earlier, 20 s after its own Generate: a video
         # tile is known only by its signed thumbnail link, and that link no longer matched the baseline.
