@@ -1,4 +1,4 @@
-"""Check one completed upload through the YouTube IFrame Player API."""
+"""Check a published channel video through the YouTube IFrame Player API."""
 
 import json
 import random
@@ -114,12 +114,9 @@ class PlaybackCheck(Handler):
     kind = "ytb_playback_check"
 
     def run(self, job, ctx):
-        uploads = [dep for dep in map(ctx.store.get, job.depends_on) if dep and dep.kind == "ytb_clip_upload"]
-        if len(uploads) != 1 or uploads[0].status != "done":
-            return Fatal("Playback check needs one completed YouTube upload dependency")
-        video_id = uploads[0].checkpoint.get("youtube_id")
+        video_id = job.payload.get("youtube_id", job.checkpoint.get("youtube_id"))
         if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-            return Fatal("The upload has no valid YouTube video ID")
+            return Fatal("Set youtube_id to the 11-character ID of a published video on the channel")
         ctx.save(stage="opening YouTube player", youtube_id=video_id, seeks_checked=0, stalls=0,
                  startup_seconds=None, duration=None, seek_seconds=None)
         try:

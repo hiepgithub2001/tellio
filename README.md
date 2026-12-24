@@ -539,6 +539,15 @@ One-time setup (about 10 minutes):
 - Videos are marked as AI-made (YouTube's altered or synthetic content label), as the
   voice is. Custom thumbnails need a phone-verified channel (youtube.com/verify).
 
+## YouTube channel playback check
+
+Queue a headless Chrome playback check with the ID of a published video on the channel.
+The existing dispatcher picks it up, and Tellio Studio shows its result under **Jobs → Other jobs**.
+
+```bash
+.venv/bin/tellio jobs add ytb_playback_check --payload '{"youtube_id":"VIDEO_ID_HERE"}'
+```
+
 ## Tests, CI and deploy
 
 ```bash

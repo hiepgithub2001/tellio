@@ -101,23 +101,23 @@ class YouTubePlaybackTests(Base):
         self.assertEqual(sorted(int(position / 29.2) for position in seeks), list(range(10)))
         self.assertNotEqual(seeks, sorted(seeks))
 
-    def test_checks_uploaded_video_by_dependency_and_records_the_result(self):
-        upload, _ = self.store.add("ytb_clip_upload", {}, status="done", checkpoint={"youtube_id": "abcdefghijk"})
-        job, ctx = self.job("ytb_playback_check", {}, depends_on=[upload])
-        with patch("tellio.kinds.ytb_playback_check.handler.check_playback") as check:
+    def test_checks_published_video_without_an_upload_job(self):
+        job, ctx = self.job("ytb_playback_check", {"youtube_id": "abcdefghijk"})
+        with patch.object(playback_module, "check_playback") as check:
             outcome = self.handler("ytb_playback_check").run(job, ctx)
         self.assertIsInstance(outcome, Done)
         check.assert_called_once_with("abcdefghijk", ctx)
         self.assertEqual(self.store.get(job.id).checkpoint["youtube_id"], "abcdefghijk")
+        self.assertEqual(self.store.get(job.id).depends_on, [])
 
-    def test_requires_completed_upload_and_records_a_playback_failure(self):
+    def test_uses_saved_video_on_legacy_retry_and_records_playback_failure(self):
         job, ctx = self.job("ytb_playback_check", {})
         handler = self.handler("ytb_playback_check")
         self.assertIsInstance(handler.run(job, ctx), Fatal)
-        upload, _ = self.store.add("ytb_clip_upload", {}, status="done", checkpoint={"youtube_id": "abcdefghijk"})
-        job, ctx = self.job("ytb_playback_check", {}, depends_on=[upload])
-        with patch("tellio.kinds.ytb_playback_check.handler.check_playback", side_effect=ValueError("Player stopped")):
+        job, ctx = self.job("ytb_playback_check", {}, checkpoint={"youtube_id": "abcdefghijk"})
+        with patch.object(playback_module, "check_playback", side_effect=ValueError("Player stopped")) as check:
             outcome = handler.run(job, ctx)
+        check.assert_called_once_with("abcdefghijk", ctx)
         self.assertEqual(outcome, Fatal("YouTube playback check failed: Player stopped"))
 
 
