@@ -26,13 +26,12 @@ from tellio.kernel.store import JobStore  # noqa: E402
 from tellio.kinds.ytb_clip_upload import handler as upload_module  # noqa: E402
 from tellio.kinds.ytb_metadata_upload import handler as metadata_module  # noqa: E402
 from tellio.kinds.ytb_metadata_upload import studio as studio_module  # noqa: E402
-from tellio.kinds.ytb_playback_check import handler as playback_module  # noqa: E402
 from tellio.shared import upload as shared_upload  # noqa: E402
 from tellio.kinds.ytb_clip_upload import plan  # noqa: E402
 from tellio.shared.video import mp4_path, srt_path  # noqa: E402
 
 KINDS = ["fetch_truyenfull", "fetch_youtube", "import_pdf", "whisper_subtitles", "audiobook_render",
-         "ytb_clip_upload", "ytb_metadata_upload", "ytb_playback_check",
+         "ytb_clip_upload", "ytb_metadata_upload",
          "film_dubbing",
          "film_plan", "film_reference", "film_voice", "film_keyframe", "film_clip", "film_check", "film_merge", "film_upscale"]
 load_kinds(KINDS)
@@ -79,58 +78,6 @@ class Base(unittest.TestCase):
 
 def finished(chapter_ids, video="vid"):
     return [{"n": n, "youtube_id": video, "youtube_captions": True, "youtube_thumbnail": True} for n in chapter_ids]
-
-
-class YouTubePlaybackTests(Base):
-    def test_two_minute_samples_and_ten_reproducible_random_seeks(self):
-        with patch.object(playback_module, "sync_playwright") as playwright, patch.object(playback_module, "watch") as watch:
-            browser = playwright.return_value.__enter__.return_value.chromium.launch.return_value.__enter__.return_value
-            page = browser.new_page.return_value
-            page.evaluate.side_effect = lambda script: 300 if script == "player.getDuration()" else {
-                "time": 0, "state": 1, "error": None}
-            watch.return_value = 0
-            _, ctx = self.job("ytb_playback_check", {})
-            playback_module.check_playback("abcdefghijk", ctx)
-            first = watch.call_args_list
-            watch.reset_mock()
-            playback_module.check_playback("abcdefghijk", ctx)
-            self.assertEqual(first, watch.call_args_list)
-        self.assertEqual([item.args[1] for item in first], [120, *([6] * 10), 120])
-        self.assertEqual(first[-1].kwargs["seek"], 60)
-        seeks = [item.kwargs["seek"] for item in first[1:-1]]
-        self.assertEqual(sorted(int(position / 29.2) for position in seeks), list(range(10)))
-        self.assertNotEqual(seeks, sorted(seeks))
-
-    def test_startup_mode_checks_only_the_opening(self):
-        with patch.object(playback_module, "sync_playwright") as playwright, patch.object(playback_module, "watch") as watch:
-            browser = playwright.return_value.__enter__.return_value.chromium.launch.return_value.__enter__.return_value
-            page = browser.new_page.return_value
-            page.evaluate.side_effect = lambda script: 300 if script == "player.getDuration()" else {
-                "time": 0, "state": 1, "error": None}
-            watch.return_value = 0
-            job, ctx = self.job("ytb_playback_check", {"youtube_id": "abcdefghijk", "mode": "startup"})
-            self.assertIsInstance(self.handler("ytb_playback_check").run(job, ctx), Done)
-            watch.assert_called_once_with(page, 15)
-            self.assertEqual(self.store.get(job.id).checkpoint["stage"], "startup check passed")
-
-    def test_checks_published_video_without_an_upload_job(self):
-        job, ctx = self.job("ytb_playback_check", {"youtube_id": "abcdefghijk"})
-        with patch.object(playback_module, "check_playback") as check:
-            outcome = self.handler("ytb_playback_check").run(job, ctx)
-        self.assertIsInstance(outcome, Done)
-        check.assert_called_once_with("abcdefghijk", ctx, mode="full")
-        self.assertEqual(self.store.get(job.id).checkpoint["youtube_id"], "abcdefghijk")
-        self.assertEqual(self.store.get(job.id).depends_on, [])
-
-    def test_uses_saved_video_on_legacy_retry_and_records_playback_failure(self):
-        job, ctx = self.job("ytb_playback_check", {})
-        handler = self.handler("ytb_playback_check")
-        self.assertIsInstance(handler.run(job, ctx), Fatal)
-        job, ctx = self.job("ytb_playback_check", {}, checkpoint={"youtube_id": "abcdefghijk"})
-        with patch.object(playback_module, "check_playback", side_effect=ValueError("Player stopped")) as check:
-            outcome = handler.run(job, ctx)
-        check.assert_called_once_with("abcdefghijk", ctx, mode="full")
-        self.assertEqual(outcome, Fatal("YouTube playback check failed: Player stopped"))
 
 
 class FakeYouTube:
