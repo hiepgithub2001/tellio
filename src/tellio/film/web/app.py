@@ -100,7 +100,10 @@ def job_summary(job, all_jobs, superseded, config, manifest=None):
             "waiting_on": [dep for dep in job.depends_on if dep not in all_jobs or all_jobs[dep].status != "done"],
             "attempts": job.attempts, "started_at": job.started_at, "updated_at": job.updated_at,
             "run_after": job.run_after, "stage": job.checkpoint.get("stage"),
-            "provider": job_provider(job, manifest, config)}
+            "provider": job_provider(job, manifest, config),
+            **({"playback": {field: job.checkpoint.get(field) for field in
+                             ("youtube_id", "duration", "startup_seconds", "seeks_checked", "stalls")}}
+               if job.kind == "ytb_playback_check" else {})}
 
 
 def jobs_for_studio(root, store):

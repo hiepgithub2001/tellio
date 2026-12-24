@@ -1040,6 +1040,10 @@
               <small>${esc([j.payload.asset, j.payload.scene, j.payload.shot, j.payload.version, j.payload.take,
                 j.payload.audio_revision ? "Audio " + j.payload.audio_revision : ""].filter(Boolean).join(" / "))}</small>
               ${jobMeta(j)}
+              ${j.playback?.youtube_id ? `<small class="job-meta">Video ${esc(j.playback.youtube_id)}
+                ${j.playback.startup_seconds != null ? ` · Startup ${esc(j.playback.startup_seconds)}s` : ""}
+                · ${esc(j.playback.seeks_checked ?? 0)}/10 seeks · ${esc(j.playback.stalls ?? 0)} stalls
+                ${j.status === "done" || j.status === "failed" ? ` · Finished ${esc(new Date(j.updated_at * 1000).toLocaleString())}` : ""}</small>` : ""}
               ${j.superseded ? '<p class="muted">Replaced by a newer revision or approval.</p>' : ""}
               ${jobIssues(j)}
               ${j.retryable && (j.status === "failed" || (j.status === "pending" && !j.waiting_on?.length && j.error)) ? btn("Retry", "studio-retry", `data-job="${j.id}"`) : ""}
