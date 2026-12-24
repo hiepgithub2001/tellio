@@ -71,7 +71,7 @@ def watch(page, seconds, *, seek=None):
         page.wait_for_timeout(250)
 
 
-def check_playback(video_id, ctx):
+def check_playback(video_id, ctx, *, mode="full"):
     with sync_playwright() as playwright:
         with playwright.chromium.launch(channel="chrome", args=["--autoplay-policy=no-user-gesture-required"]) as browser:
             page = browser.new_page(viewport={"width": 900, "height": 650})
@@ -87,10 +87,14 @@ def check_playback(video_id, ctx):
             sample(page)
             duration = page.evaluate("player.getDuration()")
             if duration < 8:
-                raise ValueError(f"Video duration {duration:.1f}s is too short for seek samples")
+                raise ValueError(f"Video duration {duration:.1f}s is too short for a playback sample")
             startup_seconds = round(monotonic() - started, 2)
-            span = min(120, duration - 2)
             ctx.save(stage="checking opening", duration=duration, startup_seconds=startup_seconds)
+            if mode == "startup":
+                stalls = watch(page, min(15, duration - 2))
+                ctx.save(stage="startup check passed", stalls=stalls)
+                return
+            span = min(120, duration - 2)
             stalls = watch(page, span)
             ctx.save(stage="checking seeks")
             # One randomized point in each tenth of the playable range gives broad coverage.
@@ -117,10 +121,13 @@ class PlaybackCheck(Handler):
         video_id = job.payload.get("youtube_id", job.checkpoint.get("youtube_id"))
         if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
             return Fatal("Set youtube_id to the 11-character ID of a published video on the channel")
+        mode = job.payload.get("mode", "full")
+        if mode not in ("full", "startup"):
+            return Fatal("Playback check mode must be full or startup")
         ctx.save(stage="opening YouTube player", youtube_id=video_id, seeks_checked=0, stalls=0,
                  startup_seconds=None, duration=None, seek_seconds=None)
         try:
-            check_playback(video_id, ctx)
+            check_playback(video_id, ctx, mode=mode)
         except (Error, ValueError) as exc:
             message = str(exc).partition("\n")[0] or type(exc).__name__
             return Fatal(f"YouTube playback check failed: {message}")

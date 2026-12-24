@@ -548,6 +548,9 @@ The existing dispatcher picks it up, and Tellio Studio shows its result under **
 .venv/bin/tellio jobs add ytb_playback_check --payload '{"youtube_id":"VIDEO_ID_HERE"}'
 ```
 
+Use `"mode":"startup"` in the payload for an opening playback sample of up to 15 seconds.
+The default `full` mode checks the opening, ten seeks, and a closing playback sample.
+
 ## Tests, CI and deploy
 
 ```bash

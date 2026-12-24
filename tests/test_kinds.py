@@ -101,12 +101,24 @@ class YouTubePlaybackTests(Base):
         self.assertEqual(sorted(int(position / 29.2) for position in seeks), list(range(10)))
         self.assertNotEqual(seeks, sorted(seeks))
 
+    def test_startup_mode_checks_only_the_opening(self):
+        with patch.object(playback_module, "sync_playwright") as playwright, patch.object(playback_module, "watch") as watch:
+            browser = playwright.return_value.__enter__.return_value.chromium.launch.return_value.__enter__.return_value
+            page = browser.new_page.return_value
+            page.evaluate.side_effect = lambda script: 300 if script == "player.getDuration()" else {
+                "time": 0, "state": 1, "error": None}
+            watch.return_value = 0
+            job, ctx = self.job("ytb_playback_check", {"youtube_id": "abcdefghijk", "mode": "startup"})
+            self.assertIsInstance(self.handler("ytb_playback_check").run(job, ctx), Done)
+            watch.assert_called_once_with(page, 15)
+            self.assertEqual(self.store.get(job.id).checkpoint["stage"], "startup check passed")
+
     def test_checks_published_video_without_an_upload_job(self):
         job, ctx = self.job("ytb_playback_check", {"youtube_id": "abcdefghijk"})
         with patch.object(playback_module, "check_playback") as check:
             outcome = self.handler("ytb_playback_check").run(job, ctx)
         self.assertIsInstance(outcome, Done)
-        check.assert_called_once_with("abcdefghijk", ctx)
+        check.assert_called_once_with("abcdefghijk", ctx, mode="full")
         self.assertEqual(self.store.get(job.id).checkpoint["youtube_id"], "abcdefghijk")
         self.assertEqual(self.store.get(job.id).depends_on, [])
 
@@ -117,7 +129,7 @@ class YouTubePlaybackTests(Base):
         job, ctx = self.job("ytb_playback_check", {}, checkpoint={"youtube_id": "abcdefghijk"})
         with patch.object(playback_module, "check_playback", side_effect=ValueError("Player stopped")) as check:
             outcome = handler.run(job, ctx)
-        check.assert_called_once_with("abcdefghijk", ctx)
+        check.assert_called_once_with("abcdefghijk", ctx, mode="full")
         self.assertEqual(outcome, Fatal("YouTube playback check failed: Player stopped"))
 
 

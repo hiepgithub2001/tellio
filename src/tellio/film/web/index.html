@@ -1043,7 +1043,8 @@
               ${j.playback?.youtube_id ? `<small class="job-meta"><a href="https://www.youtube.com/watch?v=${encodeURIComponent(j.playback.youtube_id)}"
                 target="_blank" rel="noopener">${esc(j.payload.title || j.playback.youtube_id)}</a>
                 ${j.playback.startup_seconds != null ? ` · Startup ${esc(j.playback.startup_seconds)}s` : ""}
-                · ${esc(j.playback.seeks_checked ?? 0)}/10 seeks · ${esc(j.playback.stalls ?? 0)} stalls
+                ${j.payload.mode === "startup" ? " · Startup check" : ` · ${esc(j.playback.seeks_checked ?? 0)}/10 seeks`}
+                · ${esc(j.playback.stalls ?? 0)} stalls
                 ${j.status === "done" || j.status === "failed" ? ` · Finished ${esc(new Date(j.updated_at * 1000).toLocaleString())}` : ""}</small>` : ""}
               ${j.superseded ? '<p class="muted">Replaced by a newer revision or approval.</p>' : ""}
               ${jobIssues(j)}
